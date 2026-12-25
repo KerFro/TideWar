@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Tidewar – Hex Tactics</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="bar">
+      <b>Tidewar</b><span id="info"></span><span style="flex: 1"></span
+      ><button id="zm" title="Overview / zoom">⤢</button><button id="th">◐</button
+      ><button id="mu" title="Music">♪</button><button id="bd">Build</button><button id="en">Done</button
+      ><button id="mn">Menu</button>
+    </div>
+    <div id="wrap">
+      <canvas id="c"></canvas>
+      <div id="ov"></div>
+      <div
+        id="sk"
+        style="
+          display: none;
+          position: absolute;
+          left: 0;
+          right: 0;
+          bottom: 12px;
+          justify-content: center;
+          gap: 8px;
+          z-index: 5;
+        "
+      >
+        <button id="s1">Skip fight</button><button id="s2">Skip all</button>
+      </div>
+    </div>
+    <script src="js/data.js"></script>
+    <script src="js/audio.js"></script>
+    <script src="js/map.js"></script>
+    <script src="js/rules.js"></script>
+    <script src="js/ai.js"></script>
+    <script src="js/render.js"></script>
+    <script src="js/net.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/main.js"></script>
+  </body>
+</html>

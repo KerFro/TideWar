@@ -1,0 +1,97 @@
+:root {
+  --bg: #e8eef2;
+  --fg: #12232e;
+  --pn: #fffffff0;
+  --ac: #d9822b;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1a22;
+    --fg: #e6eef2;
+    --pn: #14262ff0;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1a22;
+  --fg: #e6eef2;
+  --pn: #14262ff0;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    14px system-ui,
+    sans-serif;
+  display: flex;
+  flex-direction: column;
+}
+#bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--pn);
+  flex-wrap: wrap;
+}
+#wrap {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#ov {
+  position: absolute;
+  inset: 0;
+  display: none;
+  background: #0006;
+  overflow: auto;
+}
+#ov.on {
+  display: flex;
+}
+.pn {
+  margin: auto;
+  background: var(--pn);
+  padding: 16px 20px;
+  border-radius: 12px;
+  max-width: min(420px, 90%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pn h2,
+.pn h3,
+.pn p {
+  margin: 0;
+}
+button {
+  font: inherit;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid #8886;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+button.sel {
+  background: var(--ac);
+  color: #fff;
+  border-color: var(--ac);
+}
+button:disabled {
+  opacity: 0.4;
+}
