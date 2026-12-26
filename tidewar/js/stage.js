@@ -309,7 +309,7 @@ const Stage = (() => {
     void main() {
       // Licht auf dem Boden: feine helle Linie, dazu ein weicher Schein. glow ist der Anteil, der den Boden aufhellt statt
       // ihn zu verdecken; hot macht die Linie in der Mitte fast weiß.
-      float lum = max(.42, dot(skyC.rgb + sunC.rgb * .35, vec3(.42))), a = 0., r = length(q), rim = 0., glow = 0., hot = 0.;
+      float lum = max(.42, dot(skyC.rgb + sunC.rgb * .35, vec3(.42))), a = 0., r = length(q), rim = 0., glow = 0., hot = 0., gain = 1.35;
       vec3 k = c.rgb;
       if (kd < .5) { // Weg: zwei feine Kanten, dazwischen wandern Winkel
         float y = abs(q.y), f = fwidth(q.y), s = fract(q.x * 2.2 - eye.w * .8 + y * .30), w = smoothstep(0., .08, s) * smoothstep(.50, .42, s) * smoothstep(.72, .60, y);
@@ -334,30 +334,31 @@ const Stage = (() => {
         rim = .6 * max(smoothstep(.22, .06, abs(r - .66)), smoothstep(.36, .20, r));
       } else if (kd < 6.5) { // Standring: Kreis (Meridian), Raute (Cinder), Quadrat (neutral)
         vec2 b = abs(q);
-        float e = kd < 4.5 ? r : kd < 5.5 ? (b.x + b.y) * .91 : max(b.x, b.y) * 1.14, w = fwidth(e), d = abs(e - .90), h = clamp(w * 1.1, .009, .022);
-        float l = smoothstep(h + w, h, d), in_ = step(e, .90) * pow(smoothstep(.36, .90, e), 3.) * .42, out_ = step(.90, e) * exp(-(e - .90) * 34.) * .34;
+        float e = kd < 4.5 ? r : kd < 5.5 ? (b.x + b.y) * .91 : max(b.x, b.y) * 1.14, w = fwidth(e), d = abs(e - .90), h = clamp(w * .8, .007, .018);
+        float l = smoothstep(h + w, h, d), in_ = step(e, .90) * pow(smoothstep(.40, .90, e), 4.) * .24, out_ = step(.90, e) * exp(-(e - .90) * 40.) * .20;
         // Kerben an den sechs Kanten des Feldes, bei der Raute verstärkte Ecken
         float an = atan(q.y, q.x), t = kd < 4.5 ? smoothstep(.10, .06, abs(fract(an * 3. / PI + .5) - .5)) : kd < 5.5 ? smoothstep(.72, .80, max(b.x, b.y)) : smoothstep(.62, .80, min(b.x, b.y) * 1.14);
-        l = max(l, t * smoothstep(h * 1.6 + .022 + w, h * 1.6 + .022, abs(e - .875)));
+        l = max(l, t * smoothstep(h * 1.5 + .016 + w, h * 1.5 + .016, abs(e - .880)));
         a = max(l, max(in_, out_));
         // Ein Lichtschein läuft langsam um
-        hot = l * (.05 + .6 * pow(.5 + .5 * cos(an - eye.w * .7 + c.r * 3.), 10.));
-        glow = max(in_, out_) * 1.4;
-        rim = .60 * smoothstep(h * 3. + w, h, d);
+        hot = l * .5 * pow(.5 + .5 * cos(an - eye.w * .7 + c.r * 3.), 10.);
+        glow = max(in_, out_);
+        gain = .92;
+        rim = .55 * smoothstep(h * 3. + w, h, d);
       } else if (kd > 7.5) { // Lot vom Flugzeug auf sein Feld
         a = smoothstep(1., .35, abs(q.y)) * smoothstep(.42, .5, abs(fract(q.x * 5.) - .5) + .18);
       } else { // ohne Befehl: umlaufende Teilstriche
         float an = atan(q.y, q.x) / (2. * PI), w = fwidth(r), h = clamp(w, .008, .02), s = abs(fract(an * 3. + eye.w * .10) - .5), t = smoothstep(.34, .37, s);
         a = smoothstep(h + w, h, abs(r - .95)) * t;
-        hot = .1 * a;
-        rim = .55 * smoothstep(h * 3. + w, h, abs(r - .95)) * smoothstep(.31, .37, s);
+        gain = 1.05;
+        rim = .5 * smoothstep(h * 3. + w, h, abs(r - .95)) * smoothstep(.31, .37, s);
       }
       // rim: feiner dunkler Saum, damit helle Zeichen auch auf Schnee und Sand stehen
       float t = a + rim * (1. - a);
       k = mix(k, vec3(max(k.r, max(k.g, k.b))) * 1.25, min(hot, 1.) * .75) * a / max(t, 1e-3);
       a = t * c.a;
       if (a < .004) discard;
-      o = vec4(haze(k * lum * 1.35, p) * a, a * (1. - min(glow, .85)));
+      o = vec4(haze(k * lum * gain, p) * a, a * (1. - min(glow, .85)));
     }`,
   );
   /** Puffer für Zeichen; einmal für Befehle (selten neu), einmal für Standringe (jedes Bild). */

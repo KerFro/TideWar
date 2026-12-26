@@ -324,19 +324,23 @@ vec3 hexes(vec3 col, vec2 p) {
   float lum = max(.35, dot(skyC.rgb + sunC.rgb * .35, vec3(.4)));
   col = mix(col, col * .55 + .02 * lum, (1. - smoothstep(px * .4, px * 1.9, g)) * grid.x);
   if (ov.a > 0.) {
+    // Farbiges Licht statt Farbe: Der Boden bleibt, was er ist, sonst sähe erreichbares Land überflutet aus. Eine feine Linie
+    // trennt die Felder
     float k = ov.a * grid.z;
-    col = mix(col, ov.rgb * lum * 1.15, k * (.62 + .38 * smoothstep(.30, 0., g)));
+    vec3 t = ov.rgb / max(max(ov.r, max(ov.g, ov.b)), .01);
+    col = mix(col, (col * 1.3 + dot(col, vec3(.3, .5, .2)) * .25) * mix(vec3(1.), t, clamp(k * 1.9 - .16, .10, .9)) + ov.rgb * lum * .07, min(1., k * 2.6));
+    col = mix(col, ov.rgb * lum * 1.25, k * (.08 + .55 * smoothstep(.22, 0., g) + 1.1 * (1. - smoothstep(px * .5, px * 1.7, g))));
   }
   if (e < 8.) {
     // Gestrichelt: zwei Striche je Kante, die an den Ecken zusammenlaufen; dafür breiter und ohne viel Schein
     bool da = (m & 64) != 0;
-    float w = max(.022, px * 1.2) * (da ? 1.6 : 1.), c = smoothstep(w + px, w, e) * .92, b = exp(-e * 8.) * (da ? .16 : .34);
+    float w = max(.018, px * 1.1) * (da ? 1.8 : 1.), c = smoothstep(w + px, w, e) * .92, b = exp(-e * 9.) * (da ? .16 : .42);
     if (da) c *= smoothstep(-.15, .2, cos(t * PI * 4.));
     col = mix(col, ed.gba * lum * 1.35, max(c, b) * grid.z);
   }
   if (h == ivec2(sel.xy) && sel.z > 0.) {
-    float pu = .5 + .5 * sin(eye.w * 4.), w = max(.022, px) + .008 * pu, c = smoothstep(w + px, w, abs(g - .06));
-    col = mix(col, vec3(1., .74, .34) * lum * (1.3 + .3 * pu), c * sel.z);
+    float pu = .5 + .5 * sin(eye.w * 3.), w = max(.013, px * .9), c = smoothstep(w + px, w, abs(g - .055)), b = exp(-abs(g - .055) * 14.) * (.26 + .14 * pu);
+    col = mix(col, vec3(1., .74, .34) * lum * (1.3 + .25 * pu), max(c, b) * sel.z);
   }
   if (h == ivec2(hov.xy) && hov.z > 0.) {
     vec3 k = hov.w < .5 ? vec3(1., .97, .9) : hov.w < 1.5 ? vec3(.55, .95, 1.) : hov.w < 2.5 ? vec3(1., .35, .22) : vec3(.6);

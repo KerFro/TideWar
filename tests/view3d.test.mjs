@@ -417,6 +417,23 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     assert.deepEqual(r, { start: 0, end: true, top: 1, up: true, down: true, after: [0, false], title: 1, closed: [0, false] });
   });
 
+  scene("Objektiv: Beim Schnitt sitzt die Schärfe sofort, sonst wandert sie ohne Sprung zum neuen Ziel", "map=k1", async (page) => {
+    const r = await page.eval(`(() => {
+      const o = { eye: [10, 1.2, 10], at: [20, 0.4, 10], fov: 0.6, open: 1 };
+      const see = (focus, cut, n = 1) =>
+        Array.from({ length: n }, (_, i) => {
+          Stage.film({ ...o, focus }, cut && !i);
+          tick_(1 / 60);
+          return Stage.lens.focus;
+        });
+      const [a] = see(2, true), way = see(8, false, 120), [b] = see(3, true), [c] = see([13, 0.9, 10], true);
+      Stage.film(null);
+      tick_(1 / 60);
+      return { a, soft: way[0] < 2.5, up: way.every((v, i) => !i || v >= way[i - 1]), end: +way.at(-1).toFixed(2), b, c: +c.toFixed(1) };
+    })()`);
+    assert.deepEqual(r, { a: 2, soft: true, up: true, end: 8, b: 3, c: 3 });
+  });
+
   scene("Bei jedem Wetter trägt jedes Fahrzeug sichtbar die Farbe seiner Seite, auch im Schneetreiben und im Sandsturm", "map=k1", async (page) => {
     const r = await page.eval(`(async () => {
       const v = document.querySelector("#c"), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }), out = [];

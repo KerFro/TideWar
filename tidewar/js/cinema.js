@@ -444,7 +444,7 @@ const Cinema = (() => {
         y = at[1] + sin(p) * d,
         up = max(0, ground(x, z) + 1.1 - y); // über Bergen steigt sie weich höher
       tl.up = tl.up == null ? up : lerp(tl.up, up, 1 - Math.exp(-rt * (up > tl.up ? 1.6 : 0.4)));
-      Stage.film({ eye: [x, y + tl.up, z], at, fov: 0.62, open: 1 });
+      Stage.film({ eye: [x, y + tl.up, z], at, fov: 0.62, open: 1, dof: 0.2 });
     }
   }
   return {

@@ -395,8 +395,9 @@ Feldmitte. Höhen, abgestimmt auf die Regeln:
 ### Ein Bild (`GL.frame`)
 
 Umgebungsbild aus `sky.js` (nur wenn sich das Licht geändert hat) → `cast()` je Schattenstufe → `solid()` nur in die Tiefe →
-Verdeckung und Kontaktschatten daraus → `solid()` in Farbe → Kopie von Bild und Tiefe → `water()` → `blend()` →
-`Post.run`. `GL.pass` heißt dabei `cast`, `depth`, `solid`, `water`, `blend`, in der Nachbearbeitung leer.
+Verdeckung und Kontaktschatten daraus → `solid()` in Farbe → Kopie von Bild und Tiefe → `water()` → `blend()` → `dense()` →
+`Post.run`. `GL.pass` heißt dabei `cast`, `depth`, `solid`, `water`, `blend`, `dense`, in der Nachbearbeitung leer. `dense()` gibt es
+nur in Szenen: Dichter Rauch schreibt dort nachträglich seine Tiefe, damit Schärfe und Bewegung stimmen, wo er etwas verdeckt.
 
 **Regeln für eigene Zeichner**
 
@@ -759,15 +760,28 @@ bekommt die zuletzt gewünschte Darstellung (`wish` zählt die Wünsche), und je
 
 Dahinter in 3D: `Army.figure(k, p, x, z, yaw)` ist eine Figur, `Army.step(f, dt)` bewegt, `Army.put(f)` zeichnet sie. Schiffe und
 Standringe liegen auf der Dünung: `swell()` in `view3d.js` rechnet dasselbe wie `SWELL` im Wasser-Shader von `terrain.js`; wer
-das eine ändert, ändert das andere mit. `Stage.film({ eye, at, fov, open })` setzt für Szenen eine freie Kamera (`open` siehe §13),
-`null` gibt sie zurück; `Stage.map()` liefert auch währenddessen die Kartenkamera.
+das eine ändert, ändert das andere mit. `Stage.film(o, cut)` setzt für Szenen eine freie Kamera, `null` gibt sie zurück;
+`Stage.map()` liefert auch währenddessen die Kartenkamera.
+
+| Feld von `o` | Bedeutung |
+| --- | --- |
+| `eye at fov` | Auge, Blickpunkt, Bildwinkel |
+| `open` | 0 Modell auf dem Tisch … 1 Welt (§13) |
+| `focus` | scharfer Punkt `[x, y, z]` oder Entfernung, sonst der Blickpunkt |
+| `dof` | Unschärfe davor und dahinter 0…1; ohne Angabe nah stärker als fern |
+| `blur` | Bewegungsunschärfe, 1 = halber Verschluss bei 24 Bildern je Sekunde, gleich bei welchem Tempo |
+| `lens` | Farbsäume und Lichtreflexe der Linse |
+| `hand roll` | Unruhe der Handkamera 0…1, Schräglage |
+
+Die Schärfe wandert dem neuen Ziel nach, bei `cut` (Schnitt) steht sie sofort, und das vorige Bild verwischt nicht ins neue.
 
 `Cinema.wants(e, V, o)` entscheidet, welche Gefechte eine Szene bekommen (Einstellung `scenes`: `all key off`), `Cinema.battle`
 spielt sie. Bei `key` sind es höchstens zwei je Runde: die erste ab einem Wert von 1 nach `Cinema.drama`, die zweite ab 1,5. Keine
 Szenen gibt es in 2D, beim Vorspulen, in der Vorführung und wenn Schütze oder Ziel verborgen ist. Beide Kameras einer Szene suchen
 sich einen Platz, von dem Schütze und Ziel zu sehen sind: Boden, Bauten und Bäume (`Terrain.sight`) und die übrigen Figuren
-verdecken die Sicht; `Cinema.shots(a, d)` liefert für Tests beide
-Einstellungen mit dem sichtbaren Anteil jeder Figur.
+verdecken die Sicht, Licht von der Seite oder von hinten zählt extra. Drei Anfänge wechseln sich ab: über die Schulter, der Schütze
+von vorn und unten, über die Schulter des Ziels. Beim Volltreffer läuft die Zeit langsamer, und die Kamera kreist um den Einschlag,
+so weit der Weg frei ist. `Cinema.shots(a, d)` liefert für Tests beide Einstellungen mit dem sichtbaren Anteil jeder Figur.
 
 `Cinema.title(an, low, [x, z])` fährt hinter dem Titelbild über das Schlachtfeld. `low` rückt den Blick für das Schlussgespräch
 einer Mission zurecht, bei dem unten gesprochen wird; `[x, z]` ist dessen Schauplatz (der nächste besondere Bau), sonst folgt die
@@ -778,8 +792,8 @@ Karte dieser Mission, mit den Figuren, Effekten und dem Licht des Spiels. `App.f
 startet ihn direkt, `Save.prof.hints.film` merkt sich, dass er gesehen wurde. Von selbst läuft er nur in 3D und nicht bei „weniger
 Bewegung“; von Hand gestartet zeigt er dort Standbilder.
 
-- `SHOTS` ist das Drehbuch: je Einstellung Länge in Takten, Stunde, Wetter, Pegel, Kamerafahrt, Truppen mit ihren Wegen, Zeile und
-  Handlungen zu festen Takten; die Felder stehen über der Liste. Die Längen passen zu den Abschnitten von `PIECES.film` in `score.js`
+- `SHOTS` ist das Drehbuch: je Einstellung Länge in Takten, Stunde, Wetter, Pegel, Kamerafahrt, Schärfe, Truppen mit ihren Wegen,
+  Zeile und Handlungen zu festen Takten; die Felder stehen über der Liste. Die Längen passen zu den Abschnitten von `PIECES.film` in `score.js`
   (72 Schläge, 15 Takte); ein Test vergleicht sie.
 - Die Musik führt: `Film.frame` holt die Bilduhr gleitend an `Score.at("film")` heran. Sind die Instrumente noch nicht gerechnet,
   bleibt das Bild bis zu 4 s schwarz, dann läuft es stumm los, und die Musik setzt am nächsten Schnitt ein.
