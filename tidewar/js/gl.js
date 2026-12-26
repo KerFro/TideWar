@@ -1356,6 +1356,7 @@ const GL = (() => {
     const q = Q,
       out = target(w, h, "rgba8"),
       old = T;
+    Mats.ready(); // nie mit halbfertigen Werkstoffen
     T = {};
     Q = { ...Q, msaa: 4, scale: 1, bloom: 3, casc: Q.casc, pre: 0, scene: 0 };
     try {

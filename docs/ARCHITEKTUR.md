@@ -296,6 +296,8 @@ Namen: siehe Kopf von `sfx.js`.
 - `tests/zaehler.test.mjs` prüft den Zähler von der Liste bis zur Auswertung gegen ein nachgestelltes GitHub (`tests/lib/github.mjs`), das
   ablehnt, was das echte ablehnt, und auf Wunsch bei jeder Anfrage ausfällt. `tests/lib/online.mjs` zeigt das Spiel im Browser unter
   seiner echten Adresse, ohne dass etwas ins Netz geht. Neue fremde Adressen verbietet `tests/pages.test.mjs`.
+- `tests/mats.test.mjs` misst die Werkstoffbilder nach (Farbmittel, Höhen, Nähte, Relief), dass nie ein Bild ohne sie entsteht,
+  und wie viel von der Seitenfarbe auf gealtertem Lack übrig bleibt.
 - `tests/pages.test.mjs` lädt eine neue Fassung unter derselben Adresse nach, während der Browser die vorige noch im Speicher
   hat, wie es auf GitHub Pages vorkommt.
 - `tests/fuzz.test.mjs` spielt Zufallspartien und prüft nach jeder Runde, was immer gelten muss (`sane` in
@@ -456,12 +458,27 @@ Zeit `eye.w`, Schnee `wea.x`, Bildgröße `scr`, Blickrichtung `fwd` …, dort k
 Texturplätze stehen in `GLSL.UNIT`: 0–8 und 16–20 gehören dem Kopf, 9–11 der Nachbearbeitung, 15 dem Hochladen; eigene
 nehmen 12–14 und 22–31. Kein Programm darf mehr als 16 Texturen lesen.
 
-**Werkstoffe (`mats.js`).** Zwei Bildstapel mit einer Schicht je Namen in `GLSL.MATS`. `m.c` ist ein Farbfaktor um 1: Die Grundfarbe
-bleibt beim Zeichner, der Werkstoff gibt ihr Struktur. `m.h` Höhe 0–1 (zum Überblenden zweier Werkstoffe nach Höhe), `m.n` Neigung,
-`m.ro` Rauheit, `m.ao` Fugen.
+**Werkstoffe (`mats.js`).** Zwei Bildstapel mit einer Schicht je Namen in `GLSL.MATS`. `m.c` ist ein Farbfaktor um 1: Die
+Grundfarbe bleibt beim Zeichner, der Werkstoff gibt ihr Struktur. `m.h` Höhe 0–1 (zum Überblenden zweier Werkstoffe nach Höhe),
+`m.n` Neigung, `m.ro` Rauheit, `m.ao` Fugen. Übliche Kacheln je Feldmaß: Gras, Wiese, Erde, Sand, Schlick, Schnee 1 · Waldboden
+1,3 · Beton 1,2 · Pflaster 1,6 · Kies 2 · Fels, Felswand 0,6 (v nach oben) · Lava 0,5 (Höhe 0 = Riss).
+
+Gebacken wird auf der Grafikkarte. Zuerst entsteht ein Vorrat (Rauschen in vier Größen, Zellen, Halme, Blätter, Reet), daraus
+setzt jede Schicht mit wenigen Zugriffen Farbe `C`, Höhe `H`, Rauheit `Ro` zusammen; so übersetzen alle zusammen in gut einer
+Sekunde. Eine Schicht steht in `L`: `[Relief, Fugen, Höhe von, Höhe bis, GLSL]`. Alles darin muss sich mit der Kachel wiederholen,
+die Faktoren von `oct fbm ridge cells blade` sind deshalb ganze Zahlen. Farbmittel, Neigung und Fugen rechnet `pFin` selbst aus.
+Beim Start backt das erste Bild alles in einem Zug, nach einem Wechsel der Güte kommt sofort eine kleine Fassung und dann je Bild
+ein Streifen; `Mats.done` sagt, wie weit es ist, `Mats.ready()` macht sofort fertig (`GL.snap` tut das). In low gibt es keine
+Bilder, jede Schicht ist glatt. Beide Stapel brauchen 17 MB in mid, 69 in high, 277 in ultra.
 
 **Modelle (`skin.js`).** `Shape.MAT` nennt den Werkstoff eines Dreiecks, `skin.js` übersetzt ihn in Schicht, Maßstab, Rauheit und
-Metall. Jede harte Kante wird im Shader gerundet (Knick und Abstand stecken in den Eckdaten), dort platzt auch der Lack ab.
+Metall. Jede harte Kante wird im Shader gerundet (Knick und Abstand stecken in den Eckdaten), dort platzt auch der Lack ab. Ein
+Dreieck kennt nur seine eigenen Kanten: An schmalen Leisten wird der Streifen schmaler und verschwindet, sonst bräche er an der
+Diagonale ab. Darüber liegt das Alter wie auf einem bemalten Modell: Waschung in den Kehlen, gebürstete Kanten, Läufer unter
+Vorsprüngen, unten Erde (nur an Land), im Wasser ein nasser Streifen mit Bewuchs; dazu Tropfen und Rinnsale im Regen, Schnee und
+Staub. Die Seitenfarbe (Werkstoffe 1, 22 Ziegel, 23 Tuch) behält dabei mindestens 85 % ihrer Helligkeit und Buntheit, das prüft
+`tests/mats.test.mjs`. Bei der Scheibe (24) sind die Eckfarben Helligkeit, Anteil der erleuchteten Fenster und Zufall. Ohne Karte
+(`GL.snap`, Werkstattseiten) bleiben Modelle unten sauber.
 
 **Nachbearbeitung (`post.js`).** Was eine Szene steuern kann, steht im Kopf der Datei: `env.exp sat vig bloom tint veil dof focus tilt
 blur rays lens shade light`. `Post.shock(x, y, z, r, k)` meldet für dieses Bild eine Druckwelle an, die das Bild verzerrt.
