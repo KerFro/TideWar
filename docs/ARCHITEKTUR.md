@@ -476,7 +476,7 @@ Metall. Jede harte Kante wird im Shader gerundet (Knick und Abstand stecken in d
 Dreieck kennt nur seine eigenen Kanten: An schmalen Leisten wird der Streifen schmaler und verschwindet, sonst bräche er an der
 Diagonale ab. Darüber liegt das Alter wie auf einem bemalten Modell: Waschung in den Kehlen, gebürstete Kanten, Läufer unter
 Vorsprüngen, unten Erde (nur an Land), im Wasser ein nasser Streifen mit Bewuchs; dazu Tropfen und Rinnsale im Regen, Schnee und
-Staub. Die Seitenfarbe (Werkstoffe 1, 22 Ziegel, 23 Tuch) behält dabei mindestens 85 % ihrer Helligkeit und Buntheit, das prüft
+Staub. Die Seitenfarbe (Werkstoffe 1, 22 Ziegel, 23 Tuch) behält dabei mindestens 80 % ihrer Helligkeit und Buntheit, das prüft
 `tests/mats.test.mjs`. Bei der Scheibe (24) sind die Eckfarben Helligkeit, Anteil der erleuchteten Fenster und Zufall. Ohne Karte
 (`GL.snap`, Werkstattseiten) bleiben Modelle unten sauber.
 

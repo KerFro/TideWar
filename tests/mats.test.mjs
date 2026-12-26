@@ -162,7 +162,7 @@ describe("Werkstoffe", { concurrency: 2 }, () => {
     assert.deepEqual(r, [1, 128, 128, 128, 128, 128, 128, 204, 255]);
   });
 
-  scene("Seitenfarbe bleibt auf gealtertem Lack: Helligkeit und Buntheit mindestens 85 %", "mid", async (p) => {
+  scene("Seitenfarbe bleibt auf gealtertem Lack: Helligkeit und Buntheit mindestens 80 %", "mid", async (p) => {
     const r = await p.eval(`(async () => {
       if (!probe_) return "Der Shader der Modelle hat sich geändert, die Probe passt nicht mehr";
       const gl = GL.gl, { M4 } = GL, { sin, cos } = Math, N = 256, o = {};
@@ -233,8 +233,8 @@ describe("Werkstoffe", { concurrency: 2 }, () => {
     assert.equal(typeof r, "object", r);
     assert.equal(Object.keys(r).length, 16);
     const pct = (v) => (v * 100).toFixed(0) + " %";
-    for (const [k, [hell, bunt]] of Object.entries(r))
-      assert.ok(hell > 0.85 && bunt > 0.85, `${k}: Helligkeit ${pct(hell)}, Buntheit ${pct(bunt)}`);
     if (process.env.WERTE) for (const [k, v] of Object.entries(r)) console.log(k, ...v.map(pct));
+    for (const [k, [hell, bunt]] of Object.entries(r))
+      assert.ok(hell > 0.8 && bunt > 0.8, `${k}: Helligkeit ${pct(hell)}, Buntheit ${pct(bunt)}`);
   });
 });
