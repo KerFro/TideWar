@@ -26,11 +26,19 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `ai.js` | `AI` | Computergegner |
 | `campaign.js` | `Campaign CAST` | Missionen, Dialoge |
 | `save.js` | `Save` | Spielstände, Fortschritt, Einstellungen |
-| `gl.js` | `GL` | WebGL2-Grundlage: Licht, Schatten, HDR, Nachbearbeitung, Stapelzeichnen |
+| `glsl.js` | `GLSL` | gemeinsame Shader-Bausteine: Block `Env`, Licht, Schatten, Spiegelung, Werkstoffe, Dunst |
+| `sky.js` | `Sky` | Shader des Himmels, auch Quelle aller Spiegelungen |
+| `skin.js` | `Skin` | Shader der Modelle: Lack, Metall, Ziegel …, gebrochene Kanten, Schmutz, Nässe |
+| `gl.js` | `GL` | WebGL2-Grundlage: Gütestufen, Programme, Schatten, Verdeckung, Stapelzeichnen, Ablauf eines Bildes |
+| `mats.js` | `Mats` | backt die Werkstoffbilder (Gras, Fels, Beton, Lack …) |
+| `post.js` | `Post` | Nachbearbeitung: Lichtstrahlen, Tiefenunschärfe, Überstrahlen, Farbe, Schärfen |
 | `shape.js` | `Shape` | Modellbaukasten (Kästen, Zylinder, Rümpfe …) |
 | `models.js` | `Models` | 3D-Modelle aller Einheiten |
 | `props.js` | `Props` | Gebäude, Bäume, Felsen, Kisten |
-| `terrain.js` | `Terrain` | Landschaft und Wasser |
+| `ground.js` | `Ground` | Shader des Bodens und der Schnittkanten |
+| `sea.js` | `Sea` | Shader des Wassers |
+| `flora.js` | `Flora` | Shader von Bewuchs und Kleinzeug |
+| `terrain.js` | `Terrain` | Landschaft: Höhenmodell, Netze, Bewuchs, Bauten, Kartentisch, Ablauf |
 | `fx.js` | `Fx` | Partikel, Geschosse, Explosionen, Wetter |
 | `tween.js` | `Tween` | Zeitverläufe; einzige Uhr aller Darstellungen |
 | `tags.js` | `Tags` | Schilder über der Karte (HP, Rang, Zustände, steigende Zahlen), Markierungsfarben |
@@ -371,7 +379,7 @@ Kontrast mindestens 4,5:1 für Text, Bedienflächen mindestens 40 px auf Touch, 
 alles auch mit Tastatur. Spielerfarbe nie als einziges Merkmal (Seiten zusätzlich durch Form unterscheiden:
 Meridian Kreis/Welle, Cinder Raute/Zahnrad).
 
-## 11. 3D-Grundlage (`gl.js`, `shape.js`)
+## 11. 3D-Grundlage (`glsl.js`, `gl.js`, `mats.js`, `post.js`, `skin.js`, `shape.js`)
 
 **Welt.** x Osten, y oben, z Süden; ein Hexfeld hat den Radius 1 (Breite 1,73), `Hex.pos(c, r)` liefert `[x, z]` der
 Feldmitte. Höhen, abgestimmt auf die Regeln:
@@ -384,34 +392,95 @@ Feldmitte. Höhen, abgestimmt auf die Regeln:
 | Land / Wald / Gebäude | +0,36 … +0,5, Bauplätze eben |
 | Berge | bis +1,7 |
 
+### Ein Bild (`GL.frame`)
+
+Umgebungsbild aus `sky.js` (nur wenn sich das Licht geändert hat) → `cast()` je Schattenstufe → `solid()` nur in die Tiefe →
+Verdeckung und Kontaktschatten daraus → `solid()` in Farbe → Kopie von Bild und Tiefe → `water()` → `blend()` →
+`Post.run`. `GL.pass` heißt dabei `cast`, `depth`, `solid`, `water`, `blend`, in der Nachbearbeitung leer.
+
+**Regeln für eigene Zeichner**
+
+- Was in `solid()` gezeichnet wird, läuft zweimal: erst `depth`, dann `solid`. Beide Male muss **dieselbe Tiefe auf den Punkt
+  genau** herauskommen, sonst fehlen Bildpunkte. Deshalb steht in jedem Vertex-Shader dafür `invariant gl_Position;`, und das
+  Programm entsteht mit `GL.prog(name, vs, fs, defs, { solid: 1 })`: Dann gibt es dazu von selbst ein Programm, das nur die Tiefe
+  schreibt. Wer Bildpunkte wegwirft (`discard`), gibt statt `solid: 1` den passenden Fragment-Quelltext an: `{ cut: "…" }`.
+  Himmel und offene See überspringen den Tiefendurchlauf (`GL.pass == "depth"` → nichts zeichnen).
+- Im Schattendurchlauf ist `VP` die Sonne und `GL.casc` die Stufe (0 nah, 1 fern). Kleinkram darf in der fernen Stufe fehlen.
+- `blend`: vormultipliziertes Alpha (`vec4(rgb * a, a)`, additiv `vec4(rgb, 0.)`), Tiefe wird nicht geschrieben. Partikel
+  blenden mit `soft(p, r)` weich ins Gelände.
+- Ausgabe ist lineares HDR, Albedo also `pow(sRGB, 2.2)`. Reihenfolge am Ende eines Shaders:
+  `c = lit(…); c = hexes(c, p.xz) /* nur Boden und Wasser */; o = vec4(haze(fow(c, p.xz), p), 1.)`.
+
+**Gütestufen** (`GL.LV`, aktuell `GL.level`, Werte in `GL.q`): `low mid high ultra`. Im Shader steht dafür `TIER` 0 bis 3; jedes
+Programm wird je Stufe eigens übersetzt. Teures gehört hinter `#if TIER > …`, damit schwache Karten es nie sehen.
+`GL.setLevel(l)` stellt sofort um (und kann dabei stocken), `GL.shift(l)` übersetzt erst nebenher und stellt dann um. `GL.dyn` 0,4–1
+verkleinert das Bild, `GL.gpu` nennt die gemessene Zeit der Grafikkarte je Bild in ms (0: keine Stoppuhr vorhanden).
+
+| `GL.q` | Bedeutung |
+| --- | --- |
+| `tier` | 0 low … 3 ultra |
+| `scale msaa` | Anteil der Bildgröße, Kantenglättung |
+| `shadow casc` | Kantenlänge der Schattenkarte, Schattenstufen |
+| `pre scene` | Tiefendurchlauf samt Verdeckung; Bild und Tiefe für Wasser und Partikel |
+| `env mats` | Kantenlänge von Umgebungsbild und Werkstoffen |
+| `bloom vol dof fxaa` | Nachbearbeitung |
+| `parts detail fine grass lamps` | Partikelzahl, Beiwerk 0,5–1, Rundungen der Modelle, Halme 0–1, Punktlichter |
+
+### Shader (`glsl.js`)
+
+Jedes Programm bekommt denselben Kopf: Block `Env` (Kamera, Sonne, Wind, Wasserstand `skyC.w`, Nässe `gndC.w`, Nacht `sunC.w`,
+Zeit `eye.w`, Schnee `wea.x`, Bildgröße `scr`, Blickrichtung `fwd` …, dort kommentiert), die Texturen und die Bausteine:
+
+| überall | |
+| --- | --- |
+| `nz(p) h11 h21 ign(px)` | Rauschen (r Wolken, g fein, b Zellen, a weiß), Zufall, gleichmäßiges Bildrauschen |
+| `mapUV(xz) ground(xz) hexAt(xz, q)` | Lage auf der Karte, Bodenhöhe, Feld |
+| `sunAt(p)` | Sonne am Ort, eine Stichprobe; für Partikel, auch im Vertex-Shader |
+
+| nur im Fragment-Shader | |
+| --- | --- |
+| `lit(alb, n, p, ro, me, ao)` | Licht: Sonne, Schatten, Himmel, Spiegelung, Lampen, Verdeckung |
+| `lits(… , tr, cc)` | dazu Durchlicht `tr` (Laub, Tuch, Eis) und Klarlack `cc` |
+| `shadow(p, n) cloud(xz) ambient(n) occ()` | Schatten, Wolkenschatten, Umgebungslicht, Verdeckung und Kontaktschatten |
+| `env(d, ro) sky(d)` | Umgebung in Richtung d: rau, scharf |
+| `haze(c, p) fow(c, xz) hexes(c, xz)` | Dunst, Nebel des Krieges, Feldmarken |
+| `mat(M_ROCK, uv) mat2x(…) tilt(n, t, b, g)` | Werkstoff lesen (`struct Mat { c h n ro ao }`), ohne sichtbare Kacheln, Neigung auf die Normale legen |
+| `sceneZ(uv) viewZ(p) soft(p, r) ssr(p, r, weite)` | nur in `water` und `blend` ab high (`cfg.y > .5`): Bild und Tiefe dahinter, weiche Kante, Spiegelung im Bild |
+
+Texturplätze stehen in `GLSL.UNIT`: 0–8 und 16–20 gehören dem Kopf, 9–11 der Nachbearbeitung, 15 dem Hochladen; eigene
+nehmen 12–14 und 22–31. Kein Programm darf mehr als 16 Texturen lesen.
+
+**Werkstoffe (`mats.js`).** Zwei Bildstapel mit einer Schicht je Namen in `GLSL.MATS`. `m.c` ist ein Farbfaktor um 1: Die Grundfarbe
+bleibt beim Zeichner, der Werkstoff gibt ihr Struktur. `m.h` Höhe 0–1 (zum Überblenden zweier Werkstoffe nach Höhe), `m.n` Neigung,
+`m.ro` Rauheit, `m.ao` Fugen.
+
+**Modelle (`skin.js`).** `Shape.MAT` nennt den Werkstoff eines Dreiecks, `skin.js` übersetzt ihn in Schicht, Maßstab, Rauheit und
+Metall. Jede harte Kante wird im Shader gerundet (Knick und Abstand stecken in den Eckdaten), dort platzt auch der Lack ab.
+
+**Nachbearbeitung (`post.js`).** Was eine Szene steuern kann, steht im Kopf der Datei: `env.exp sat vig bloom tint veil dof focus tilt
+blur rays lens shade light`. `Post.shock(x, y, z, r, k)` meldet für dieses Bild eine Druckwelle an, die das Bild verzerrt.
+
+### Bausteine
+
 **`Shape.make(seed)`** baut Netze ohne WebGL (in Node testbar): `col(farbe, werkstoff) team(v) jitter(v)` ·
 `push pop move turn size at(p, f, yaw) mir(f) rep(n, f)` · `box cyl ball tube ext side loft hull plate tri add` ·
 `done({ smooth, ao, ground })` → `{ data, n, box }`. Vorne = +x, rechts = +z. Werkstoffe `Shape.MAT`:
-`matte team metal dark glass lamp` (leuchtet nachts) `glow` (immer) `leaf` (wiegt sich) `flag` (weht) `wet`.
-Verschattung wird eingebacken. Alle Körper sind dicht und zeigen nach außen (`tests/shape.test.mjs`; `check(m)` daraus
-taugt auch für eigene Modelle).
+`matte team metal dark glass lamp` (leuchtet nachts) `glow` (immer) `leaf` (wiegt sich) `flag` (weht) `wet canvas wood brick roof
+plaster concrete stone rust tin bark chrome thatch`. Verschattung wird eingebacken. Alle Körper sind dicht und zeigen nach außen
+(`tests/shape.test.mjs`; `check(m)` daraus taugt auch für eigene Modelle). Eine Ecke hat `Shape.SIZE` = 28 Byte. `Shape.fine` macht
+Rundungen ab 8 Ecken feiner; `gl.js` setzt es je Güte, es gilt für Modelle, die danach entstehen.
 
 **`GL`** – Kopf von `gl.js` lesen. Das Wichtigste:
 
 - `GL.mesh(shape)` → Netz, `GL.batch(mesh, { max, cast, two })` → Stapel: je Bild `clear()`, dann
   `put(matrix, [r,g,b] linear, { flash 0..1, hurt 0..1, alpha 0..1 (löst sich auf), ph, glow })`, dann `draw()`. Unbewegtes nur
   einmal befüllen und jedes Bild nur `draw()`.
-- `GL.prog(name, vs, fs, defs)` → eigenes Programm; `.use().set({ name: wert })`. Im Kopf jedes Shaders stehen der Block
-  `Env` (Kamera, Sonne, Wind, Wasserstand `skyC.w`, Nässe, Nacht `sunC.w`, Zeit `eye.w` …), die Texturen `tNoise tWave
-  tFow tOver tEdge tHeight` und die Funktionen `nz h11 h21 mapUV ground hexAt`, im Fragment-Shader zusätzlich
-  `lit(albedo, n, p, rauheit, metall, ao)`, `shadow cloud sky haze(c, p) fow(c, xz) hexes(c, xz)`.
-  Reihenfolge am Ende eines Shaders: `c = lit(…); c = hexes(c, p.xz) /* nur Boden und Wasser */; o = vec4(haze(fow(c, p.xz), p), 1.)`.
-  Ausgabe ist lineares HDR; Farbabstimmung macht `frame`. Albedo also `pow(sRGB, 2.2)`.
-- Durchläufe: `GL.pass` ist `cast`, `solid`, `water` oder `blend`. Im Schattendurchlauf ist `VP` die Sonne; wer eigene
-  Programme zeichnet, braucht dort ein Programm ohne Beleuchtung. `blend`: vormultipliziertes Alpha
-  (`vec4(rgb * a, a)`, additiv: `vec4(rgb, 0.)`), Tiefe wird nicht geschrieben.
-- Texturplätze 0–7 gehören dem Kopf (`UNIT` in gl.js), 8–11 der Nachbearbeitung, eigene ab 12–14; 15 ist zum Hochladen.
+- `GL.prog(name, vs, fs, defs, { solid | cut })` → eigenes Programm; `.use().set({ name: wert })`.
 - `GL.keep(f)`: `f` legt GL-Dinge an, läuft sofort und nach einem Kontextverlust erneut. Netze und Stapel tun das selbst.
 - `GL.day(h, wx)` → Lichtstimmung zur Tagesrunde h (0–16, Nacht 10–14) und Wetter; `GL.mixEnv(a, b, t)`.
-- `GL.lamp(x, y, z, reichweite, r, g, b)` meldet ein Punktlicht für dieses Bild an (die 12 wichtigsten zählen; die Landschaft
-  meldet höchstens 8 eigene).
-- `GL.level` = Güte (`low mid high`), gesetzt mit `GL.setLevel(stufe)`; `GL.guess()` nennt die Stufe, mit der es auf diesem
-  Gerät losgeht. `GL.q` = ihre Werte: `parts` größte Partikelzahl, `detail` 0,5–1 für Dichte von Beiwerk.
+- `GL.lamp(x, y, z, reichweite, r, g, b, [dx, dy, dz, kosinus])` meldet ein Punktlicht für dieses Bild an, mit Kegel einen
+  Scheinwerfer; die `GL.q.lamps` wichtigsten zählen. Ab high bekommt jede Lampe einen Lichthof im Dunst.
+- `GL.guess()` nennt die Stufe, mit der es auf diesem Gerät losgeht.
 - `GL.lost`: Die Grafikkarte ist weg (Treiber abgestürzt, Speicher voll). Kommt sie wieder, laufen alle `keep`-Funktionen
   noch einmal, danach `GL.onback`: `view3d.js` baut die Karte mit Blick, Markierungen und Bodenspuren wieder auf und meldet das
   Fensterereignis `pictures`, damit die Oberfläche leer gebliebene Einheitenbilder neu holen kann. Dauert es länger als 4 s,
@@ -422,8 +491,9 @@ taugt auch für eigene Modelle).
 `node tests/shot.mjs bild.png --url tests/dev/view.html --query "…" --until "window.frames_>10" --logs`. Ein Bild dauert zwei
 Sekunden, mehrere parallel sind in Ordnung. Fehler im Shader erscheinen mit Zeile und Quelltext in der Konsole.
 
-**Haushalt** (Karte 30 × 20, Stufe high, mittlere Grafikkarte: 60 Bilder/s): Einheit ≤ 2500 Dreiecke und ≤ 8 Teile,
-Infanteriefigur ≤ 350, Gebäude ≤ 2500, Baum ≤ 150, Boden ≤ 130 000. Aufbau einer Karte < 400 ms, aller Modelle < 700 ms.
+**Haushalt** (Karte 30 × 20, 1920 × 1080, RTX 4070): ultra ≤ 9 ms, high ≤ 5 ms, mid ≤ 3,3 ms, low ≤ 2,4 ms. Einheit ≤ 4000 Dreiecke
+bei `fine` 1 und ≤ 8 Teile, Infanteriefigur ≤ 600, Gebäude ≤ 4500, Baum ≤ 700, Boden ≤ 160 000. Aufbau einer Karte < 400 ms, aller
+Modelle < 900 ms.
 
 ## 12. Modelle (`models.js`, `props.js`)
 

@@ -24,8 +24,8 @@ function faces(m) {
     for (const at of spots(p))
       for (let v = 0; v < p.mesh.n; v += 3)
         out.push({
-          p: [0, 1, 2].map((k) => [0, 1, 2].map((j) => f[(v + k) * 5 + j] + at[j] + o[j])),
-          c: [...u.subarray(v * 20 + 16, v * 20 + 20)],
+          p: [0, 1, 2].map((k) => [0, 1, 2].map((j) => f[(v + k) * 7 + j] + at[j] + o[j])),
+          c: [...u.subarray(v * 28 + 16, v * 28 + 20)],
         });
   });
   return out;
@@ -68,12 +68,12 @@ each("Netze ohne kaputte Zahlen, Normalen und Farben gültig", (m, k) => {
     const f = new Float32Array(p.mesh.data),
       b = new Int8Array(p.mesh.data),
       u = new Uint8Array(p.mesh.data);
-    assert.ok(p.mesh.n > 0 && p.mesh.n % 3 == 0 && p.mesh.data.byteLength == p.mesh.n * 20, `${k} ${p.id}: Netzgröße`);
+    assert.ok(p.mesh.n > 0 && p.mesh.n % 3 == 0 && p.mesh.data.byteLength == p.mesh.n * 28, `${k} ${p.id}: Netzgröße`);
     for (let v = 0; v < p.mesh.n; v++) {
-      const [x, y, z] = f.subarray(v * 5, v * 5 + 3);
+      const [x, y, z] = f.subarray(v * 7, v * 7 + 3);
       assert.ok([x, y, z].every((q) => Number.isFinite(q) && Math.abs(q) < 2), `${k} ${p.id}: Ecke ${v} ${[x, y, z]}`);
-      assert.ok(Math.hypot(b[v * 20 + 12], b[v * 20 + 13], b[v * 20 + 14]) > 100, `${k} ${p.id}: Normale ${v}`);
-      assert.ok(u[v * 20 + 19] <= Shape.MAT.wet, `${k} ${p.id}: Werkstoff ${u[v * 20 + 19]}`);
+      assert.ok(Math.hypot(b[v * 28 + 12], b[v * 28 + 13], b[v * 28 + 14]) > 100, `${k} ${p.id}: Normale ${v}`);
+      assert.ok(u[v * 28 + 19] <= Shape.MAT.thatch, `${k} ${p.id}: Werkstoff ${u[v * 28 + 19]}`);
     }
   }
 });

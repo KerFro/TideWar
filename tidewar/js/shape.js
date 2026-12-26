@@ -10,7 +10,7 @@
 // Vorne ist +x, oben +y, rechts +z. Ein Hexfeld ist 1,73 breit; Landeinheiten sind etwa 0,9–1,2 lang.
 // Alle Funktionen geben s zurück (verkettbar). move/turn/size wirken bis zum passenden pop().
 const Shape = (() => {
-  // Werkstoffe, siehe Shader "mesh" in gl.js
+  // Werkstoffe; wie sie aussehen, steht in skin.js. Neue nur hinten anhängen: Die Nummern stecken in den Shadern
   const MAT = {
     matte: 0,
     team: 1, // Spielerfarbe, Rot-Anteil = Helligkeit
@@ -22,6 +22,18 @@ const Shape = (() => {
     leaf: 7, // wiegt sich im Wind
     flag: 8, // weht, Spielerfarbe
     wet: 9, // Haut, nasser Stein: glänzt
+    canvas: 10, // Tuch, Plane
+    wood: 11, // Bretter
+    brick: 12, // Ziegelmauer
+    roof: 13, // Dachziegel
+    plaster: 14, // Putz
+    concrete: 15,
+    stone: 16, // Mauer aus Quadern
+    rust: 17,
+    tin: 18, // Wellblech
+    bark: 19, // Rinde
+    chrome: 20, // blankes Metall: Messing, Kupfer, polierter Stahl
+    thatch: 21, // Stroh
   };
   const rgb = (c) => {
     if (Array.isArray(c)) return c;
@@ -83,6 +95,9 @@ const Shape = (() => {
     if (ix.length == 3) out.push([...ix]);
     return out;
   }
+
+  let fine = 1; // Rundungen: so viel mal mehr Ecken, je nach Güte
+  const segs = (n) => (n < 8 || fine == 1 ? n : Math.min(56, 2 * Math.round((n * fine) / 2)));
 
   function make(seed = 1) {
     const F = []; // Dreiecke: { p: [a, b, c], c: [r, g, b, m], g: Glättungsgruppe }
@@ -246,6 +261,7 @@ const Shape = (() => {
        * o: { r2: Radius am Ende, bev: Fase am Ende, cap: false = offen, from/to: Winkelbereich }
        */
       cyl(x, y, z, r, h, n = 12, o = {}) {
+        n = segs(n);
         const r2 = o.r2 ?? r,
           ax = o.ax || "y",
           b = Math.min(o.bev || 0, r2, Math.abs(h)) * (Math.sign(h) || 1),
@@ -278,6 +294,7 @@ const Shape = (() => {
       },
       /** Kugel um (x, y, z). o: { sy, sx, sz: Streckung, half: nur obere Hälfte, rough: Unregelmäßigkeit } */
       ball(x, y, z, r, n = 12, o = {}) {
+        if (!o.rough) n = segs(n);
         const g = ++grp,
           m = Math.max(3, n >> 1),
           V = [],
@@ -309,6 +326,7 @@ const Shape = (() => {
       },
       /** Rohr entlang der Punkte. r: Radius oder Funktion t => Radius. */
       tube(l, r, n = 6, o = {}) {
+        n = segs(n);
         const g = ++grp,
           R = l.map((p, i) => {
             const d = norm(sub(l[Math.min(l.length - 1, i + 1)], l[Math.max(0, i - 1)])),
@@ -418,7 +436,7 @@ const Shape = (() => {
         return F;
       },
       rnd,
-      /** Fertig: { data: ArrayBuffer (20 Byte je Ecke), n, box }. o: { smooth: Winkel in Grad, ao: Stärke 0..1, ground } */
+      /** Fertig: { data: ArrayBuffer (28 Byte je Ecke), n, box }. o: { smooth: Winkel in Grad, ao: Stärke 0..1, ground } */
       done: (o) => finish(F, o),
     };
     function prism(poly, t0, t1, o, P, dir) {
@@ -515,27 +533,78 @@ const Shape = (() => {
       }
       return norm(r);
     };
+    // Kanten: Welche Dreiecke teilen sich welche Kante?
+    const at2 = new Map(),
+      ids = new Map(),
+      id = (p) => {
+        const k = key(p);
+        let v = ids.get(k);
+        if (v == null) ids.set(k, (v = ids.size));
+        return v;
+      },
+      corner = new Array(N);
+    for (const i of keep) {
+      const q = (corner[i] = F[i].p.map(id));
+      for (let x = 0; x < 3; x++) {
+        const a = q[(x + 1) % 3],
+          b = q[(x + 2) % 3],
+          k = a < b ? a * 1048576 + b : b * 1048576 + a,
+          l = at2.get(k);
+        l ? l.push(i) : at2.set(k, [i]);
+      }
+    }
+    /** Knick des Dreiecks i an der Kante gegenüber der Ecke x: Sinus des halben Winkels, außen positiv, in Kehlen negativ. */
+    const fold = (i, x) => {
+      const q = corner[i],
+        a = q[(x + 1) % 3],
+        b = q[(x + 2) % 3],
+        n = fn[i],
+        g = F[i].g;
+      let t = 0;
+      for (const j of at2.get(a < b ? a * 1048576 + b : b * 1048576 + a)) {
+        if (j == i) continue;
+        const m = fn[j],
+          c = n[0] * m[0] + n[1] * m[1] + n[2] * m[2];
+        if (c > (g && F[j].g == g ? Math.min(lim, 0.5) : lim) || c < -0.98) continue; // weich, oder Rückseite derselben Fläche
+        const y = corner[j].findIndex((v) => v != a && v != b),
+          e = F[i].p[(x + 1) % 3],
+          o = F[j].p[y < 0 ? 0 : y],
+          d = n[0] * (o[0] - e[0]) + n[1] * (o[1] - e[1]) + n[2] * (o[2] - e[2]),
+          v = Math.sqrt((1 - c) / 2) * (d < 0 ? 1 : -1);
+        if (Math.abs(v) > Math.abs(t)) t = v;
+      }
+      return t;
+    };
     const ao = o.ao === 0 ? null : voxelAO(F, keep, lo, hi, o),
       n = keep.length * 3,
-      buf = new ArrayBuffer(n * 20),
+      buf = new ArrayBuffer(n * SIZE),
       f = new Float32Array(buf),
       i8 = new Int8Array(buf),
-      u8 = new Uint8Array(buf);
+      u8 = new Uint8Array(buf),
+      w = SIZE / 4;
     let v = 0;
-    for (const i of keep)
-      for (const p of F[i].p) {
-        const m = nrm(i, p),
-          k = v * 20;
-        f[v * 5] = p[0];
-        f[v * 5 + 1] = p[1];
-        f[v * 5 + 2] = p[2];
+    for (const i of keep) {
+      const q = F[i].p,
+        t = [fold(i, 0), fold(i, 1), fold(i, 2)];
+      for (let y = 0; y < 3; y++) {
+        const p = q[y],
+          m = nrm(i, p),
+          k = v * SIZE;
+        f[v * w] = p[0];
+        f[v * w + 1] = p[1];
+        f[v * w + 2] = p[2];
         for (let x = 0; x < 3; x++) i8[k + 12 + x] = Math.round(m[x] * 127);
         i8[k + 15] = Math.round((ao ? ao(p, m) : 1) * 127);
         for (let x = 0; x < 4; x++) u8[k + 16 + x] = F[i].c[x];
+        for (let x = 0; x < 3; x++) i8[k + 20 + x] = Math.round(t[x] * 127);
+        f[v * w + 6] = fn[i][3] / (Math.hypot(...sub(q[(y + 1) % 3], q[(y + 2) % 3])) || 1); // doppelte Fläche durch Grundseite
         v++;
       }
+    }
     return { data: buf, n, box: [lo, hi] };
   }
+  /** Byte je Ecke: Ort 3f, Normale 3b, Verschattung b, Farbe 3ub, Werkstoff ub, Knick an drei Kanten 3b, frei b, Höhe f. */
+  const SIZE = 28;
   /** Verschattung über ein grobes Raster: schnell genug, um alle Modelle beim Start zu backen. */
   function voxelAO(F, keep, lo, hi, o) {
     const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 0.05),
@@ -598,5 +667,17 @@ const Shape = (() => {
       return v;
     };
   }
-  return { MAT, make, ears };
+  return {
+    MAT,
+    SIZE,
+    make,
+    ears,
+    /** Feinheit der Rundungen (1 = wie angegeben): gilt für Körper, die danach entstehen. gl.js setzt sie je Güte. */
+    get fine() {
+      return fine;
+    },
+    set fine(v) {
+      fine = v || 1;
+    },
+  };
 })();

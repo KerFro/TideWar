@@ -25,12 +25,12 @@ function faces(m) {
       u = new Uint8Array(q.mesh.data),
       o = q.at || [0, 0, 0];
     for (let v = 0; v < q.mesh.n; v += 3) {
-      const p = [0, 1, 2].map((k) => [0, 1, 2].map((j) => f[(v + k) * 5 + j] + o[j])),
+      const p = [0, 1, 2].map((k) => [0, 1, 2].map((j) => f[(v + k) * 7 + j] + o[j])),
         d = p[1].map((x, j) => x - p[0][j]),
         e = p[2].map((x, j) => x - p[0][j]),
         n = [d[1] * e[2] - d[2] * e[1], d[2] * e[0] - d[0] * e[2], d[0] * e[1] - d[1] * e[0]],
         a = Math.hypot(...n);
-      out.push({ p, m: u[v * 20 + 19], a: a / 2, n: n.map((x) => x / (a || 1)) });
+      out.push({ p, m: u[v * 28 + 19], a: a / 2, n: n.map((x) => x / (a || 1)) });
     }
   }
   cache.set(m, out);
@@ -88,13 +88,13 @@ test("keine kaputten Zahlen", () => {
       const f = new Float32Array(q.mesh.data),
         i8 = new Int8Array(q.mesh.data),
         u8 = new Uint8Array(q.mesh.data);
-      assert.equal(q.mesh.data.byteLength, q.mesh.n * 20);
+      assert.equal(q.mesh.data.byteLength, q.mesh.n * 28);
       assert.ok((q.at || []).every(Number.isFinite));
       let bad = 0;
       for (let v = 0; v < q.mesh.n; v++) {
-        if (!(Math.abs(f[v * 5]) < 2 && Math.abs(f[v * 5 + 1]) < 2 && Math.abs(f[v * 5 + 2]) < 2)) bad++;
-        const l = Math.hypot(i8[v * 20 + 12], i8[v * 20 + 13], i8[v * 20 + 14]);
-        if (l < 120 || l > 130 || i8[v * 20 + 15] <= 0 || u8[v * 20 + 19] > 9) bad++;
+        if (!(Math.abs(f[v * 7]) < 2 && Math.abs(f[v * 7 + 1]) < 2 && Math.abs(f[v * 7 + 2]) < 2)) bad++;
+        const l = Math.hypot(i8[v * 28 + 12], i8[v * 28 + 13], i8[v * 28 + 14]);
+        if (l < 120 || l > 130 || i8[v * 28 + 15] <= 0 || u8[v * 28 + 19] > 21) bad++;
       }
       assert.equal(bad, 0, `${n}/${b}: ${bad} kaputte Ecken`);
     }

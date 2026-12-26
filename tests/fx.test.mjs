@@ -13,7 +13,7 @@ const cam = { eye: [10, 16, 18], at: [10, 0, 5], fov: 0.5 };
 
 /** Frische Effekte; die Lampen gehen ins Leere, weil sie sonst erst GL.frame abräumt. */
 function fresh(level) {
-  const { Fx, GL } = core(["gl", "shape", "fx"], ["Fx", "GL"]);
+  const { Fx, GL } = core(["glsl", "sky", "skin", "gl", "mats", "post", "shape", "fx"], ["Fx", "GL"]);
   GL.lamp = () => {};
   if (level) GL.setLevel(level);
   Fx.seed(7);
@@ -135,7 +135,7 @@ test("clear mitten im Geschehen räumt ab und erfüllt offene Versprechen", asyn
 });
 
 test("nie mehr Partikel als die Stufe erlaubt", () => {
-  for (const level of ["low", "mid", "high"]) {
+  for (const level of ["low", "mid", "high", "ultra"]) {
     const { Fx, GL, run } = fresh(level);
     let top = 0;
     for (let i = 0; i < 240; i++) {
@@ -154,7 +154,7 @@ test("nie mehr Partikel als die Stufe erlaubt", () => {
 
 test("wenig Partikel auf der kleinsten Stufe", () => {
   const n = {};
-  for (const level of ["low", "high"]) {
+  for (const level of ["low", "high", "ultra"]) {
     const { Fx } = fresh(level);
     Fx.burst("blast", LAND);
     Fx.frame(1 / 60, cam);

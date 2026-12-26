@@ -532,7 +532,6 @@ const Fx = (() => {
     layout(location = 3) in vec4 i2; // Farbe, Deckkraft
     layout(location = 4) in vec4 i3; // Form, Alter 0..1, Hitze, Zufall
     layout(location = 5) in vec4 i4; // additiv, Sonnenseite, Vorschub, Alter in Sekunden
-    uniform highp sampler2DShadow tShadow;
     out vec2 vQ; out vec3 vW;
     flat out vec4 vC, vS, vX; flat out vec2 vR; flat out mat3 vA, vB; // Licht je Achse: rechts, oben, vorn / links, unten, hinten
     mat3 M;
@@ -572,8 +571,7 @@ const Fx = (() => {
         return;
       }
       M = mat3(X, Y, normalize(cross(X, Y)) * (dot(cross(X, Y), e) < 0. ? -1. : 1.));
-      vec3 s = (LP * vec4(c + sun.xyz * (r * .7 + .05), 1.)).xyz * .5 + .5;
-      float sh = sun.w > 0. && all(greaterThan(s, vec3(0.))) && all(lessThan(s, vec3(1.))) ? mix(1., texture(tShadow, s), sun.w) : 1.;
+      float sh = sunAt(c + sun.xyz * (r * .7 + .05));
       sh *= 1. - wind.z * smoothstep(.42, .66, textureLod(tNoise, c.xz * .011 + eye.w * vec2(.0021, .0009), 0.).r);
       add(sun.xyz, sunC.rgb * sh * mix(.35, 1., i4.y));
       vA += mat3(amb(X.y), amb(Y.y), amb(M[2].y));

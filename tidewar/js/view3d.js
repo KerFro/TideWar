@@ -1006,8 +1006,8 @@ const Render = (() => {
       W = w;
       H = h;
       // Bildpunkte je Stufe begrenzen, sonst rechnen sich große Monitore zu Tode
-      const cap = { low: 1.3e6, mid: 2.6e6, high: 5.2e6 }[GL.level] || 5.2e6;
-      GL.size(w, h, max(0.6, min(dpr, GL.level == "low" ? 1 : 2, Math.sqrt(cap / (w * h)))));
+      const cap = [1.3e6, 2.6e6, 5.2e6, 8.4e6][GL.q.tier];
+      GL.size(w, h, max(0.6, min(dpr, GL.q.tier ? 2 : 1, Math.sqrt(cap / (w * h)))));
       Stage.size(w, h);
     },
     load,

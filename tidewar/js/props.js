@@ -31,7 +31,9 @@ const Props = (() => {
     const mesh = s.done({ ground: 0, ...o });
     if (s.soft) {
       const N = new Int8Array(mesh.data),
-        P = new Float32Array(mesh.data);
+        P = new Float32Array(mesh.data),
+        B = Shape.SIZE,
+        W = B / 4;
       let v = 0;
       for (const f of s.faces) {
         const [a, b, c] = f.p,
@@ -40,10 +42,10 @@ const Props = (() => {
         if (Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) < 1e-9) continue; // lässt done() aus
         for (let k = 0; k < 3; k++, v++) {
           if (!f.o) continue;
-          const d = [P[v * 5] - f.o[0], (P[v * 5 + 1] - f.o[1]) / f.o[3] ** 2, P[v * 5 + 2] - f.o[2]],
+          const d = [P[v * W] - f.o[0], (P[v * W + 1] - f.o[1]) / f.o[3] ** 2, P[v * W + 2] - f.o[2]],
             l = Math.hypot(...d) || 1;
-          d.forEach((x, i) => (N[v * 20 + 12 + i] = (x / l) * 126));
-          N[v * 20 + 15] = Math.max(N[v * 20 + 15], 82);
+          d.forEach((x, i) => (N[v * B + 12 + i] = (x / l) * 126));
+          N[v * B + 15] = Math.max(N[v * B + 15], 82);
         }
       }
     }
@@ -155,7 +157,7 @@ const Props = (() => {
     const mesh = s.done({ ao: 0 }),
       N = new Int8Array(mesh.data);
     // Tuch lässt Licht durch: Normalen zum Himmel gekippt, sonst wäre die Fahne im Streiflicht fast schwarz
-    for (let i = 12; i < N.length; i += 20) N[i] = 0, (N[i + 1] = 108), (N[i + 2] = Math.sign(N[i + 2]) * 66);
+    for (let i = 12; i < N.length; i += Shape.SIZE) N[i] = 0, (N[i + 1] = 108), (N[i + 2] = Math.sign(N[i + 2]) * 66);
     return { id: "flag", mesh, at: [x, y, z] };
   };
   /** Mast mit Fahne ab Höhe o.y, dann fertig. o: { y, l, h, art, parts, lights, ray, sea: steht im Wasser } */

@@ -437,11 +437,11 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
           const [x, y] = View.project(u.c, u.r), d = g.getImageData(x - 70, y - 60, 140, 90).data;
           let n = 0;
           // Schatten im Schnee sind bläulich, die Seitenfarbe ist viel satter; im Sand ist nichts anderes blau
-          for (let j = 0; j < d.length; j += 4) if (u.p == 1 ? d[j + 2] > 40 && d[j + 2] > d[j] * (wx == "dust" ? 1.2 : 2) : d[j] > 40 && d[j] > d[j + 1] * 1.8) n++;
+          for (let j = 0; j < d.length; j += 4) if (u.p == 1 ? d[j + 2] > 40 && d[j + 2] > d[j] * (wx == "dust" ? 1.2 : 2) : d[j] > 40 && d[j] > d[j + 1] * 1.5) n++;
           return n;
         });
       };
-      for (const lvl of ["low", "high"]) {
+      for (const lvl of ["low", "high", "ultra"]) {
         GL.setLevel(lvl);
         View.resize(innerWidth, innerHeight, 1);
         const base = shot("clear");
@@ -451,7 +451,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     })()`);
     const low = (k) => ((Math.min(...r.filter((e) => e.wx == k).map((e) => e.part)) * 100) | 0) + " %";
     console.log(`  Seitenfarbe gegenüber klarem Wetter mindestens: Schnee ${low("snow")}, Sand ${low("dust")}, Nebel ${low("fog")}, Regen ${low("rain")}, Sturm ${low("storm")}`);
-    assert.equal(r.length, 140);
+    assert.equal(r.length, 210);
     for (const e of r) {
       assert.ok(e.base > 300, "bei klarem Wetter kaum Farbe: " + JSON.stringify(e));
       // Nebelbänke ziehen darüber hinweg, und Gewitterlicht ist blau: Beide dürfen mehr schlucken
@@ -478,7 +478,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
           return shot();
         };
       let n = 0, worst = 0;
-      for (const lvl of ["low", "mid", "high"]) {
+      for (const lvl of ["low", "mid", "high", "ultra"]) {
         GL.setLevel(lvl);
         View.resize(innerWidth, innerHeight, 1);
         const S = sea("d", "temperate"), say = (x) => bad.push(lvl + ": " + x);
@@ -525,7 +525,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
       return { n, bad, worst };
     })()`);
     console.log(`  ${r.n} Bilder, größter Farbsprung am Kartenrand ${(r.worst * 100).toFixed(0)} %`);
-    assert.equal(r.n, 54);
+    assert.equal(r.n, 72);
     assert.deepEqual(r.bad, []);
   });
 

@@ -68,7 +68,7 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await P.page.key("Escape");
     await P.until(`!Menu.page`, 5000);
     await P.eval(`Save.set("hints", false); Save.set("confirm", false); 0`);
-    for (const g of ["low", "mid", "high"]) {
+    for (const g of ["low", "mid", "high", "ultra"]) {
       await P.eval(`Save.set("gfx", "${g}"); 0`);
       await sleep(700);
       const [m, s] = await P.bright();
@@ -325,7 +325,7 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     assert.equal(await P.eval("window.pwned || 0"), 0);
     // Unbekannte Güte: Das Bild kommt trotzdem
     await P.open("quick=k1&gfx=quatsch");
-    assert.match(await P.eval("GL.level"), /^(low|mid|high)$/);
+    assert.match(await P.eval("GL.level"), /^(low|mid|high|ultra)$/);
   });
 
   scene("Zwei Fenster: Das alte überschreibt nichts und holt den neuen Stand", {}, async (P) => {
