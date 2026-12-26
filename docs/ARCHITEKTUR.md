@@ -1,8 +1,9 @@
 # TideWar – Bauplan
 
 Rundenbasiertes Hex-Strategiespiel im Browser. Reines HTML/CSS/JS: **kein Build-Schritt, keine
-Abhängigkeiten, keine fremden Dateien, keine Netzwerkzugriffe.** Alles (3D-Modelle, Texturen, Musik,
-Geräusche, Porträts) entsteht im Code. Das Spiel muss per Doppelklick (`file://`) und auf GitHub Pages laufen.
+Abhängigkeiten, keine fremden Dateien, keine Netzwerkzugriffe** (einzige Ausnahme: der Zähler, §22).
+Alles (3D-Modelle, Texturen, Musik, Geräusche, Porträts) entsteht im Code. Das Spiel muss per Doppelklick
+(`file://`) und auf GitHub Pages laufen.
 
 Sprache: **Spieltexte Englisch, Kommentare und Doku Deutsch.** Anführungszeichen `"`, 2 Leerzeichen,
 Semikolon, Zeilen bis ~115 Zeichen, sprechende kurze Namen, Kommentare nur, wo sie etwas erklären.
@@ -58,6 +59,7 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `ui.js` | `UI` | Bedienoberfläche im Spiel |
 | `menu.js` | `Menu` | Titel, Kampagne, Gefecht, Einstellungen, Handbuch, Auswertung |
 | `input.js` | `Input` | Maus, Touch, Tastatur |
+| `tally.js` | `Tally` | Zähler: Starts, Partien, Spielzeit (§22); die Liste darin gilt auch für `stats.html` und `tools/zaehler/` |
 | `main.js` | `App View` | Start, Bildschleife, Partien beginnen und beenden, Tonregie |
 
 `data … campaign` sind der **Kern**: ohne DOM, ohne `Math.random`, ohne `Date`. Gleicher Stand + gleiche
@@ -291,6 +293,9 @@ Namen: siehe Kopf von `sfx.js`.
   verstümmelt, falsch adressiert, mit gültiger Prüfsumme und unsinnigem Inhalt, dazu mehrere Fenster und gesperrten Speicher.
 - `tests/resume.test.mjs` schließt das Fenster in ungünstigen Augenblicken (mitten in der entscheidenden Runde, zu zweit im Nebel,
   nach versiegeltem Brief) und prüft, dass danach jede Seite genau das weiß und sieht, was sie vorher wusste und sah.
+- `tests/zaehler.test.mjs` prüft den Zähler von der Liste bis zur Auswertung gegen ein nachgestelltes GitHub (`tests/lib/github.mjs`), das
+  ablehnt, was das echte ablehnt, und auf Wunsch bei jeder Anfrage ausfällt. `tests/lib/online.mjs` zeigt das Spiel im Browser unter
+  seiner echten Adresse, ohne dass etwas ins Netz geht. Neue fremde Adressen verbietet `tests/pages.test.mjs`.
 - `tests/pages.test.mjs` lädt eine neue Fassung unter derselben Adresse nach, während der Browser die vorige noch im Speicher
   hat, wie es auf GitHub Pages vorkommt.
 - `tests/fuzz.test.mjs` spielt Zufallspartien und prüft nach jeder Runde, was immer gelten muss (`sane` in
@@ -972,3 +977,27 @@ Seite in dieser Runde fest.
 **Fremder Text:** `Net.read` prüft Prüfsumme, Aufbau, Karte und Regeln. Eine Einladung mit unbekannten oder unmöglichen Regeln wird
 abgelehnt statt still geändert, denn sonst liefen die beiden Partien von der ersten Runde an auseinander. `Net.arrive` prüft Partie,
 Seite, Runde und Spielstand; unerlaubte Befehle darin wirft `Sim.check` heraus.
+
+## 22. Zähler (`tally.js`, `stats.html`, `tools/zaehler/`)
+
+Was der Besitzer wissen muss, steht in `tidewar/README.md`; hier, woran die Zahlen hängen.
+
+```js
+Tally.init()                 // einmal beim Start, von main.js; hängt sich an start, over und crash von Game
+Tally.hit(name)              // ein Strich: lädt still die Datei gleichen Namens aus dem Release „zaehler“
+Tally.LIST                   // { name: "Gruppe: Eintrag" }, die einzige Liste: Spiel, Workflow und Auswertung lesen sie
+```
+
+**Weg einer Zahl:** `hit` → GitHub zählt den Abruf → `zaehler.mjs` (Workflow, nachts und nach jeder Veröffentlichung) hängt den Stand an
+`verlauf.csv` auf dem Zweig `stats` → `stats.html` rechnet daraus und aus dem Stand von eben Tage und Summen.
+
+**Summe:** Die Zahl einer Datei steigt nur. Fällt sie, wurde die Datei neu angelegt und zählt wieder von null; die Gesamtzahl ist deshalb
+die Summe der Zuwächse. Antwortet GitHub nur veraltet, ist die Datei älter als die letzte Zeile, und es gilt der höhere Wert.
+`verlauf.mjs` und `stats.html` rechnen das getrennt, ein Test hält sie gleich.
+
+**Was nie passieren darf:** eine Zähldatei ersetzen (sie zählt dann von null), einen Namen der Liste ändern, aus dem Workflow nach `main`
+schreiben, `hit` aus dem Kern rufen. Und das Spiel wartet nie auf eine Antwort: Ohne Netz läuft es genauso.
+
+**Wo nicht gezählt wird:** überall außer auf der echten Adresse (`HOSTS`), im fremden Rahmen, unter Fernsteuerung, bei „Do Not Track“,
+„Global Privacy Control“ und abgeschalteter Einstellung `count`. Spielzeit läuft nur bei sichtbarem Fenster, laufender Partie und
+Eingaben in den letzten drei Minuten; Darstellung und Bildrate werden einmal nach zwei Minuten Spiel gemessen (`window.frames_`).

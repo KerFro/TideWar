@@ -254,7 +254,7 @@ const App = (() => {
     Save.store();
     document.body.classList.add("in-film");
     grace = 2;
-    await Film.play();
+    if (await Film.play()) Tally.hit(Film.t < Film.len ? "film-weg" : "film-ganz");
     document.body.classList.remove("in-film");
     page = null; // Kamera und Musik richten sich neu nach der offenen Seite
     if (!Game.S) demo();
@@ -727,6 +727,7 @@ const App = (() => {
     Menu.init();
     Input.init();
     hook();
+    Tally.init();
     Ton.init();
     addEventListener("resize", size);
     matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => settings("calm"));
@@ -749,6 +750,7 @@ const App = (() => {
   addEventListener("load", () =>
     start().catch((e) => {
       console.error(e);
+      Tally.hit("fehler");
       boot.classList.add("bad");
       boot.append(Object.assign(document.createElement("p"), { textContent: "TideWar could not start: " + e.message }));
     }),

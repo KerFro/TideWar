@@ -1,0 +1,937 @@
+<!doctype html>
+<html lang="de">
+  <!-- Auswertung des Zählers (docs/ARCHITEKTUR.md §22). Eine Seite für sich: Außer tally.js, woher sie weiß, was gezählt wird,
+       braucht sie nichts vom Spiel. Die Zahlen holt sie bei GitHub: den Stand von eben aus dem Release „zaehler“, die Tage davor
+       aus verlauf.csv auf dem Zweig „stats“. -->
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f3ebd9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0e1d29" media="(prefers-color-scheme: dark)" />
+    <title>Tidewar in Zahlen</title>
+    <link rel="icon" href="icon.svg" />
+    <style>
+      /* Meer ist alles, was je Start zählt, Sand alles, was je Partie zählt. Beide geprüft auf Farbfehlsichtigkeit und Kontrast. */
+      :root {
+        --page: #f3ebd9;
+        --ink: #0a1722;
+        --dim: #5f5742;
+        --line: rgba(10, 23, 34, 0.16);
+        --band: rgba(10, 23, 34, 0.07);
+        --sea: #0b739b;
+        --sand: #b0740f;
+        --slate: #5c6a70;
+        --on-sand: #0a1722;
+        --on-slate: #fff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --page: #0e1d29;
+          --ink: #efe5cf;
+          --dim: #a9b4b4;
+          --line: rgba(239, 229, 207, 0.17);
+          --band: rgba(239, 229, 207, 0.08);
+          --sea: #2b9ac4;
+          --sand: #c98f2e;
+          --slate: #7f8f97;
+          --on-slate: #0a1722;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font: 400 16px/1.5 "Bahnschrift", "DIN Alternate", "DIN Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
+        -webkit-text-size-adjust: 100%;
+      }
+      header,
+      main,
+      footer {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 0 max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      dl,
+      dd {
+        margin: 0;
+      }
+      h1 {
+        font-size: 30px;
+        font-weight: 600;
+        line-height: 1.15;
+      }
+      h2 {
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1.25;
+      }
+      h3 {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 3px;
+      }
+      .dim {
+        color: var(--dim);
+      }
+      :focus-visible {
+        outline: 2px solid var(--sea);
+        outline-offset: 3px;
+      }
+
+      /* ---- Kopf ---- */
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px 32px;
+        padding-top: 32px;
+      }
+      header p {
+        margin-top: 4px;
+        color: var(--dim);
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      nav a,
+      nav button {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 16px;
+        border: 1px solid var(--line);
+        border-radius: 2px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      nav :is(a, button):hover {
+        background: var(--band);
+      }
+      nav button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .note {
+        max-width: 76ch;
+        margin-top: 24px;
+        padding: 14px 18px;
+        border: 1px solid var(--line);
+        border-radius: 2px;
+        background: var(--band);
+      }
+      .note b {
+        display: block;
+      }
+
+      /* ---- Die zwei großen Zahlen: unten steht das Wasser, wie im Schriftzug des Spiels ---- */
+      .hero {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+        gap: 32px 48px;
+        margin-top: 40px;
+      }
+      .hero section {
+        container-type: inline-size;
+      }
+      .hero h2 {
+        font-size: 20px;
+      }
+      .big {
+        position: relative;
+        width: max-content;
+        font-size: clamp(76px, 12vw, 132px);
+        font-size: min(clamp(76px, 12vw, 132px), 200cqw / var(--z)); /* auch sieben Stellen sollen aufs Handy passen */
+        font-weight: 600;
+        line-height: 1;
+        letter-spacing: -0.01em;
+      }
+      .big span {
+        display: block;
+        -webkit-mask: var(--air) 0 0 / var(--cut);
+        mask: var(--air) 0 0 / var(--cut);
+      }
+      .big span + span {
+        position: absolute;
+        inset: 0;
+        color: var(--wet);
+        -webkit-mask: var(--water) 0 0 / var(--cut);
+        mask: var(--water) 0 0 / var(--cut);
+      }
+      .hero {
+        --cut: 80px 100% repeat-x;
+        --air: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0H64V58q-8-5-16 0t-16 0-16 0-16 0z'/%3E%3C/svg%3E");
+        --water: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 100' preserveAspectRatio='none'%3E%3Cpath d='M0 62q8 5 16 0t16 0 16 0 16 0V100H0z'/%3E%3C/svg%3E");
+      }
+      .since {
+        margin-top: 24px;
+        color: var(--dim);
+      }
+      .hero dl,
+      .side {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 32px;
+      }
+      dt {
+        color: var(--dim);
+        font-size: 15px;
+      }
+      dd {
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1.2;
+      }
+      .side {
+        margin-top: 32px;
+        padding: 20px 0;
+        border-top: 1px solid var(--line);
+        gap: 16px 48px;
+      }
+
+      /* ---- Zeitraum ---- */
+      fieldset {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        margin: 0;
+        padding: 20px 0;
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+      legend {
+        float: left; /* sonst steht sie über der Reihe statt darin */
+        padding: 0;
+        font-weight: 600;
+      }
+      .seg {
+        display: flex;
+        border: 1px solid var(--line);
+        border-radius: 2px;
+      }
+      .seg label {
+        position: relative;
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 14px;
+        cursor: pointer;
+      }
+      .seg label + label {
+        border-left: 1px solid var(--line);
+      }
+      .seg input {
+        position: absolute;
+        opacity: 0;
+      }
+      .seg label:hover {
+        background: var(--band);
+      }
+      .seg label:has(:checked) {
+        background: var(--ink);
+        color: var(--page);
+      }
+      .seg label:has(:focus-visible) {
+        outline: 2px solid var(--sea);
+        outline-offset: 2px;
+      }
+
+      /* ---- Abschnitte ---- */
+      .part {
+        display: grid;
+        grid-template-columns: 180px minmax(0, 1fr);
+        gap: 20px 40px;
+        padding: 36px 0 40px;
+        border-top: 1px solid var(--line);
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+        gap: 36px 56px;
+        align-items: start;
+      }
+      .pair > * {
+        min-width: 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 5px 0;
+        font-weight: 400;
+        text-align: left;
+        vertical-align: middle;
+        line-height: 1.25;
+      }
+      td {
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      thead th {
+        color: var(--dim);
+        font-size: 14px;
+        text-align: right;
+      }
+      thead th:first-child {
+        text-align: left;
+      }
+      .bars {
+        margin-top: 8px;
+        table-layout: fixed; /* so beginnen die Balken aller Tabellen an derselben Stelle */
+      }
+      .bars th[scope="row"] {
+        padding-right: 14px;
+      }
+      .bars thead th:first-child {
+        width: 37%;
+      }
+      .bars thead th:nth-child(3) {
+        width: 74px;
+      }
+      .bars thead th:nth-child(4) {
+        width: 62px;
+      }
+      .bars .rail {
+        display: grid;
+      }
+      .bars i {
+        grid-area: 1 / 1;
+        width: calc(var(--w) * 100%);
+        min-width: calc(min(1, var(--w) * 1000) * 2px); /* eins von tausend soll man noch sehen */
+        height: 14px;
+        border-radius: 0 4px 4px 0;
+        background: var(--c);
+      }
+      .bars i.try {
+        opacity: 0.3;
+      }
+      .key {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+        margin-top: 12px;
+        color: var(--dim);
+        font-size: 15px;
+      }
+      .key span::before {
+        content: "";
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        margin-right: 7px;
+        border-radius: 2px;
+        background: var(--c);
+        vertical-align: -1px;
+      }
+      .key .try::before {
+        opacity: 0.3;
+      }
+      .key .even::before,
+      .stack .even {
+        background: none; /* weder gewonnen noch verloren: nur ein Rahmen */
+        box-shadow: inset 0 0 0 1px var(--dim);
+      }
+      .duel {
+        margin-top: 12px;
+      }
+      .duel p {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .stack {
+        display: flex;
+        gap: 2px;
+        height: 28px;
+        margin-top: 4px;
+      }
+      .stack i {
+        flex: var(--n) 1 0;
+        min-width: 3px;
+        padding-left: 8px;
+        border-radius: 4px;
+        background: var(--c);
+        color: var(--on);
+        font-style: normal;
+        line-height: 28px;
+      }
+      details {
+        margin-top: 16px;
+      }
+      summary {
+        width: max-content;
+        min-height: 32px;
+        color: var(--dim);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        cursor: pointer;
+      }
+      .wide {
+        max-height: 420px;
+        overflow: auto;
+      }
+      .wide :is(th, td) {
+        padding: 6px 14px 6px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .wide thead th {
+        position: sticky;
+        top: 0;
+        background: var(--page);
+      }
+
+      /* ---- Verlauf ---- */
+      figure {
+        position: relative;
+        margin: 0;
+      }
+      svg.run {
+        display: block;
+        width: 100%;
+        touch-action: pan-y;
+      }
+      .run text {
+        fill: var(--dim);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      .run .name {
+        fill: var(--ink);
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .run line {
+        stroke: var(--line);
+        shape-rendering: crispEdges;
+      }
+      .run .at {
+        fill: var(--band);
+      }
+      .tip {
+        position: absolute;
+        top: 0;
+        z-index: 2;
+        padding: 8px 12px;
+        border-radius: 2px;
+        background: var(--ink);
+        color: var(--page);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      .tip b {
+        font-size: 18px;
+      }
+      .tip p::before {
+        content: "";
+        display: inline-block;
+        width: 14px;
+        height: 3px;
+        margin-right: 8px;
+        background: var(--c, transparent);
+        vertical-align: middle;
+      }
+      .tip p:first-child::before {
+        display: none;
+      }
+
+      footer {
+        padding-top: 28px;
+        padding-bottom: 48px;
+      }
+      footer > * {
+        max-width: 68ch;
+        border-top: 1px solid var(--line);
+        padding-top: 20px;
+      }
+      footer p + p {
+        margin-top: 12px;
+      }
+      @media (max-width: 860px) {
+        .part {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 520px) {
+        header {
+          padding-top: 24px;
+        }
+        .hero {
+          --cut: 48px 100% repeat-x;
+          margin-top: 28px;
+        }
+        .seg {
+          width: 100%;
+        }
+        .seg label {
+          flex: 1 1 auto;
+          justify-content: center;
+          padding: 0 6px;
+        }
+        .side {
+          gap: 16px 32px;
+        }
+      }
+      @media (forced-colors: active) {
+        .big span {
+          -webkit-mask: none;
+          mask: none;
+        }
+        .big span + span {
+          display: none;
+        }
+        :is(.bars, .stack) i,
+        .key span::before {
+          forced-color-adjust: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Tidewar in Zahlen</h1>
+        <p id="stand" role="status">Die Zahlen werden geholt …</p>
+      </div>
+      <nav>
+        <a href="index.html">Zum Spiel</a>
+        <button type="button" id="csv" disabled>Als CSV speichern</button>
+      </nav>
+    </header>
+    <main id="main"></main>
+    <footer>
+      <div>
+        <p>
+          Gezählt werden nur Summen: Startet jemand das Spiel, steigt eine Zahl um eins. Es gibt keine Kennung, keine Cookies und
+          nichts, woran man Spieler erkennt. Wer im Browser „Do Not Track“ oder „Global Privacy Control“ eingeschaltet hat oder den
+          Zähler in den Einstellungen des Spiels abschaltet, fehlt hier.
+        </p>
+        <p>
+          Ein Start ist ein Aufruf der Seite, eine Partie ein neu begonnenes Gefecht oder eine Mission; Fortsetzen zählt nicht noch
+          einmal, eine Fernpartie einmal für beide.
+        </p>
+        <p id="links"></p>
+      </div>
+    </footer>
+    <noscript>Diese Seite braucht JavaScript.</noscript>
+    <script src="js/tally.js"></script>
+    <script>
+      (() => {
+        const { LIST, REPO, TAG } = Tally,
+          NAMES = Object.keys(LIST),
+          HOUR = 36e5,
+          DAY = 24 * HOUR,
+          $ = (id) => document.getElementById(id),
+          num = (n) => n.toLocaleString("de-DE"),
+          pct = (a, b) => (b ? Math.round((a / b) * 100) + " %" : "–"),
+          date = (t, o) => new Date(t).toLocaleDateString("de-DE", o),
+          clock = (t) => new Date(t).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " Uhr";
+        /** Beschriftung ohne das Wort vor dem Doppelpunkt */
+        const label = (n) => LIST[n].split(": ")[1] || LIST[n],
+          group = (k) => NAMES.filter((n) => n.startsWith(k + "-")),
+          part = (k, s) => (LIST[k + "-" + s] ? k + "-" + s : "");
+
+        // ---------- Rechnen ----------
+        // Ein Tag ist eine laufende Nummer nach der Uhr dessen, der die Seite ansieht
+        const dayOf = (t) => ((t = new Date(t)), Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / DAY),
+          begin = (d) => ((d = new Date(d * DAY)), new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()).getTime());
+
+        /** Liest verlauf.csv, siehe tools/zaehler/verlauf.mjs: [{ t, v: { Name: Zahl } }] */
+        function rows(text) {
+          const [head, ...l] = text.split(/\r?\n/).filter(Boolean).map((z) => z.split(","));
+          if (!head || head[0] != "stand") return [];
+          return l
+            .map((z) => ({ t: Date.parse(z[0]), v: Object.fromEntries(head.slice(1).map((n, i) => [n, z[i + 1]]).filter((x) => /^\d+$/.test(x[1])).map(([n, x]) => [n, +x])) }))
+            .filter((r) => r.t > 0)
+            .sort((a, b) => a.t - b.t);
+        }
+        /**
+         * Macht aus den Ständen Zuwächse je Tag: { from, to, day: [{ Name: Zahl }], sum: { Name: Zahl } }. Der letzte Tag ist der des
+         * letzten Standes.
+         * Fällt ein Stand, wurde die Datei neu angelegt; dann ist der ganze neue Stand Zuwachs.
+         */
+        function course(R) {
+          const from = dayOf(R[0].t),
+            // Der nächtliche Lauf kommt etwas nach Mitternacht; was er findet, gehört zum Tag davor
+            edge = (r) => (!r.live && r.t - begin(dayOf(r.t)) < 3 * HOUR ? begin(dayOf(r.t)) : r.t),
+            end = (r) => Math.max(edge(r) - 1, begin(from)),
+            to = dayOf(end(R.at(-1))),
+            day = Array.from({ length: to - from + 1 }, () => ({})),
+            sum = {},
+            was = {}; // je Kennzahl der letzte bekannte Stand
+          for (const r of R)
+            for (const n in r.v) {
+              const w = was[n],
+                k = !w || r.v[n] < w.k ? r.v[n] : r.v[n] - w.k,
+                b = end(r),
+                a = w ? Math.min(w.t, b) : b,
+                z = dayOf(b);
+              was[n] = { t: edge(r), k: r.v[n] };
+              if (!k) continue;
+              sum[n] = (sum[n] || 0) + k;
+              // Fehlen Tage dazwischen, verteilt sich der Zuwachs gleichmäßig. Gerundet wird die laufende Summe, so geht nichts verloren
+              for (let d = dayOf(a), had = 0; d <= z; d++) {
+                const s = d == z ? k : Math.round((k * (begin(d + 1) - a)) / (b - a)),
+                  x = day[d - from];
+                x[n] = (x[n] || 0) + s - had;
+                had = s;
+              }
+            }
+          return { from, to, day, sum };
+        }
+        const add = (l) => {
+          const o = {};
+          for (const x of l) for (const n in x) o[n] = (o[n] || 0) + x[n];
+          return o;
+        };
+
+        // ---------- Holen ----------
+        /** Liefert { text } oder { bad: "fehlt" | "voll" | "stumm", until: ab wann es wieder geht } */
+        async function load(url) {
+          const stop = new AbortController(),
+            late = setTimeout(() => stop.abort(), 15000);
+          try {
+            const r = await fetch(url, { signal: stop.signal });
+            if (r.ok) return { text: await r.text() };
+            if (r.status == 404) return { bad: "fehlt" };
+            return { bad: r.status == 403 || r.status == 429 ? "voll" : "stumm", until: r.headers.get("x-ratelimit-reset") * 1000 };
+          } catch (x) {
+            return { bad: "stumm" };
+          } finally {
+            clearTimeout(late);
+          }
+        }
+        /** Der Stand von eben: { t, v: { Name: Zahl }, born: { Name: angelegt am }, bad }. GitHub beantwortet je Anschluss 60 Fragen in
+            der Stunde und zählt selbst nur alle zehn Minuten nach; so lange genügt die letzte Antwort. */
+        async function state() {
+          const KEY = "tidewar-stats";
+          let old = null;
+          try {
+            old = JSON.parse(localStorage.getItem(KEY));
+          } catch (x) {}
+          if (!old || !old.v || !old.born || !(old.t <= Date.now())) old = null;
+          if (old && Date.now() - old.t < 10 * 6e4) return old;
+          const r = await load(`https://api.github.com/repos/${REPO}/releases/tags/${TAG}`);
+          if (r.bad) return { ...old, ...r };
+          const s = { t: Date.now(), v: {}, born: {} };
+          try {
+            for (const a of JSON.parse(r.text).assets)
+              if (a.state == "uploaded" && NAMES.includes(a.name)) (s.v[a.name] = a.download_count), (s.born[a.name] = Date.parse(a.created_at));
+          } catch (x) {
+            return { ...old, bad: "stumm" }; // da hat jemand anders geantwortet, etwa die Anmeldeseite eines WLANs
+          }
+          try {
+            localStorage.setItem(KEY, JSON.stringify(s));
+          } catch (x) {} // gesperrter Speicher: dann eben jedes Mal fragen
+          return s;
+        }
+
+        // ---------- Bausteine ----------
+        /** h("p.klasse", { attribut: wert }, "Text", knoten …) */
+        function h(what, ...kids) {
+          const [tag, ...cls] = what.split("."),
+            e = document.createElement(tag);
+          if (cls.length) e.className = cls.join(" ");
+          for (const k of kids.flat())
+            if (k && k.constructor == Object) for (const a in k) e.setAttribute(a, k[a]);
+            else if (k || k === 0) e.append(k);
+          return e;
+        }
+        const s = (tag, o, text) => {
+          const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+          for (const k in o) e.setAttribute(k, o[k]);
+          if (text) e.textContent = text;
+          return e;
+        };
+        const color = (c, on) => ({ style: `--c: var(--${c})` + (on ? `; --on: var(--${on})` : "") });
+
+        /** Tabelle mit Balken. list: [[Beschriftung, Zahl]] */
+        function bars(title, list, c) {
+          const max = Math.max(1, ...list.map((x) => x[1])),
+            all = list.reduce((a, x) => a + x[1], 0);
+          return h("section", h("h3", title), h("table.bars", color(c), h("thead", h("tr", ["", "", "Anzahl", "Anteil"].map((t) => h("th", { scope: "col" }, t)))),
+            h("tbody", list.map(([t, n]) => h("tr", h("th", { scope: "row" }, t), h("td", { "aria-hidden": "true" }, h("div.rail", h("i", { style: `--w: ${n / max}` }))), h("td", num(n)), h("td.dim", pct(n, all)))))));
+        }
+        /** Eine Gruppe der Liste als Tabelle mit Balken */
+        const tally = (k, title, c, S) => group(k).length && bars(title || LIST[group(k)[0]].split(": ")[0], group(k).map((n) => [label(n), S[n] || 0]), c);
+
+        /** Wie weit die Kampagne gespielt wird: je Mission alle Anläufe, darin die geschafften */
+        function funnel(S) {
+          const l = group("geschafft").map((n) => [label(n), S[n] || 0, S[n.replace("geschafft", "anlauf")] || 0]),
+            max = Math.max(1, ...l.flat().filter(Number.isFinite));
+          return h("section", h("h3", "Wie weit Spieler kommen"),
+            h("table.bars", color("sand"), h("thead", h("tr", ["Mission", "", "geschafft", "Anläufe"].map((t) => h("th", { scope: "col" }, t)))),
+              h("tbody", l.map(([t, n, m]) => h("tr", h("th", { scope: "row" }, t), h("td", { "aria-hidden": "true" }, h("div.rail", h("i.try", { style: `--w: ${m / max}` }), h("i", { style: `--w: ${n / max}` }))), h("td", num(n)), h("td.dim", num(m)))))),
+            h("p.key", h("span", color("sand"), "geschafft, je Gerät einmal"), h("span.try", color("sand"), "Anläufe bis dahin")));
+        }
+
+        /** Wie Partien ausgehen, für alles, was man gewinnen kann */
+        const END = [
+          ["sieg", "gewonnen", "sand", "on-sand"],
+          ["remis", "unentschieden", "even", "ink"],
+          ["niederlage", "verloren", "slate", "on-slate"],
+        ];
+        function results(S) {
+          const kinds = [...new Set(NAMES.filter((n) => /-(sieg|ende)$/.test(n)).map((n) => n.split("-")[0]))],
+            n = (k, e) => S[k + "-" + e] || 0,
+            name = (k) => LIST[NAMES.find((n) => n.startsWith(k + "-"))].split(": ")[0],
+            cols = [["partie", "begonnen"], ...END, ["ende", "zu Ende"], ["abbruch", "abgebrochen"]];
+          return h("section", h("h3", "Wie Partien ausgehen"),
+            kinds.filter((k) => part(k, "sieg")).map((k) => {
+              const l = END.filter(([e]) => part(k, e)),
+                all = l.reduce((a, [e]) => a + n(k, e), 0);
+              return h("div.duel", h("p", h("span", name(k)), h("span.dim", all ? pct(n(k, "sieg"), all) + " gewonnen" : "noch keine zu Ende")),
+                all ? h("div.stack", { role: "img", "aria-label": l.map(([e, t]) => `${n(k, e)} ${t}`).join(", ") },
+                  l.filter(([e]) => n(k, e)).map(([e, t, c, on]) => h("i." + c, { style: `--n: ${n(k, e)}; ${color(c, on).style}`, title: `${num(n(k, e))} ${t}` }, n(k, e) / all > 0.09 ? num(n(k, e)) : ""))) : "");
+            }),
+            h("p.key", END.map(([, t, c]) => h("span." + c, color(c), t))),
+            h("details", h("summary", "Alle Arten als Tabelle"), h("div.wide", h("table", h("thead", h("tr", h("th", { scope: "col" }, ""), cols.map(([, t]) => h("th", { scope: "col" }, t)))),
+              h("tbody", kinds.map((k) => h("tr", h("th", { scope: "row" }, name(k)), cols.map(([e]) => h("td", e == "partie" ? num(S["partie-" + k] || 0) : part(k, e) ? num(n(k, e)) : "–")))))))));
+        }
+
+        // ---------- Verlauf ----------
+        const games = (o) => group("partie").reduce((a, n) => a + (o[n] || 0), 0);
+        /** Fasst die Tage ab first zu Säulen zusammen: je Tag, bei mehr als zwei Monaten je Woche, bei mehr als zwei Jahren je Monat */
+        function columns(C, first) {
+          const n = C.to - first + 1,
+            unit = n > 730 ? "Monat" : n > 62 ? "Woche" : "Tag",
+            // Der 1. Januar 1970 war ein Donnerstag, Wochen beginnen am Montag
+            head = { Tag: (d) => d, Woche: (d) => d - ((d + 3) % 7), Monat: (d) => d - new Date(d * DAY).getUTCDate() + 1 }[unit],
+            l = [];
+          for (let d = first; d <= C.to; d++) {
+            const x = C.day[d - C.from] || {};
+            if (!l.length || head(d) != head(l.at(-1).d)) l.push({ d, last: d, starts: 0, games: 0 });
+            const z = l.at(-1);
+            z.last = d;
+            z.starts += x.start || 0;
+            z.games += games(x);
+          }
+          const D = { day: "numeric", month: "long" };
+          for (const z of l) {
+            const [a, b] = [begin(z.d), begin(z.last)];
+            z.name =
+              unit == "Tag" ? date(a, { weekday: "long", ...D }) : unit == "Monat" ? date(a, { month: "long", year: "numeric" }) : z.d == z.last ? date(a, { ...D, year: "numeric" }) : `${date(a, D)} bis ${date(b, { ...D, year: "numeric" })}`;
+            if (z.last == dayOf(Date.now())) z.name += ", bisher";
+            z.short = unit == "Monat" ? date(a, { month: "short", year: "2-digit" }) : date(a, { day: "numeric", month: "numeric" });
+          }
+          return { unit, l };
+        }
+        function run(C, first) {
+          const { unit, l } = columns(C, first),
+            ROWS = [
+              ["starts", "Starts je " + unit, "sea"],
+              ["games", "Partien je " + unit, "sand"],
+            ],
+            box = h("figure"),
+            tip = h("div.tip", { role: "status", hidden: "" }),
+            TOP = 34, // Platz für die Überschrift einer Reihe
+            H = 104,
+            GAP = 30;
+          let W = 0,
+            at = -1,
+            show = () => {};
+          function draw() {
+            W = box.clientWidth;
+            // Achse zuerst: Wie breit ihre Zahlen sind, entscheidet, wo die Säulen anfangen
+            const axis = ROWS.map(([k]) => {
+                const max = Math.max(1, ...l.map((z) => z[k])),
+                  e = 10 ** Math.floor(Math.log10(max / 3)),
+                  step = Math.max(1, [1, 2, 5, 10].map((m) => m * e).find((m) => max / m <= 3));
+                return { step, top: Math.ceil(max / step) * step };
+              }),
+              left = 14 + 7.5 * Math.max(...axis.map((a) => num(a.top).length)),
+              slot = (W - left) / l.length,
+              thick = Math.min(24, Math.max(1, slot - 2)),
+              x = (i) => left + slot * i + (slot - thick) / 2,
+              bottom = ROWS.length * (TOP + H) + (ROWS.length - 1) * GAP,
+              g = s("svg", { class: "run", viewBox: `0 0 ${W} ${bottom + 24}`, height: bottom + 24, tabindex: 0, role: "img" });
+            g.setAttribute("aria-label", `Starts und Partien je ${unit}. Pfeiltasten zeigen einzelne Säulen, darunter steht alles als Tabelle.`);
+            const band = s("rect", { class: "at", y: 0, height: bottom, width: slot, visibility: "hidden" });
+            g.append(band);
+            ROWS.forEach(([k, t, c], r) => {
+              const y0 = r * (TOP + H + GAP) + TOP + H,
+                { step, top } = axis[r];
+              g.append(s("text", { class: "name", x: 0, y: y0 - H - 16 }, t));
+              for (let v = 0; v <= top; v += step) {
+                const y = Math.round(y0 - (v / top) * H) + 0.5;
+                g.append(s("line", { x1: left, x2: W, y1: y, y2: y }), s("text", { x: left - 8, y: y + 4, "text-anchor": "end" }, num(v)));
+              }
+              l.forEach((z, i) => {
+                const n = Math.max(1, (z[k] / top) * H),
+                  q = Math.min(4, thick / 2, n);
+                if (z[k]) g.append(s("path", { fill: `var(--${c})`, d: `M${x(i).toFixed(2)} ${y0}v${(q - n).toFixed(2)}q0 ${-q} ${q} ${-q}h${(thick - 2 * q).toFixed(2)}q${q} 0 ${q} ${q}V${y0}z` }));
+              });
+            });
+            // Beschriftet wird von hinten, damit der heutige Tag immer dabei ist
+            const every = Math.ceil(56 / slot);
+            for (let i = l.length - 1; i >= 0; i -= every) {
+              const mid = left + slot * (i + 0.5),
+                end = mid > W - 18;
+              g.append(s("text", { x: end ? W : mid, y: bottom + 20, "text-anchor": end ? "end" : "middle" }, l[i].short));
+            }
+            show = (i) => {
+              at = i;
+              const z = l[i];
+              tip.hidden = !z;
+              band.setAttribute("visibility", z ? "visible" : "hidden");
+              if (!z) return;
+              band.setAttribute("x", left + slot * i);
+              tip.replaceChildren(h("p", z.name), ...ROWS.map(([k, , c]) => h("p", color(c), h("b", num(z[k])), " " + (k == "starts" ? (z[k] == 1 ? "Start" : "Starts") : z[k] == 1 ? "Partie" : "Partien"))));
+              const w = tip.offsetWidth,
+                m = left + slot * (i + 0.5);
+              tip.style.left = Math.round(m + 14 + w > W ? Math.max(0, m - 14 - w) : m + 14) + "px";
+            };
+            const near = (e) => {
+              const i = Math.floor((e.clientX - g.getBoundingClientRect().left - left) / slot);
+              show(i >= 0 && i < l.length ? i : -1);
+            };
+            g.onpointermove = g.onpointerdown = near;
+            g.onpointerleave = (e) => e.pointerType == "mouse" && show(-1);
+            g.onblur = () => show(-1);
+            g.onfocus = () => g.matches(":focus-visible") && at < 0 && show(l.length - 1);
+            g.onkeydown = (e) => {
+              const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: l.length - 1, Escape: -1 }[e.key];
+              if (to == null) return;
+              e.preventDefault();
+              show(e.key == "Escape" ? -1 : Math.min(l.length - 1, Math.max(0, to)));
+            };
+            const had = box.querySelector("svg"),
+              kept = had && had === document.activeElement;
+            had ? had.replaceWith(g) : box.prepend(g);
+            if (kept) g.focus();
+          }
+          box.append(tip);
+          new ResizeObserver(() => box.clientWidth && box.clientWidth != W && draw()).observe(box);
+          return h("div", box, h("details", h("summary", "Als Tabelle"), h("div.wide", h("table", h("thead", h("tr", [unit, "Starts", "Partien"].map((t) => h("th", { scope: "col" }, t)))),
+            h("tbody", [...l].reverse().map((z) => h("tr", h("th", { scope: "row" }, z.name), h("td", num(z.starts)), h("td", num(z.games)))))))));
+        }
+
+        // ---------- Seite ----------
+        const hours = (min) => (min < 60 ? min + " Min." : (min / 60).toLocaleString("de-DE", { maximumFractionDigits: min < 6000 ? 1 : 0 }) + " Std."),
+          big = (t, n, c, l) => h("section", h("h2", t), h("p.big", { style: `--wet: var(--${c}); --z: ${n.length}` }, h("span", n), h("span", { "aria-hidden": "true" }, n)), h("dl", l.map(([t, n]) => h("div", h("dt", t), h("dd", n))))),
+          note = (head, text) => h("p.note", h("b", head), text),
+          section = (t, ...kids) => h("section.part", h("h2", t), h("div.pair", ...kids));
+
+        /** Was gerade nicht zu haben ist, und was man tun kann */
+        function troubles(live, past) {
+          const l = [],
+            still = past.bad && !live.v ? "" : " Hier steht der letzte bekannte Stand.";
+          if (live.bad == "fehlt")
+            l.push(note(past.bad ? "Der Zähler ist noch nicht eingerichtet." : "Gerade zählt niemand mit.", `Bei GitHub fehlt das Release „${TAG}“. Der Workflow „Zähler“ legt es beim nächsten Lauf ${past.bad ? "" : "wieder "}an; von Hand startet man ihn unter Actions → Zähler → Run workflow.${past.bad ? "" : " Was hier steht, ist gesichert."}`));
+          if (live.bad == "voll") l.push(note("GitHub macht gerade Pause.", `Mehr als 60 Abfragen in der Stunde beantwortet es je Anschluss nicht.${live.until ? ` Weiter geht es ab ${clock(live.until)}.` : ""}${still}`));
+          if (live.bad == "stumm") l.push(note("GitHub antwortet nicht.", "Vielleicht fehlt die Verbindung, oder dort ist eine Störung. Später neu laden." + still));
+          if (past.bad && live.v) l.push(note("Der Verlauf fehlt.", past.bad == "fehlt" ? "Ihn schreibt der Workflow „Zähler“ einmal am Tag auf den Zweig „stats“. Bis dahin gibt es hier nur die Gesamtzahlen." : "GitHub liefert ihn gerade nicht. Hier stehen nur die Gesamtzahlen; stimmen sie nicht mit früher überein, später neu laden."));
+          return l;
+        }
+
+        async function main() {
+          const [live, past] = await Promise.all([state(), load(`https://raw.githubusercontent.com/${REPO}/stats/verlauf.csv`)]),
+            R = past.bad ? [] : rows(past.text),
+            last = R.at(-1),
+            main = $("main");
+          if (live.v && !(last && live.t <= last.t)) {
+            const v = {};
+            for (const n in live.v) {
+              const r = R.findLast((r) => n in r.v);
+              // Ein veralteter Stand ist kein Neuanfang: Den gibt es nur, wenn die Datei jünger ist als die letzte Zeile
+              v[n] = r && live.v[n] < r.v[n] && live.born[n] < r.t ? r.v[n] : live.v[n];
+            }
+            R.push({ t: live.t, v, live: 1 });
+          }
+          main.replaceChildren(...troubles(live, past));
+          if (!R.length) return void ($("stand").textContent = live.bad == "fehlt" ? "Noch keine Zahlen" : "Gerade keine Zahlen");
+
+          const C = course(R),
+            days = !past.bad && R.length > 1, // ohne Verlauf weiß niemand, wann etwas gezählt wurde
+            today = dayOf(Date.now()),
+            of = (n) => C.day.slice(-n),
+            t = R.at(-1).t,
+            since = Math.min(R[0].t, ...Object.values(live.born || {})); // ohne Verlauf verrät es das Alter der Dateien
+          $("stand").textContent = `Stand ${dayOf(t) == today ? "heute" : date(t, { day: "numeric", month: "long" })}, ${clock(t)}.${live.bad ? "" : " Neue Zahlen erscheinen nach etwa zehn Minuten."}`;
+          const span = (f) => [["heute", 1], ["7 Tage", 7], ["30 Tage", 30]].map(([t, n]) => [t, days && (n > 1 || C.to == today) ? num(f(add(of(n)))) : "–"]),
+            starts = (o) => o.start || 0;
+          main.append(
+            h("div.hero", big("Starts", num(starts(C.sum)), "sea", span(starts)), big("Partien", num(games(C.sum)), "sand", span(games))),
+            h("p.since", `Gezählt wird seit dem ${date(since, { day: "numeric", month: "long", year: "numeric" })}. Was davor gespielt wurde, ist nicht enthalten.`),
+          );
+          if (!Object.values(C.sum).some(Boolean))
+            return void main.append(note("Noch hat niemand gespielt.", "Alles ist bereit. Sobald jemand das Spiel startet, stehen hier nach etwa zehn Minuten die ersten Zahlen, dazu Verlauf, Spielarten, Kampagne und Geräte."));
+
+          const S = C.sum,
+            single = NAMES.filter((n) => !n.includes("-") && !["start", "neu", "zeit", "fehler"].includes(n));
+          main.append(
+            h("dl.side",
+              [
+                ["Verschiedene Geräte", num(S.neu || 0)],
+                ["Gespielt", hours(10 * (S.zeit || 0))],
+                ["Spielzeit je Start", S.start ? hours(Math.round((10 * (S.zeit || 0)) / S.start)) : "–"],
+                ["Fehler und Abstürze", num(S.fehler || 0)],
+                ...single.map((n) => [LIST[n], num(S[n] || 0)]),
+              ].map(([t, n]) => h("div", h("dt", t), h("dd", n))),
+            ),
+          );
+
+          const body = h("div"),
+            SPAN = [[7, "7 Tage"], [30, "30 Tage"], [365, "12 Monate"], [0, "Alles"]];
+          const KNOWN = ["partie", "stufe", "land", "geschafft", "anlauf", "film", "geraet", "bild", "takt"];
+          function fill(n) {
+            const S = n ? add(of(n)) : C.sum,
+              ends = NAMES.filter((n) => /-(sieg|remis|niederlage|abbruch|ende)$/.test(n)).map((n) => n.split("-")[0]),
+              more = [...new Set(NAMES.filter((n) => n.includes("-")).map((n) => n.split("-")[0]))].filter((k) => !KNOWN.includes(k) && !ends.includes(k)),
+              // Mindestens eine Woche, sonst steht am Anfang eine einzige Säule da
+              first = Math.max(n ? C.to - n + 1 : -Infinity, Math.min(C.from, C.to - 6));
+            body.replaceChildren(
+              days ? h("section.part", h("h2", "Verlauf"), run(C, first)) : "",
+              section("Partien", tally("partie", "Womit gespielt wird", "sand", S), results(S), tally("stufe", "", "sand", S), tally("land", "", "sand", S)),
+              section("Kampagne", funnel(S), tally("film", "", "sand", S)),
+              section("Technik", tally("geraet", "Geräte", "sea", S), tally("bild", "", "sea", S), tally("takt", "", "sea", S)),
+              more.length ? section("Weiteres", ...more.map((k) => tally(k, "", "sea", S))) : "",
+            );
+          }
+          if (days)
+            main.append(
+              h("fieldset", h("legend", "Zeitraum"), h("div.seg", SPAN.map(([n, t]) => {
+                const i = h("input", { type: "radio", name: "span", value: n });
+                i.checked = !n;
+                i.onchange = () => fill(n);
+                return h("label", i, t);
+              }))),
+            );
+          main.append(body);
+          fill(0);
+
+          // Eine Zeile je Tag. Mit Strichpunkten und Kennzeichen am Anfang, damit Excel sie auf Deutsch gleich richtig öffnet
+          const table = [["Tag", ...NAMES.map((n) => LIST[n])], ...(days ? C.day.map((x, i) => [date(begin(C.from + i), { day: "2-digit", month: "2-digit", year: "numeric" }), ...NAMES.map((n) => x[n] || 0)]) : [["bisher", ...NAMES.map((n) => S[n] || 0)]])];
+          $("csv").disabled = false;
+          $("csv").onclick = () => {
+            const a = h("a", { download: `tidewar-zahlen-${new Date(begin(C.to) + 12 * HOUR).toISOString().slice(0, 10)}.csv`, href: URL.createObjectURL(new Blob(["\ufeff" + table.map((z) => z.join(";")).join("\r\n") + "\r\n"], { type: "text/csv" })) });
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+          };
+        }
+        $("links").append(h("a", { href: `https://github.com/${REPO}/blob/main/tidewar/README.md#wie-oft-wird-gespielt` }, "Was genau gezählt wird und wie man es ändert"), " · ", h("a", { href: `https://github.com/${REPO}/releases/tag/${TAG}` }, "Zähldateien bei GitHub"));
+        main();
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,32 @@
+# Zählt mit, wie oft das Spiel gestartet und gespielt wird (docs/ARCHITEKTUR.md §22). Legt das Release „zaehler“ und seine Dateien
+# an, wenn sie fehlen, und schreibt den Stand auf den Zweig „stats“. An main ändert sich nie etwas. Darf beliebig oft laufen.
+name: Zähler
+
+on:
+  push:
+    branches: [main] # nach jeder Veröffentlichung, damit neue Kennzahlen gleich ihre Datei bekommen
+  schedule:
+    - cron: "23 23 * * *" # Weltzeit, in Deutschland kurz nach Mitternacht: So bekommt jeder Tag seine Zeile
+  workflow_dispatch: # von Hand: Actions → Zähler → Run workflow
+
+permissions:
+  contents: write # Release, Zähldateien, Zweig „stats“
+  actions: write # den eigenen Zeitplan wach halten
+
+concurrency:
+  group: zaehler
+  cancel-in-progress: false
+
+jobs:
+  zaehler:
+    if: github.repository == 'KerFro/TideWar' # nicht in Kopien
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Dateien ergänzen, Stand sichern
+        run: node tools/zaehler/zaehler.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

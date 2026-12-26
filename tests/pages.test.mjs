@@ -18,6 +18,38 @@ test("index.html lädt jede Datei genau einmal, alle mit derselben Nummer", () =
   assert.ok(links[0].v > 0 && links.every((l) => l.v == links[0].v), "verschiedene Nummern: " + [...new Set(links.map((l) => l.v))]);
 });
 
+// Das Spiel holt nichts von fremden Servern. Einzige Ausnahme ist der Zähler (Bauplan §22): Genau diese Adressen, keine sonst
+const OUT = {
+  "js/tally.js": ["https://github.com/${REPO}/releases/download/${TAG}/${name}?${once}"],
+  "stats.html": [
+    "https://api.github.com/repos/${REPO}/releases/tags/${TAG}",
+    "https://raw.githubusercontent.com/${REPO}/stats/verlauf.csv",
+    // zum Anklicken, nichts davon lädt die Seite selbst
+    "https://github.com/${REPO}/blob/main/tidewar/README.md#wie-oft-wird-gespielt",
+    "https://github.com/${REPO}/releases/tag/${TAG}",
+  ],
+};
+
+test("Keine fremden Adressen, ausgenommen der Zähler und seine Auswertung", () => {
+  const files = [...readdirSync(DIR).filter((f) => /\.(html|css|svg)$/.test(f)), ...readdirSync(join(DIR, "js")).map((f) => "js/" + f)];
+  for (const f of files) {
+    const s = readFileSync(join(DIR, f), "utf8"),
+      all = s.match(/\b(?:https?|wss?):\/\/[^\s"'`)]+|(?<=["'`(=])\/\/[\w-]+\.[\w-]+[^\s"'`)]*/g) || [];
+    assert.deepEqual(all.filter((a) => a != "http://www.w3.org/2000/svg").sort(), [...(OUT[f] || [])].sort(), f); // der Namensraum ist keine Adresse
+    const asks = s.match(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts/g) || [];
+    assert.deepEqual(asks, OUT[f] ? ["fetch("] : [], f);
+  }
+});
+
+test("Die Auswertung steht für sich: vom Spiel nur die Liste der Kennzahlen, und Suchmaschinen lassen sie aus", () => {
+  const s = readFileSync(join(DIR, "stats.html"), "utf8");
+  // tally.js ohne Nummer: Eine zehn Minuten alte Liste schadet hier nicht, und bei einer neuen Fassung ist nichts zu ändern
+  assert.deepEqual([...s.matchAll(LINK)].map((m) => m[2] + (m[3] ? "?v=" + m[3] : "")), ["icon.svg", "index.html", "js/tally.js"]);
+  assert.match(s, /<meta name="robots" content="noindex, nofollow" \/>/);
+  assert.doesNotMatch(s, /Tally\.(hit|init)/, "wer sich die Zahlen ansieht, zählt nicht mit");
+  assert.match(readFileSync(join(DIR, "README.md"), "utf8"), /^## Wie oft wird gespielt\?$/m, "dorthin zeigt der Verweis am Ende der Seite");
+});
+
 test("Neu laden kurz nach der Veröffentlichung: Der Browser mischt die neue Fassung nicht mit der alten", { skip: chromePath() ? false : "kein Chrome oder Edge gefunden (CHROME_PATH setzen)", timeout: 90000 }, async () => {
   // Die vorige Fassung: dieselben Dateinamen, eine Nummer kleiner, anderer Inhalt
   const before = (path) =>

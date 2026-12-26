@@ -932,6 +932,10 @@ html.calm #menu * {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+a.m-link {
+  display: inline-flex; /* sonst gilt die Mindesthöhe für Finger nicht */
+  align-items: center;
+}
 /* Fotos: Porträts mit weißem Rand, wie in einer Akte */
 .m-photo {
   display: block;

@@ -29,6 +29,7 @@ const Save = (() => {
       cb: false, // Farben für Rot-Grün-Schwäche
       scale: 1, // Größe der Oberfläche 0.9 1 1.15 1.3
       hints: true, // Hinweise für Einsteiger
+      count: true, // Starts und Partien zählen, ohne Namen, siehe tally.js
       edge: false, // Karte am Bildrand schieben
     },
     // Was gilt: Auswahl oder kleinste und größte Zahl. Alles andere, etwa aus der Adresse (?gfx=) oder aus einer anderen
@@ -95,6 +96,7 @@ const Save = (() => {
     for (const k in p.camp.done) if (!Array.isArray(p.camp.done[k].medals)) p.camp.done[k].medals = [];
     return p;
   };
+  const met = !!read(K.prof); // war dieses Gerät schon einmal hier?
   let prof = load(),
     base = copy(prof); // zuletzt gelesener oder geschriebener Stand
   /** Führt zusammen, was hier (mine) und anderswo (their) aus demselben Stand (from) wurde: Eigene Änderungen gelten,
@@ -177,6 +179,7 @@ const Save = (() => {
   const latest = (l) => l.filter(Boolean).reduce((a, b) => (a && when(a) >= when(b) ? a : b), null);
   return {
     SET,
+    met,
     get prof() {
       return prof;
     },

@@ -2332,6 +2332,7 @@ const Menu = (() => {
         ["flow", "Skip empty rounds", "Rounds with nothing to order run on by themselves. Any key or touch stops that.", "?"],
         ["hints", "Hints", "Finch explains things as they come up.", "?"],
         ["edge", "Scroll at the edge", "Push the map with the mouse at the screen’s edge.", "?"],
+        ["count", "Anonymous play counter", "Counts starts and battles, nothing about you.", "?"],
       ],
     ],
     [
@@ -2504,7 +2505,9 @@ const Menu = (() => {
       `<div class="m-desk m-credits"><article class="m-letter sheet"><div class="m-logo" aria-hidden="true">${logo()}</div><h1>Credits</h1>` +
       `<dl><div><dt>The original game</dt><dd>KerFro</dd></div><div><dt>This edition</dt><dd>made with Claude</dd></div></dl>` +
       `<p>Every ship, coastline, portrait, sound and note of music is computed while you play. There is not a single picture or sound file in the box.</p>` +
-      `<p>No sailors were harmed. A number of trucks were.</p><button class="bt main" data-do="back" data-s="" data-first>Back</button></article></div>`,
+      `<p>No sailors were harmed. A number of trucks were.</p>` +
+      `<p><a class="m-link" href="stats.html" target="_blank" rel="noopener">How often it has been played</a></p>` +
+      `<button class="bt main" data-do="back" data-s="" data-first>Back</button></article></div>`,
     on: { back: () => back() },
   };
 
