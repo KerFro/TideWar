@@ -328,6 +328,8 @@ Namen: siehe Kopf von `sfx.js`.
   `tests/audio.test.mjs` misst Pegel, Stille und Knackser am Ausgang.
 - `tests/lib/player.mjs`: `scene(name, opt, f)` startet Server und Browser für ein Szenario, `MOVER` rechnet im Browser gute
   Befehle aus. Auf Bilder warten, nicht auf Zeit: Unter Last vergehen zwischen zwei Bildern leicht 100 ms.
+- Die Seiten in `tests/dev/` nehmen Schalter und sogar Code (`?js=…`) aus ihrer Adresse. Weil sie mit dem Repository im Netz stehen,
+  gilt das nur am eigenen Rechner; neue Seiten lesen `location.search` genauso ein, sonst schlägt `tests/pages.test.mjs` an.
 - `tests/dev/play3d.html?map=k1&…` zeigt die 3D-Darstellung ohne Oberfläche. Mit `hand=1` läuft keine eigene Uhr: `tick_(dt)`
   rückt vor, damit lassen sich ganze Partien in Sekunden durchrechnen.
 - `tests/balance.mjs` lässt die KI gegen sich selbst antreten und zeigt Siege je Seite, Karte und Kommandeur. Unter 100 Partien
