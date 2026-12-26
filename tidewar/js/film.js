@@ -27,7 +27,8 @@ const Film = (() => {
   //   wx    Wetter                               tide   Pegel −1, 0, 1 · to: Pegel, auf den er in der Einstellung läuft
   //   dark  Die Lampe im Turm ist aus            own    wem der Turm gehört (sonst der Liga)
   //   cam   [[Takt, Auge, Blickpunkt, Bildwinkel, open], …], dazwischen gleitet die Kamera · tall: Blickpunkt im Hochformat
-  //   lens  [[Takt, scharfer Punkt, Unschärfe 0..1], …]: Ab dem Takt zieht die Schärfe dorthin · hand: Unruhe der Handkamera
+  //   lens  [[Takt, scharfer Punkt, Unschärfe 0..1], …]: Ab dem Takt zieht die Schärfe dorthin; statt eines Punktes die Nummer
+  //         einer Einheit aus U, dann geht sie mit · hand: Unruhe der Handkamera
   //   U     [Einheit, Seite, Weg, { yaw, s: Sekunden für den Weg, wait }]; ein Weg aus einem Punkt heißt: steht dort
   //   say   [ab Takt, bis Takt, Zeile]           on     [[Takt, Funktion], …]
   const L = 1,
@@ -83,7 +84,7 @@ const Film = (() => {
       wx: "storm",
       dark: 1,
       cam: [[0, [32.5, 0.62, 14.6], [23.2, 0.9, 6.5], 0.6], [1, [31.6, 0.62, 14.2], [22.9, 0.9, 6.5], 0.6]],
-      lens: [[0, [22.7, 1, 6.5], 0.4], [0.3, [28.5, 0.3, 12.8], 0.34]],
+      lens: [[0, [22.7, 1, 6.5], 0.4], [0.3, 3, 0.3]],
       hand: 0.7,
       U: [
         ["C", PACT, [[28.6, 12.7], [24, 11.4]], { s: 9 }],
@@ -98,17 +99,17 @@ const Film = (() => {
       h: 12.7,
       wx: "storm",
       dark: 1,
-      cam: [[0, [18.2, 0.42, 8.2], [22.6, 0.5, 11.4], 0.72], [1, [18.6, 0.45, 8], [22.2, 0.5, 11], 0.72]],
-      lens: [[0, [21.4, 0.3, 10.6], 0.24]],
+      cam: [[0, [20.5, 0.4, 12.6], [22.8, 0.75, 6.5], 0.74], [1, [20.75, 0.42, 12.2], [22.8, 0.8, 6.5], 0.74]],
+      lens: [[0, 0, 0.24]],
       hand: 0.8,
+      tall: [22.5, 0.9, 6],
       U: [
-        ["C", PACT, [[23.4, 13], [21.7, 11.3]], { s: 6 }],
-        ["T", PACT, [[21.8, 10.8], [20.6, 9.1]], { s: 4.6, wait: 0.2 }],
-        ["T", PACT, [[20.4, 10.4], [19.4, 8.9]], { s: 5 }],
-        ["C", PACT, [[27.4, 13.4], [24.4, 12.3]], { s: 9 }],
+        ["T", PACT, [[21.75, 10.9], [22.1, 8.9]], { s: 4.6 }],
+        ["T", PACT, [[21.4, 11.5], [21.3, 9.6]], { s: 4.6, wait: 0.15 }],
+        ["C", PACT, [[24.4, 10.6], [23.5, 10.1]], { s: 4 }],
       ],
       say: [0.01, 0.99, "At three in the morning, the Cinder Pact came ashore."],
-      on: [[0.25, () => bolt(26.5, 12.8)], [0.8, () => bolt(16.5, 11.5)]],
+      on: [[0.25, () => bolt(26.5, 0.5)], [0.8, () => bolt(19.5, -1)]],
     },
     // Vier Schläge, vier Bilder
     {
@@ -116,7 +117,7 @@ const Film = (() => {
       h: 12.8,
       wx: "storm",
       dark: 1,
-      cam: [[0, [18.4, 0.3, 7.6], [20.6, 0.42, 9.6], 0.8], [0.25, [18.3, 0.32, 7.5], [20.5, 0.42, 9.5], 0.8]],
+      cam: [[0, [19.2, 0.4, 8.3], [21, 0.52, 10.2], 0.8], [0.25, [19.1, 0.42, 8.2], [20.9, 0.52, 10.1], 0.8]],
       lens: [[0, [20.6, 0.4, 9.8], 0.4]],
       hand: 1,
       U: [["M", PACT, [[21, 10.2], [18.9, 8.2]], { s: 2.6 }], ["T", PACT, [[21.9, 9.6], [20.2, 8.2]], { s: 2.4 }]],
@@ -251,7 +252,9 @@ const Film = (() => {
       eye = v(1);
     eye[1] = max(eye[1], top(eye[0], eye[2]) + 0.16);
     const see = (innerWidth < innerHeight && s.tall) || v(2),
-      [, focus = see, dof = 0.3] = s.lens.findLast((l) => at >= l[0]) || [];
+      [, spot = see, dof = 0.3] = s.lens.findLast((l) => at >= l[0]) || [],
+      f = figs[spot],
+      focus = f ? [f.x, f.y + 0.2, f.z] : spot;
     Stage.film({ eye, at: see, fov: one(3, 0.6), open: clamp(one(4, 1)), focus, dof, hand: s.hand || 0.12 }, fresh);
     fresh = false;
   }

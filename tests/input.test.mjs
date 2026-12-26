@@ -14,9 +14,9 @@ async function start(P, more = "") {
 }
 /** Blick: Ziel der Kamera, ihr jetziger Stand und zwei Felder im Bild (gerundet, Schiffe schaukeln). */
 const CAM = `JSON.stringify([View.cam.state(), View.cam.yaw, View.project(14, 8), View.project(9, 7), View.project(20, 10)], (k, v) => (typeof v == "number" ? Math.round(v * (Math.abs(v) > 20 ? 0.2 : 50)) : v))`;
-/** Feld in der Bildmitte und die Breite eines Felds dort in Bildpunkten */
+/** Feld in der Bildmitte und die Breite eines Felds dort in Bildpunkten. Ganz nah liegt am Handy nur einer der Nachbarn im Bild. */
 const MID = `(() => { const h = View.pick(innerWidth / 2, innerHeight / 2); return h && [h.c, h.r] })()`,
-  SIZE = `(() => { const [c, r] = ${MID}, a = View.project(c, r), b = View.project(c + 1, r); return Math.hypot(a[0] - b[0], a[1] - b[1]) })()`;
+  SIZE = `(() => { const [c, r] = ${MID}, a = View.project(c, r), b = View.project(c + 1, r) || View.project(c - 1, r); return Math.hypot(a[0] - b[0], a[1] - b[1]) })()`;
 /** Mindestens n Bilder abwarten: Gamepad und gehaltene Tasten liest das Spiel nur einmal je Bild. */
 const frames = async (P, n = 3) => P.until(`frames_ >= ${(await P.eval("frames_")) + n}`);
 /** Wartet, bis sich der Blick nicht mehr ändert. */
@@ -278,7 +278,7 @@ describe("Eingaben", { concurrency: 4 }, () => {
     assert.equal(await P.eval(NOW), "plan 2 sure", "nach kurzer Pause schließt sie ab und fragt nach; der schnelle zweite Druck beantwortet das nicht");
     await sleep(420);
     await P.page.key(" ");
-    await P.until(`Game.phase != "plan"`, 3000);
+    await P.sent(2);
   });
 
   // Der letzte Satz eines Gesprächs liegt auf dem Handy genau über Commit: Wer es zügig durchtippt, darf nichts abschließen
@@ -298,7 +298,7 @@ describe("Eingaben", { concurrency: 4 }, () => {
     assert.equal(await P.eval(NOW), "plan 1", "der Nachhall schließt nichts ab");
     await sleep(1000);
     await P.page.tap(...at);
-    await P.until(`Game.phase != "plan"`, 3000);
+    await P.sent(1);
   });
 
   // Drücken und Loslassen gehen ohne Warten auf die Antwort der Seite hinaus, sonst werden aus schnellen Drücken langsame.
@@ -327,13 +327,13 @@ describe("Eingaben", { concurrency: 4 }, () => {
       assert.equal(await P.eval(NOW), "plan 2", "schnelle Klicks auf Skip schließen die neue Runde nicht ab");
       await sleep(420);
       await hit(...at);
-      await P.until(`Game.phase != "plan" || UI.state == "sure"`, 2000);
-      await P.eval(`Game.phase == "plan" && UI.end(1); 0`);
+      await P.until(`Game.phase != "plan" || Game.S.rd > 2 || UI.state == "sure"`, 2000);
+      await P.eval(`Game.phase == "plan" && Game.S.rd == 2 && UI.end(1); 0`);
       await P.until(`(Game.phase == "play" && Game.skip(2), Game.phase == "plan" && Game.S.rd == 3)`, 20000);
       await twice('[data-a="end"]');
       assert.equal(await P.eval(NOW), "plan 3 sure", "die Rückfrage steht noch");
       await hit(...(await middle(P, '[data-a="endnow"]')));
-      await P.until(`Game.phase != "plan"`, 3000);
+      await P.sent(3);
 
       await P.eval(`App.leave(); 0`);
       await P.until(`Menu.page == "title"`, 8000);
@@ -602,7 +602,7 @@ describe("Eingaben", { concurrency: 4 }, () => {
     }
     await sleep(420);
     await hit(3);
-    await P.until(`Game.phase != "plan"`, 3000);
+    await P.sent(1);
   });
 
   scene("Gamepad: Auch bauen und die Leiste bedienen geht ohne Maus", {}, async (P) => {

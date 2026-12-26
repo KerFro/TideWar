@@ -211,10 +211,13 @@ const Skin = (() => {
         }
         n = nb;
         vec3 l = lits(c, n, vP, ro, me, ao, tr, cc) + e;
+        // Figuren auf der Karte: nachts ein Hauch mehr Licht als ihre Umgebung, im Nebel weniger Dunst. Szenen bleiben, wie sie sind
+        float fig = step(1.5, vF.y) * grid.z;
+        l += fig * sunC.w * c * (1. - me) * mix(.5, 1., ao) * (ambient(n) * 1.9 + skyC.rgb * 1.4 * pow(1. - abs(dot(n, normalize(eye.xyz - vP))), 2.)) / (1. + 5. * dot(l, vec3(.33)));
         // Treffer: warmes Aufleuchten, das die Form behält, an den Rändern stärker
         l = fow(l + vT.a * vec3(1., .72, .4) * (c * 2.6 + .1) * (.5 + 1.8 * pow(1. - abs(dot(n, normalize(eye.xyz - vP))), 2.)), vP.xz);
         vec3 h = haze(l, vP);
-        o = vec4(own ? mix(h, l, .25 + .35 * wea.y) : h, 1.); // Nebel und Sandsturm verschlucken die Seitenfarbe nur zum Teil
+        o = vec4(mix(h, l, max(own ? .25 + .35 * wea.y : 0., .6 * fig)), 1.); // Nebel und Sandsturm verschlucken die Seitenfarbe nur zum Teil
       }`;
   return { VS, FS, CUT };
 })();

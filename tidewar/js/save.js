@@ -13,7 +13,7 @@ const Save = (() => {
     SLOT = { __proto__: null, camp: "tidewar-save3-camp", ai: "tidewar-save3-ai", hot: "tidewar-save3-hot" },
     // Vorgaben aller Einstellungen
     SET = {
-      gfx: "auto", // auto low mid high
+      gfx: "auto", // auto low mid high ultra
       view: "auto", // auto 3d 2d; auto: 3D, solange das Gerät mitkommt
       music: 0.8,
       sfx: 0.8,
@@ -23,7 +23,9 @@ const Save = (() => {
       scenes: "key", // Kampfszenen: all key off
       confirm: true, // Rückfrage, wenn Einheiten ohne Befehl sind
       flow: true, // Runden, in denen es nichts zu befehlen gibt, laufen von selbst weiter
+      lens: true, // Filmeffekte: Schärfentiefe, Bewegungsunschärfe, Korn
       grid: true, // Gitterlinien
+      fps: false, // Bildrate anzeigen
       shake: true, // Kamerastöße
       calm: false, // weniger Bewegung
       cb: false, // Farben für Rot-Grün-Schwäche
@@ -35,7 +37,7 @@ const Save = (() => {
     // Was gilt: Auswahl oder kleinste und größte Zahl. Alles andere, etwa aus der Adresse (?gfx=) oder aus einer anderen
     // Fassung, zählt als nicht gesetzt; mit Tempo 0 endete keine Runde, mit unbekannter Güte bliebe das Bild leer
     FIT = {
-      gfx: ["auto", "low", "mid", "high"],
+      gfx: ["auto", "low", "mid", "high", "ultra"],
       view: ["auto", "3d", "2d"],
       scenes: ["all", "key", "off"],
       speed: [0.5, 8],
@@ -75,6 +77,7 @@ const Save = (() => {
     hints: {}, // schon gezeigte Hinweise
     seen: {}, // z. B. gelesene Handbuchseiten
     last: null, // letzte Gefechtseinstellungen
+    tune: {}, // je Grafikkarte, was flüssig lief: { Name: { l: Stufe, d, f: Bildgröße, c: Sparstufe, lock, px, at } }, siehe pace.js
     weak: 0, // 1: Die 3D-Karte ist für dieses Gerät zu viel (gilt nur bei view: auto)
   });
   const plain = (x) => !!x && typeof x == "object" && !Array.isArray(x),
@@ -92,7 +95,7 @@ const Save = (() => {
   };
   const load = () => {
     const p = fill(fresh(), read(K.prof));
-    for (const l of [p.camp.done, p.best]) for (const k in l) if (!plain(l[k])) delete l[k];
+    for (const l of [p.camp.done, p.best, p.tune]) for (const k in l) if (!plain(l[k])) delete l[k];
     for (const k in p.camp.done) if (!Array.isArray(p.camp.done[k].medals)) p.camp.done[k].medals = [];
     return p;
   };

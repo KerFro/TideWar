@@ -341,6 +341,7 @@ test("Ein beschädigtes Profil ergänzt sich aus den Vorgaben", () => {
     full = copy(D);
   full.camp.done = { light: { medals: [true, false, false], rounds: 9, n: 1 } };
   full.best = { k1: { rounds: 9, lvl: 2 } };
+  full.tune = { "Eine Karte": { l: "mid", d: 0.8, f: 0.7, c: 0, px: 2e6, at: 1 } };
   full.set.music = 0.35;
   const shape = (x) => (x && typeof x == "object" ? (Array.isArray(x) ? "l" : "o") : typeof x),
     /** Alle Stellen des Profils: [Pfad, Vorgabe] */
@@ -365,7 +366,7 @@ test("Ein beschädigtes Profil ergänzt sich aus den Vorgaben", () => {
       assert.equal(B.get("music"), 0.55, at);
       assert.equal(B.prof.camp.done.light.medals[1], true, at);
       assert.ok(B.prof.stat.games >= 1, at);
-      for (const l of [B.prof.camp.done, B.prof.best]) for (const k in l) assert.equal(shape(l[k]), "o", at);
+      for (const l of [B.prof.camp.done, B.prof.best, B.prof.tune]) for (const k in l) assert.equal(shape(l[k]), "o", at);
       n++;
     }
   assert.ok(n > 250, "geprüft: " + n);
@@ -382,7 +383,7 @@ test("Einstellungen: Unsinniges zählt als nicht gesetzt, alles aus dem Menü gi
   plug();
   const D = win().SET,
     junk = {
-      gfx: ["x", "", "ultra", "LOW"],
+      gfx: ["x", "", "super", "LOW"],
       view: ["4d", "x"],
       scenes: ["none", ""],
       speed: [0, -1, 1e6],

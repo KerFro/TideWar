@@ -347,9 +347,9 @@ export class Page {
       ...o,
     });
   }
+  /** Kurz antippen. Beides geht ohne Warten hinaus: Stockt die Seite, würde daraus sonst ein langer Druck, und der zeigt nur. */
   async tap(x, y) {
-    await this.touch("touchStart", [[x, y]]);
-    await this.touch("touchEnd", []);
+    await Promise.all([this.touch("touchStart", [[x, y]]), this.touch("touchEnd", [])]);
   }
   /** Taste drücken und loslassen; mod: "ctrl", "shift" oder "ctrl+shift". */
   async key(k, mod = "", o = {}) {
@@ -366,19 +366,21 @@ export class Page {
   /** Klickt ein DOM-Element (CSS-Selektor) an seiner sichtbaren Mitte an, wie ein echter Nutzer. */
   async clickOn(sel) {
     // Wie ein Mensch: erst klicken, wenn das Element nach einer Einblendung stillsteht (höchstens eine Sekunde warten).
-    // Zeichnet die Oberfläche es währenddessen neu, gilt das neue.
+    // Zeichnet die Oberfläche es währenddessen neu, gilt das neue. Einblendungen beginnen gern verzögert: Bis dahin steht das
+    // Element zwar still, gleitet aber los, sobald die Maus unten ist.
     const r = await this.eval(`(async () => {
       const find = () => document.querySelector(${JSON.stringify(sel)});
       let e = find();
       if (!e) return null;
       e.scrollIntoView({ block: "nearest" });
       const next = () => new Promise((ok) => (requestAnimationFrame(ok), setTimeout(ok, 50)));
+      const glides = (a) => a.playState == "running" && a.effect.target?.contains(e) && a.effect.getComputedTiming().endTime < 5000;
       let b = e.getBoundingClientRect();
       for (let i = 0, still = 0; i < 60 && still < 2; i++) {
         await next();
         if (!e.isConnected && !(e = find())) return null;
         const n = e.getBoundingClientRect();
-        still = Math.abs(n.x - b.x) + Math.abs(n.y - b.y) + Math.abs(n.width - b.width) < 0.5 ? still + 1 : 0;
+        still = Math.abs(n.x - b.x) + Math.abs(n.y - b.y) + Math.abs(n.width - b.width) < 0.5 && !document.getAnimations().some(glides) ? still + 1 : 0;
         b = n;
       }
       const x = b.x + b.width / 2, y = b.y + b.height / 2, t = document.elementFromPoint(x, y);

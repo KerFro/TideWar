@@ -306,29 +306,30 @@ const Stage = (() => {
   const prog = GL.prog(
     "marks",
     `layout(location = 0) in vec3 aP; layout(location = 1) in vec3 aD; layout(location = 2) in vec4 aQ; layout(location = 3) in vec4 aC;
-    out vec2 q; out vec4 c; out vec3 p; flat out float kd;
+    out vec2 q; out vec4 c; out vec3 p; flat out float kd, snow;
     void main() {
-      p = aP; kd = aQ.z; q = aQ.xy; c = aC;
-      if (kd == 1. || kd == 8.) p += normalize(cross(aD, eye.xyz - aP)) * aQ.y * aQ.w;
+      p = aP; kd = aQ.z; snow = aQ.w; q = aQ.xy; c = aC;
+      if (kd == 1. || kd == 8.) { p += normalize(cross(aD, eye.xyz - aP)) * aQ.y * aQ.w; snow = kd < 2. ? grid.w : 0.; }
       gl_Position = VP * vec4(p, 1.);
       gl_Position.z -= .0006 * gl_Position.w;
     }`,
-    `in vec2 q; in vec4 c; in vec3 p; flat in float kd; out vec4 o;
+    `in vec2 q; in vec4 c; in vec3 p; flat in float kd, snow; out vec4 o;
     void main() {
       // Licht auf dem Boden: feine helle Linie, dazu ein weicher Schein. glow ist der Anteil, der den Boden aufhellt statt
       // ihn zu verdecken; hot macht die Linie in der Mitte fast weiß.
-      float lum = max(.42, dot(skyC.rgb + sunC.rgb * .35, vec3(.42))), a = 0., r = length(q), rim = 0., glow = 0., hot = 0., gain = 1.35;
+      float lum = max(.42, dot(skyC.rgb + sunC.rgb * .35, vec3(.42))), a = 0., r = length(q), rim = 0., glow = 0., hot = 0., gain = 1.35, sn = min(snow * 4., 1.);
       vec3 k = c.rgb;
       if (kd < .5) { // Weg: zwei feine Kanten, dazwischen wandern Winkel
         float y = abs(q.y), f = fwidth(q.y), s = fract(q.x * 2.2 - eye.w * .8 + y * .30), w = smoothstep(0., .08, s) * smoothstep(.50, .42, s) * smoothstep(.72, .60, y);
         float l = smoothstep(.10 + f, .04, abs(y - .84));
-        a = max(l, max(w, .16 * smoothstep(.9, .7, y)));
+        a = max(l, max(w, .16 * (1. - sn) * smoothstep(.9, .7, y)));
         hot = .25 * w;
         rim = .55 * smoothstep(1., .82, y);
       } else if (kd < 1.5) { // Angriff: Leuchtspuren fliegen den Bogen entlang, vorn hell, hinten verglühend
         float s = fract(q.x * 1.3 - eye.w * 1.5), w = pow(s, 2.2) * smoothstep(1., .94, s), y = abs(q.y);
         a = max(smoothstep(.55, .25, y) * mix(.34, 1., w), .30 * smoothstep(1., .2, y));
-        glow = .8 * w; hot = .8 * w * smoothstep(.5, .0, y);
+        glow = .8 * w * (1. - sn); hot = .8 * w * smoothstep(.5, .0, y);
+        rim = .55 * sn * smoothstep(1., .6, y);
       } else if (kd < 2.5) { // Fadenkreuz
         float f = fwidth(r), an = atan(q.y, q.x) / PI * 2. + eye.w * .12, g = smoothstep(.045 + f, .03, abs(r - .76)) * smoothstep(.13, .15 + f, abs(fract(an) - .5));
         float t = smoothstep(.030 + f, .018, min(abs(q.x), abs(q.y))) * smoothstep(.46, .50, r) * smoothstep(1., .96, r), in_ = step(r, .76) * pow(smoothstep(.2, .76, r), 3.) * .30;
@@ -342,17 +343,25 @@ const Stage = (() => {
         rim = .6 * max(smoothstep(.22, .06, abs(r - .66)), smoothstep(.36, .20, r));
       } else if (kd < 6.5) { // Standring: Kreis (Meridian), Raute (Cinder), Quadrat (neutral)
         vec2 b = abs(q);
-        float e = kd < 4.5 ? r : kd < 5.5 ? (b.x + b.y) * .91 : max(b.x, b.y) * 1.14, w = fwidth(e), d = abs(e - .90), h = clamp(w * .8, .007, .018);
+        float e = kd < 4.5 ? r : kd < 5.5 ? (b.x + b.y) * .91 : max(b.x, b.y) * 1.14, w = fwidth(e), d = abs(e - .90), h = clamp(w * .8, .007, .018) * (1. + .5 * snow);
         float l = smoothstep(h + w, h, d), in_ = step(e, .90) * pow(smoothstep(.40, .90, e), 4.) * .24, out_ = step(.90, e) * exp(-(e - .90) * 40.) * .20;
         // Kerben an den sechs Kanten des Feldes, bei der Raute verstärkte Ecken
         float an = atan(q.y, q.x), t = kd < 4.5 ? smoothstep(.10, .06, abs(fract(an * 3. / PI + .5) - .5)) : kd < 5.5 ? smoothstep(.72, .80, max(b.x, b.y)) : smoothstep(.62, .80, min(b.x, b.y) * 1.14);
         l = max(l, t * smoothstep(h * 1.5 + .016 + w, h * 1.5 + .016, abs(e - .880)));
+        // Nachts steht jeder in einem Lichtkreis: Sonst wäre das Innere dunkler als der helle Rand und verschluckte die Leute darin.
+        // Wo schon Laternen brennen, braucht es ihn nicht
+        float lamps = 0.;
+        for (int i = 0; i < int(wea.w); i++) { vec3 d = lp[i].xyz - p; float at = max(0., 1. - dot(d, d) / (lp[i].w * lp[i].w)); lamps += dot(lc[i].rgb, vec3(.33)) * at * at; }
+        float pool = sunC.w * .22 * smoothstep(.94, .20, e) / (1. + 3. * lamps), lit = step(max(l, in_), pool);
+        k = mix(k, vec3(.72, .80, 1.) * max(k.r, max(k.g, k.b)), .5 * lit);
+        in_ = max(in_, pool);
         a = max(l, max(in_, out_));
         // Ein Lichtschein läuft langsam um
         hot = l * .5 * pow(.5 + .5 * cos(an - eye.w * .7 + c.r * 3.), 10.);
-        glow = max(in_, out_);
+        glow = max(max(in_, out_), .85 * lit);
         gain = .92;
-        rim = .55 * smoothstep(h * 3. + w, h, d);
+        rim = .80 * smoothstep(h * 4. + w * 1.5, h, d);
+        glow *= 1. - sn * max(l, rim); hot *= 1. - .6 * sn;
       } else if (kd > 7.5) { // Lot vom Flugzeug auf sein Feld
         a = smoothstep(1., .35, abs(q.y)) * smoothstep(.42, .5, abs(fract(q.x * 5.) - .5) + .18);
       } else { // ohne Befehl: umlaufende Teilstriche
@@ -361,10 +370,12 @@ const Stage = (() => {
         gain = 1.05;
         rim = .5 * smoothstep(h * 3. + w, h, abs(r - .95)) * smoothstep(.31, .37, s);
       }
-      // rim: feiner dunkler Saum, damit helle Zeichen auch auf Schnee und Sand stehen
+      // rim: feiner dunkler Saum, damit helle Zeichen auch auf Sand stehen. Schnee ist so hell, dass schon ein Zehntel davon jede
+      // Farbe ausbleicht: Dort deckt der Saum und trägt die Farbe des Zeichens, Schwarz sähe nur grau aus
+      rim = min(1., rim * (1. + sn));
       float t = a + rim * (1. - a);
-      k = mix(k, vec3(max(k.r, max(k.g, k.b))) * 1.25, min(hot, 1.) * .75) * a / max(t, 1e-3);
-      a = t * c.a;
+      k = (mix(k, vec3(max(k.r, max(k.g, k.b))) * 1.25, min(hot, 1.) * .75) * a + ink(c.rgb, 1.) * .7 * sn * rim * (1. - a)) / max(t, 1e-3);
+      a = t * min(1., c.a * mix(1., 1.6, sn));
       if (a < .004) discard;
       o = vec4(haze(k * lum * gain, p) * a, a * (1. - min(glow, .85)));
     }`,
@@ -407,7 +418,7 @@ const Stage = (() => {
       S.n = 0;
       S.dirty = true;
     };
-    /** Band entlang L = [[x, y, z, Länge], …]; am Boden liegend (way) oder zur Kamera gedreht (arc). */
+    /** Band entlang L = [[x, y, z, Länge, snow], …]; am Boden liegend (way) oder zur Kamera gedreht (arc). */
     S.band = (L, w, c, a, kd) => {
       let p = null;
       L.forEach((q, i) => {
@@ -421,13 +432,13 @@ const Stage = (() => {
         if (p) {
           const o = p;
           for (const [e, s] of [[o, -1], [o, 1], [{ q, d, sx, sz, f }, -1], [{ q, d, sx, sz, f }, -1], [o, 1], [{ q, d, sx, sz, f }, 1]])
-            put(e.q[0] + e.sx * s, e.q[1], e.q[2] + e.sz * s, ...e.d, e.q[3], s, kd, w, c, e.f);
+            put(e.q[0] + e.sx * s, e.q[1], e.q[2] + e.sz * s, ...e.d, e.q[3], s, kd, kd ? w : e.q[4] || 0, c, e.f);
         }
         p = { q, d, sx, sz, f };
       });
     };
-    /** Zeichen auf dem Boden, folgt dem Gelände: h(x, z) = Höhe. */
-    S.disc = (x, z, r, h, c, a, kd, n = 4) => {
+    /** Zeichen auf dem Boden, folgt dem Gelände: h(x, z) = Höhe. snow 0..1: liegt auf Schnee. */
+    S.disc = (x, z, r, h, c, a, kd, n = 4, snow = 0) => {
       const at = (i, j) => {
           const u = (i / n) * 2 - 1,
             v = (j / n) * 2 - 1;
@@ -438,7 +449,7 @@ const Stage = (() => {
       for (let j = 0; j < n; j++)
         for (let i = 0; i < n; i++) {
           const k = j * (n + 1) + i;
-          for (const q of [g[k], g[k + n + 1], g[k + 1], g[k + 1], g[k + n + 1], g[k + n + 2]]) put(q[0], q[1], q[2], 0, 1, 0, q[3], q[4], kd, 0, c, a);
+          for (const q of [g[k], g[k + n + 1], g[k + 1], g[k + 1], g[k + n + 1], g[k + n + 2]]) put(q[0], q[1], q[2], 0, 1, 0, q[3], q[4], kd, snow, c, a);
         }
     };
     S.draw = () => {

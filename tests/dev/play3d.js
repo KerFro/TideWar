@@ -14,7 +14,7 @@ window.frames_ = 0;
         document.head.append(s);
       });
   const miss = [];
-  for (const f of "data hex rules map mapgen sim plan ai campaign save glsl sky skin gl mats post shape models props ground sea flora terrain fx tween tags army stage view3d cinema film mini audio score sfx play art".split(" "))
+  for (const f of "data hex rules map mapgen sim plan ai campaign save glsl sky skin gl mats post shape models nature props ground sea flora meadow table terrain fx tween tags army stage view3d cinema film mini audio score sfx play art".split(" "))
     if (!(await load(f))) miss.push(f);
   await load("../../tests/dev/situ");
   if (miss.length) console.log("ohne: " + miss.join(" "));

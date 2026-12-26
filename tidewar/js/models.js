@@ -33,14 +33,12 @@ const Models = (() => {
     f2: ["#ffb052", "glow"],
     f3: ["#bcd6ff", "glow"],
     suit: ["#343b41", "dark"], // Neopren
-    stone: ["#a29d8f"], // Beton
     hide: ["#3d5a64", "metal"], // Haut des Leviathans: Rücken, Flanke, Bauch; "wet" wirkte im Tageslicht zu blass
     hide2: ["#54727a", "metal"],
     belly: ["#8a978c", "metal"],
     bone: ["#97937e"], // Dornen, Zähne, Hörner
     plate: ["#56625f"], // Panzerschilde, hinten dunkler
     bone2: ["#3f4a49"],
-    moss: ["#434c33"],
     maw: ["#5a2a2a"],
     glim: ["#46ead8", "glow"],
     rust: ["#65483a"],
@@ -226,25 +224,6 @@ const Models = (() => {
           }
         return s.c(c).plate(Q[0], DIR.x).plate(Q[e], DIR["-x"]);
       },
-      /** Auflage auf einer Schräge von [x, y] nach [x, y], in z von z0 bis z1, um d abgehoben. */
-      slope([a, b], [c, e], z0, z1, d = 0.004) {
-        const l = hypot(c - a, e - b),
-          k = (c > a ? 1 : -1) * d,
-          u = (-(e - b) / l) * k,
-          v = ((c - a) / l) * k;
-        return s.plate([[a + u, b + v, z0], [a + u, b + v, z1], [c + u, e + v, z1], [c + u, e + v, z0]], [u, v, 0]);
-      },
-      /** Fahrerhaus oder Brücke: Glaskasten mit Pfosten und Dach (Farbe v). lean/top wie bei box(), n = Zwischenpfosten je Seite. */
-      cabin(x, y, z, w, h, d, v, { top = [0.9, 0.92], lean = [0, 0], n = 1, over = 0.024, post = v } = {}) {
-        s.c("glass").box(x, y, z, w, h, d, { top, lean });
-        s.c(post);
-        const P = (a, b, t) => [x + (a * w * mix(1, top[0], t)) / 2 + lean[0] * t, y + h * t, z + (b * d * mix(1, top[1], t)) / 2];
-        for (const b of [-1, 1]) {
-          for (let i = 0; i <= n + 1; i++) s.bar(P(-1 + (2 * i) / (n + 1), b, 0), P(-1 + (2 * i) / (n + 1), b, 1), 0.009);
-          if (d > 0.2) s.bar(P(1, b * 0.34, 0), P(1, b * 0.34, 1), 0.007);
-        }
-        return s.c(v).lid(x + lean[0], y + h - 0.004, z, w * top[0] + over, 0.022, d * top[1] + over, 0.009, 1, 0, 1);
-      },
       /**
        * Flügel oder Flosse zwischen zwei Rippen [x vorn, x hinten, y, z, Dicke]. fin: steht hoch, Dicke quer.
        * o.edge: Farbe der Vorderkante, aft: der Klappen hinten, band: [von, bis, Farbe] quer über die Spannweite
@@ -314,44 +293,12 @@ const Models = (() => {
         s.lathe(x, y, z, ["rub", [0, r], [0.016, r * 0.8], v, [0.004, 0]], n, "z");
         return n < 9 ? s : s.c("steel").plate(ring("z", x, y, z, r * 0.26, 0.012, 5), DIR.z);
       },
-      /**
-       * Kettenlaufwerk (rechte Seite). Von x0 bis x1, Höhe h, Mitte z, Breite w, n Glieder, k Laufrollen mit Radius r,
-       * R: Radius von Antriebs- und Leitrad, a/b: Rampe hinten/vorn, v: Farbe der Rollen, m: Ecken der Rollen (unter 9: sparsam).
-       */
-      track({ x0, x1, h, z, w, n = 22, k = 6, r = 0.06, R = 0.075, a = 0.1, b = 0.12, v = 0.3, m = 10 }) {
-        const P = belt([[x0 + R, h - R, R], [x1 - R, h - R, R], [x0 + a + r, r, r], [x1 - b - r, r, r]]),
-          i0 = z - w / 2,
-          i1 = z + w / 2,
-          c = [(x0 + x1) / 2, h / 2];
-        for (let i = 0; i < n; i++) {
-          const q = [P((i + 0.09) / n), P((i + 0.91) / n), P((i + 1) / n, h * 0.09), P((i + 1.09) / n)];
-          for (let j = 1; j < 4; j++) {
-            const [A, B] = [q[j - 1], q[j]];
-            s.c(j > 1 ? "pit" : "link").plate(
-              [[...A, i0], [...B, i0], [...B, i1], [...A, i1]],
-              [(A[0] + B[0]) / 2 - c[0], ((A[1] + B[1]) / 2 - c[1]) * 4, 0],
-            );
-            s.c("rub").tri([...A, i1], [...B, i1], [...c, i1], DIR.z);
-          }
-        }
-        for (const x of [x1 - R, x0 + R]) s.lathe(x, h - R, i1, ["gun", [0, R * 0.82], [0.02, R * 0.7], [0.008, 0]], m - 1, "z");
-        const p = x0 + a + r,
-          e = x1 - b - r;
-        return s.rep(k, (_, t) => s.road(mix(p, e, t), r + 0.012, i1, r, v, m));
-      },
-      /** Luke mit Griff. */
-      hatch(x, y, z, r, v) {
-        s.lathe(x, y, z, [v, [0, r], [0.014, r], [0.022, r * 0.84]], 9, "y");
-        return s.c("gun").box(x, y + 0.02, z, r * 0.3, 0.012, r * 0.8);
-      },
       /** Maschinengewehr auf Zapfen, Lauf nach vorn. */
       mg(x, y, z) {
         s.c("gun").box(x, y, z, 0.014, 0.045, 0.014).box(x - 0.01, y + 0.036, z, 0.1, 0.03, 0.024);
         s.tube([[x + 0.03, y + 0.054, z], [x + 0.17, y + 0.054, z]], 0.009, 5);
         return s.c("olive").box(x, y + 0.03, z + 0.026, 0.04, 0.034, 0.026);
       },
-      /** Kanister. */
-      jerry: (x, y, z, k = "olive") => s.c(k).lid(x, y, z, 0.034, 0.068, 0.056, 0.012),
       /** Gerollte Plane mit Riemen. */
       roll(x, y, z, l, r = 0.026, ax = "z") {
         const d = DIR[ax];
@@ -381,44 +328,6 @@ const Models = (() => {
         for (const f of L) s.tube(P.map(([x, y, z]) => [x, y + h * f, z]), 0.0036, 3);
         return s;
       },
-      /** Beiboot mit Persenning auf zwei Klampen. */
-      boat(x, y, z, l = 0.16, v = "white") {
-        const w = l * 0.17;
-        return s.at([x, y + w * 1.15, z], () => {
-          s.tub([[l / 2, 0.006, 0.006, 0.004], [l * 0.3, 0, w * 0.55, w * 0.8, 0.9, w],
-            [-l * 0.32, 0, w * 0.55, w * 0.9, 0.9, w], [-l / 2, 0.003, w * 0.4, w * 0.6, 0.9, w * 0.6]], { n: 6,
-            paint: (i, a) => (sin(a) > 0.3 ? "sail" : v) });
-          s.c("gun").box(l * 0.24, -w * 1.15, 0, 0.012, w * 0.6, w * 1.7).box(-l * 0.24, -w * 1.15, 0, 0.012, w * 0.6, w * 1.7);
-        });
-      },
-      /** Fass, liegend entlang z oder stehend. */
-      drum: (x, y, z, r, l, k = "gun", ax = "z") => s.lathe(x, y, z,
-        [k, [-l / 2, r * 0.86], [-l * 0.42, r], [l * 0.42, r], [l / 2, r * 0.86]], 8, ax, { both: 1 }),
-      /** Schornstein: oval, nach hinten geneigt, Band in v, schwarze Kappe. */
-      stack(x, y, z, r, h, v, k = "mil", n = 12) {
-        s.push().move(x, y, z).turn("z", 0.1).size(1.35, 1, 0.9);
-        s.lathe(0, 0, 0, [k, [0, r], [h * 0.45, r * 0.97], v, [h * 0.78, r * 0.95], "pit", [h, r * 0.97], [h * 0.93, r * 0.7]], n, "y");
-        return s.pop();
-      },
-      /** Tarnnetz über der Fläche P(u, v), m × n Maschen: gescheckt, löchrig, am Rand ausgefranst. */
-      camo(P, m, n) {
-        const Q = Array.from({ length: (m + 1) * (n + 1) }, (_, i) =>
-          P((i % (m + 1)) / m, ((i / (m + 1)) | 0) / n).map((v) => v + (s.rnd() - 0.5) * 0.022),
-        );
-        return soft(() => {
-          for (let i = 0; i < m * n; i++) {
-            const a = i + ((i / m) | 0),
-              b = a + m + 1,
-              edge = i % m == 0 || i % m == m - 1 || i >= m * (n - 1);
-            for (const t of [[a, a + 1, b + 1], [a, b + 1, b]])
-              if (s.rnd() > (edge ? 0.3 : 0.08)) s.c(["olive", "#6f7647", "#857c54", "#4b5a38"][(s.rnd() * 4) | 0])
-                .plate(t.map((j) => Q[j]), DIR.y, 1);
-          }
-        });
-      },
-      /** Anker außen am Bug. */
-      hook: (x, y, z) => s.c("gun").box(x, y, z, 0.012, 0.055, 0.016).box(x, y, z, 0.05, 0.016, 0.018).c("pit")
-        .box(x, y + 0.05, z - 0.004, 0.028, 0.02, 0.02),
       /** Rettungsring an einer Seitenwand. */
       ring(x, y, z, r) {
         s.lathe(x, y, z, ["white", [0, r], [0.012, r * 0.95], [0.012, r * 0.62], [0, r * 0.58]], 10, "z", { open: 1 });
@@ -442,9 +351,6 @@ const Models = (() => {
         s.lathe(x - 0.003, y + 0.1, z, [v, [-0.004, 0.034], [0.014, 0.031], [0.032, 0.014]], 7, "y", { both: 1 });
         return s.c("pit").box(x + 0.026, y + 0.094, z, 0.008, 0.012, 0.036); // Brille
       },
-      /** Auspuffrohr mit dunkler Mündung nach hinten. */
-      pipe: (x, y, z, l = 0.12, r = 0.022) => s.lathe(x, y, z,
-        ["pit", [0.03 - l, r * 0.6], [-l, r * 0.7], "#6f5545", [-l, r], [0, r]], 7, "x", { both: 1 }),
     });
     Object.assign(s, kit(s, F, soft));
     f(s);
@@ -1303,8 +1209,9 @@ const Models = (() => {
   // Schütze: Stahlhelm in Spielerfarbe, Rucksack mit Schlafrolle, Sturmgewehr; der Truppführer hat Barett und Fernglas
   M.T = (part) =>
     figure(part, {
-      coat: 0.52,
-      hatv: 0.92,
+      coat: 0.6,
+      legs: 0.3,
+      hatv: 0.96,
       knee: "web",
       chief: 1,
       armed: [1, 2, 3, 4],
@@ -1326,8 +1233,9 @@ const Models = (() => {
       return s.lathe(x, y, z, L, hi ? 8 : 6, "x");
     };
     return figure(part, {
-      coat: 0.44,
-      hatv: 0.84,
+      coat: 0.5,
+      legs: 0.2,
+      hatv: 0.9,
       knee: "web",
       pouch: 0,
       back(s, hi) {
@@ -1403,9 +1311,9 @@ const Models = (() => {
   M.r = (part) =>
     figure(part, {
       coat: "suit",
-      vest: 0.72,
-      sleeve: 0.5,
-      legs: "suit",
+      vest: 0.8,
+      sleeve: 0.62,
+      legs: 0.16,
       boots: "suit",
       hand: "suit",
       hat: "dive",
@@ -1436,8 +1344,8 @@ const Models = (() => {
   M.m = (part) =>
     figure(part, {
       coat: "#6f5c49",
-      sleeve: 0.5,
-      legs: "#5f6468",
+      sleeve: 0.64,
+      legs: 0.26,
       boots: "leather",
       hat: "brim",
       hatv: 0.9,
@@ -1463,12 +1371,6 @@ const Models = (() => {
       squad: [[0.21, -0.06, "guard lean", "aim"], [0.09, 0.26, "ready guard", "aim"], [-0.08, -0.27, "kneel guard", "kaim"], [-0.13, 0.05, "back ready", "aim"], [-0.3, 0.2, "guard back", "aim"]],
     });
   // ---------- Fahrzeuge auf Ketten ----------
-  const barrel = (prof, n = 10) => (s) => s.lathe(0, 0, 0, prof, n);
-  /** Wimpel in Spielerfarbe, weht vom Mast bei (x, y, z) nach hinten. */
-  const pennant = (part, x, y, z, l = 0.16, h = 0.075) =>
-    part("flag", { at: [x, y, z], two: 1 },
-      (s) => s.col([230, 0, 0], "flag").plate([[0, 0, 0], [0, -h, 0], [-l, -h * 0.62, 0], [-l, -h * 0.38, 0]], DIR.z),
-      { ao: 0 });
   /**
    * Kettenlauf um die Räder W = [[x, y, r], …]: n Glieder als [x, y, Winkel], unten von hinten nach vorn, oben zurück.
    * Der obere Lauf hängt um dip durch und legt sich auf die Rollen. y des Glieds zeigt nach außen.
@@ -5885,9 +5787,11 @@ const Models = (() => {
   }
 
   // ---------- Ausgabe ----------
-  const memo = {};
+  let memo = {},
+    made = 0; // Feinheit (Shape.fine), in der sie gebaut sind
   /** Modell der Einheit k; misst Länge und Höhe und rechnet die Mündungen (muz: Teil, x, y, z) in Einheitskoordinaten um. */
   function unit(k) {
+    if (made != Shape.fine) (memo = {}), (made = Shape.fine);
     if (memo[k]) return memo[k];
     const u = UN[k] || {},
       parts = [],

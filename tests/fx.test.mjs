@@ -1,6 +1,7 @@
 // Prüft die Effekte ohne Grafikkarte: Namen, Zeitpunkte der Einschläge, Obergrenzen, Aufräumen, lange Partien.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { chromePath, launch, serve } from "./lib/chrome.mjs";
 import { core, rng } from "./lib/core.mjs";
 
 // Gelände: westlich von x = 10 Land, östlich Wasser
@@ -190,6 +191,33 @@ test("Dauerquellen: mehrere Arten je Kennung, einzeln und zusammen beendet", () 
   assert.ok(Fx.stats.flats > 8, "Kielwasser " + Fx.stats.flats);
 });
 
+test("Trümmer fliegen, bleiben kurz liegen und verschwinden", () => {
+  for (const [at, least] of [
+    [LAND, 12],
+    [HULL, 6],
+  ]) {
+    const { Fx, run } = fresh();
+    Fx.burst("blast", at);
+    run(0.1);
+    const n = Fx.stats.bodies;
+    assert.ok(n >= least && n < 40, "Trümmer " + n);
+    run(8, 1 / 30);
+    assert.equal(Fx.stats.bodies, 0);
+  }
+});
+
+test("ein Schornstein bleibt ein dünner Faden: wenige Partikel, die im Wind vergehen", () => {
+  const { Fx, run } = fresh();
+  for (let t = 0; t < 8; t += 1 / 30) {
+    Fx.emit("esse", "chimney", LAND, { size: 0.55 });
+    Fx.frame(1 / 30, cam);
+  }
+  assert.ok(Fx.count > 8 && Fx.count < 20, "Partikel " + Fx.count);
+  Fx.emit("esse", null);
+  run(4);
+  assert.equal(idle(Fx.stats), 0);
+});
+
 test("Bodenspuren: begrenzt, nur an Land, von der Flut verwischt", () => {
   const { Fx, run } = fresh();
   Fx.mark("crater", 15, 5);
@@ -281,4 +309,50 @@ test("lange Partie wächst nicht an", () => {
   Fx.weather("clear");
   run(12, 1 / 30);
   assert.equal(idle(Fx.stats), 0, JSON.stringify(Fx.stats));
+});
+
+// Der Umriss in BOOKS (box) ist gemessen, damit leerer Rand keine Füllrate kostet. Ändert sich eine Folge, muss er mit:
+// Sonst schneidet er Rauch und Wasser sichtbar ab.
+const skip = chromePath() ? false : "kein Chrome oder Edge gefunden (CHROME_PATH setzen)";
+test("Bildstapel: jede Phase ist gebacken und liegt in ihrem Umriss", { skip, timeout: 60000 }, async () => {
+  const srv = await serve(),
+    { page, close } = await launch({ w: 640, h: 300 });
+  try {
+    await page.goto(srv.url + "tests/dev/fx.html?fx=blast,splash@sea&t=0.1,0.6&q=high"); // die Kante trifft der Qualm erst bei feinerer Rechnung
+    await page.waitFor("window.frames_", 40000);
+    const l = await page.eval(`(() => {
+      const gl = GL.gl, S = Fx.stack, out = [];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+      for (const k in Fx.books) {
+        const B = Fx.books[k], i = B.big ? 0 : 1, N = S.n[i], d = new Uint8Array(N * N * 4), [first, n] = S.at[k],
+          c = { ball: 1.42, puff: 1.42, gush: 2 }[k] || 1.71; // so weit reichen die Ecken des gezeichneten Achtecks
+        for (let j = 0; j < n; j++) {
+          gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, S.a[i], 0, first + j);
+          gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, d);
+          const w = (j / (n - 1)) * 7.999, a = (w | 0) * 3, b = B.box || Array.from({ length: 27 }, (_, q) => (q % 3 == 1 ? -1.05 : 1.05)),
+            [X, Y0, Y1] = [0, 1, 2].map((q) => b[a + q] + (b[a + 3 + q] - b[a + q]) * (w % 1));
+          let most = 0, lost = 0, wall = 0;
+          for (let y = 0; y < N; y++)
+            for (let x = 0; x < N; x++) {
+              const v = d[(y * N + x) * 4 + 3], u = Math.abs((2 * x + 1) / N - 1) / X, h = Math.abs(((2 * y + 1) / N - 1 - Y0) / (Y1 - Y0) - 0.5) * 2;
+              most = Math.max(most, v);
+              if (Math.max(Math.abs((2 * x + 1) / N - 1), Math.abs((2 * y + 1) / N - 1)) > 0.92) wall = Math.max(wall, v);
+              if (v > 24 && (u > 1.03 || h > 1.03 || u + h > c + 0.04)) lost++;
+            }
+          out.push([k, j, n, most, lost / N / N, wall]);
+        }
+      }
+      return out;
+    })()`);
+    assert.ok(l.length > 60, "Phasen " + l.length);
+    const say = (f) => l.filter(f).map(([k, j, , most, lost, wall]) => `${k} ${j}: ${most}, ${(lost * 100).toFixed(2)} %, ${wall}`);
+    assert.deepEqual(say(([, j, n, most]) => j < n * 0.75 && most < 100), [], "leere Phasen");
+    assert.deepEqual(say(([, , , , lost]) => lost > 0.0005), [], "ragt aus dem Umriss");
+    // Qualm liegt in jeder Drehung im Bild: Staut er sich beim Backen an der Wand, sieht man eine gerade Kante
+    assert.deepEqual(say(([k, , , , , wall]) => k == "puff" && wall > 60), [], "stößt an die Kachelkante");
+    assert.deepEqual(page.errors, [], "Fehler in der Konsole");
+  } finally {
+    await close();
+    srv.close();
+  }
 });

@@ -605,7 +605,7 @@ const Mats = (() => {
   /** Werkbank für Schichten der Größe n, k-fach überabgetastet: Bilder t, Ziel f und die Arbeitsliste [Schicht (< 0: Vorrat), Streifen, von]. */
   function bench(n, k) {
     const gl = GL.gl,
-      half = gl.getExtension("EXT_color_buffer_float") ? gl.RGBA16F : gl.RGBA8,
+      half = gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float") ? gl.RGBA16F : gl.RGBA8,
       m = n * k,
       part = (m, cost) => Math.max(1, Math.ceil((m * m * cost) / 1048576)), // so viele, dass keiner die Karte lange aufhält
       z = part(m, 1),

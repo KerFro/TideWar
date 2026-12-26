@@ -1,18 +1,19 @@
 # Tidewar – Hex Tactics
 
 Rundenbasiertes Hex-Strategiespiel im Browser (Land, Luft, See). Reines HTML, CSS und JavaScript: kein Build-Schritt,
-keine Abhängigkeiten, keine fremden Dateien. 3D-Modelle, Landschaft, Musik, Geräusche und Porträts entstehen im Code.
+keine Abhängigkeiten, keine fremden Dateien. 3D-Modelle, Werkstoffe, Landschaft, Wolken, Explosionen, Musik, Geräusche und
+Porträts entstehen im Code.
 
 ![Mission „Nineteen Days“: Saltgate vor dem Angriff, oben der Fahrplan des Meeres](../docs/bilder/karte.jpg)
-![Kampfszene: Ein Panzer trifft einen leichten Panzer am Strand](../docs/bilder/kampf.jpg)
+![Kampfszene: Ein Panzer hat einen Spähwagen in Brand geschossen](../docs/bilder/kampf.jpg)
 
 ## Starten
 `index.html` im Browser öffnen, ein Doppelklick genügt. Ins Netz stellen über GitHub:
 *Settings → Pages → Deploy from a branch → main / (root)*.
 
-Am schönsten in Chrome oder Edge mit Grafikkarte. Ohne WebGL 2 übernimmt von selbst eine 2D-Karte; unter
-*Settings → Picture → Map* lässt sie sich auch wählen. Ist das Gerät zu langsam, stellt sich das Bild eine Stufe zurück und
-wechselt notfalls auf die 2D-Karte.
+Am schönsten in Chrome oder Edge mit Grafikkarte. Das Spiel misst mit und stellt sich selbst ein: Wird es zäh, rechnet es erst
+etwas kleinere Bilder, dann geht es eine der vier Stufen (*Low* bis *Ultra*) zurück, und notfalls übernimmt eine 2D-Karte, ebenso ohne
+WebGL 2. Beides lässt sich unter *Settings → Picture* auch fest wählen; *Frame rate* zeigt dort, wie flüssig es läuft.
 
 ## Das Spiel in fünf Sätzen
 Jede Runde plant eine Seite ihre **Züge**, die andere ihre **Angriffe**, gleichzeitig und verdeckt; danach tauschen die Rollen.
@@ -53,7 +54,10 @@ Zuerst [docs/ARCHITEKTUR.md](../docs/ARCHITEKTUR.md) lesen: Dateien, Schnittstel
 | `hex.js rules.js map.js mapgen.js sim.js plan.js` | Spielregeln, Karten, Ablauf einer Runde (läuft auch ohne Browser) |
 | `ai.js campaign.js` | Computergegner, Missionen und Dialoge |
 | `play.js save.js net.js` | Ablauf einer Partie, Spielstände, Fernpartie |
-| `gl.js shape.js models.js props.js terrain.js fx.js army.js stage.js view3d.js` | 3D-Darstellung |
+| `gl.js glsl.js post.js pace.js` | 3D-Grundlage: Ablauf eines Bildes, Licht, Nachbearbeitung, Selbsteinstellung |
+| `mats.js skin.js shape.js models.js props.js army.js` | Werkstoffe, Modelle, Einheiten in Bewegung |
+| `sky.js terrain.js ground.js sea.js meadow.js nature.js flora.js table.js` | Himmel, Landschaft, Meer, Wiese, Bäume, Kartentisch |
+| `fx.js stage.js view3d.js` | Explosionen und Wetter, Kamera, Regie auf der Karte |
 | `cinema.js film.js` | Kampfszenen und Titelbild, Vorspann der Kampagne |
 | `classic.js` | 2D-Darstellung mit den Zeichnungen der ersten Fassung |
 | `tween.js tags.js` | Uhr und Schilder für beide Darstellungen |
@@ -104,8 +108,8 @@ zählt nichts.
 - **Ganz abschalten:** `HOSTS = []` in `js/tally.js` und *Actions → Zähler → ⋯ → Disable workflow*.
 
 ## Testen
-Nötig sind nur Node ab Version 22 und Chrome oder Edge. Alles zusammen dauert auf einem schnellen Rechner gut vier Minuten;
-auf einem langsameren hilft `--test-concurrency=1`:
+Nötig sind nur Node ab Version 22 und Chrome oder Edge. Alles zusammen dauert auf einem schnellen Rechner sechs bis
+sieben Minuten; auf einem langsameren hilft `--test-concurrency=1`:
 
 ```
 node --test --test-concurrency=4 "tests/*.test.mjs"
@@ -119,8 +123,8 @@ Kampagne von der ersten bis zur letzten Mission durch. Bildschirmfotos ohne Hand
 `node tests/shot.mjs bild.png --query "quick=k1"`.
 
 Zum Ausprobieren im Browser: `index.html?quick=k1` springt sofort ins Gefecht (`&lvl=4` gegen den stärksten Gegner,
-`&mode=hot` zu zweit, `&intro` mit der Kamerafahrt zu Beginn), `?mission=light` in eine Mission, `?film` zeigt den Vorspann, `?view=2d` und `?gfx=low|mid|high` legen
-die Darstellung fest, `?mute` schaltet den Ton ab.
+`&mode=hot` zu zweit, `&intro` mit der Kamerafahrt zu Beginn), `?mission=light` in eine Mission, `?film` zeigt den Vorspann.
+`?view=2d` und `?gfx=low|mid|high|ultra` legen die Darstellung fest, `?mute` schaltet den Ton ab.
 
 ## Zusammen entwickeln
 1. Pro Änderung ein eigener Branch: `git checkout -b neue-einheit`

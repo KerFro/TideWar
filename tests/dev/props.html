@@ -6,7 +6,8 @@
          px     Breite eines Feldes in Bildpunkten (legt den Abstand fest), dist = Abstand statt px
          yaw pitch x y z fov   Kamera · h, wx  Tageszeit, Wetter · cols  Felder je Reihe
          p      Besitzer 0, 1, 2 oder "mix" · unit=1  Probeeinheit im Süden · flat=1  ohne Hexfelder, gap = Abstand
-         code   JavaScript, das vorher läuft (z. B. Probemodelle in X[name] ablegen) -->
+         form   Gestalt der Pflanzen (sonst der Reihe nach) · lod=0|1|2  feste Fassung
+         far=0  nahe, 1 mittlere, 2 ferne Fassung (sonst nach px) · code  JavaScript, das vorher läuft (z. B. Probemodelle in X[name] ablegen) -->
   <meta charset="utf-8" />
   <title>TideWar Bauten</title>
   <style>
@@ -42,7 +43,9 @@
   <script src="../../tidewar/js/mats.js"></script>
   <script src="../../tidewar/js/post.js"></script>
   <script src="../../tidewar/js/shape.js"></script>
+  <script src="../../tidewar/js/nature.js"></script>
   <script src="../../tidewar/js/props.js"></script>
+  <script src="../../tidewar/js/flora.js"></script>
   <script>
     (async () => {
       // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
@@ -61,6 +64,7 @@
         gap = num("gap", 0),
         batch = new Map(), // Netz -> Stapel
         spin = [],
+        green = [], // Pflanzen aus nature.js
         put = (mesh, two, M, t, ph) => {
           if (!batch.has(mesh)) batch.set(mesh, GL.batch(GL.mesh(mesh), { two }));
           batch.get(mesh).put(M, t, { ph });
@@ -99,10 +103,12 @@
         if (!gap) put(ground(b, k), 0, M4.move(x, 0, z), TEAM[0], 0);
         if (q.has("unit")) put(tank, 0, M4.pose(x, 0, z + 0.26, num("dir", 0)), TEAM[own || 1], 0);
         if (!k) return;
+        if (!X[k] && Nature.has(k)) return void green.push([Flora.plant(k, b), num("form", i), x, z, num("s", 1), i * 2.1 + num("turn", 0)]);
         const m = X[k] || Props.get(k, b),
           W = [];
         m.parts.forEach((p, j) => {
           if (p.on != null && p.on != +(own == 1)) return; // Lampe an, Tor offen: nur bei Meridian
+          if (p.lod && !(p.lod & (1 << num("far", +(num("px", 100) < 300))))) return;
           W[j] = M4.mul(p.par == null ? M4.move(x, 0, z) : W[p.par], M4.move(...(p.at || [0, 0, 0])));
           if (p.mv == "spin") spin.push([p, W[j], TEAM[own], (batch.get(p.mesh) || batch.set(p.mesh, GL.batch(GL.mesh(p.mesh), { two: p.two })).get(p.mesh))]);
           else put(p.mesh, p.two, W[j], TEAM[own], x);
@@ -131,7 +137,11 @@
           cam = GL.look([at[0] + Math.sin(yaw) * Math.cos(p) * d, at[1] + Math.sin(p) * d, at[2] + Math.cos(yaw) * Math.cos(p) * d], at, fov);
         for (const s of new Set(spin.map((x) => x[3]))) s.clear();
         for (const [p, W, c, B] of spin) B.put(M4.mul(W, M4.axis(p.ax || [0, 1, 0], GL.time * (p.sp || 1) + num("rot", 0))), c, {});
-        const all = () => batch.forEach((b) => b.draw());
+        if (green.length) {
+          Flora.begin(biome, cam, num("lod", -1));
+          for (const [p, f, x, z, s, a] of green) Flora.put(p, f, x, 0, z, s, Math.cos(a), Math.sin(a), 0, a * 3, 1, 1, 1);
+        }
+        const all = () => (batch.forEach((b) => b.draw()), green.length && Flora.draw({ uL: [0, 0, 0, 0] }));
         for (const el of document.querySelectorAll("b")) {
           const s = GL.project(cam, el.at[0], 0, el.at[1] + 0.9);
           el.style.left = s[0] * 100 + "%";

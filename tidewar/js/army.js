@@ -64,9 +64,22 @@ const Army = (() => {
     kinds.set(k, q);
     return q;
   }
+  let made = 0; // Feinheit, in der die Modelle hier gebaut sind
+  /** Nach einem Wechsel der Güte entstehen die Modelle neu, in deren Feinheit. Nur rufen, wenn keine Figur mehr an den alten hängt. */
+  function renew() {
+    if (made && made != Shape.fine) {
+      const old = new Set();
+      for (const q of kinds.values())
+        for (const b of q.b.concat(q.g || [])) if (b) old.add(b.m), b.free();
+      for (const m of old) m.free(), meshes.delete(m.s);
+      kinds.clear();
+    }
+    made = Shape.fine;
+  }
   /** Alle Modelle vorab bauen, damit im Spiel nichts stockt. tick(Anteil), mit Pausen dazwischen. */
   async function warm(tick) {
     const l = [...Object.keys(UN), "B2"];
+    renew();
     let t = performance.now();
     for (let i = 0; i < l.length; i++) {
       kind(l[i]);
@@ -652,7 +665,7 @@ const Army = (() => {
     col = team(f.p);
     X.flash = min(1, f.fl);
     X.hurt = f.men ? f.hurt * 0.25 : f.hurt; // Leute verrußen nicht
-    X.alpha = f.alpha;
+    X.alpha = f.alpha >= 1 && b == f.q.b ? 2 : f.alpha; // 2: ganz da und eine Figur, siehe fig in skin.js
     X.ph = f.ph;
     X.glow = f.glow;
     const root = poseOf(f);
@@ -701,6 +714,8 @@ const Army = (() => {
       float h = smoothstep(.30, .42, abs(fract((s.x + s.y) / 9.) - .5));
       vec3 c = mix(vT.rgb * 2.2 + .10, vec3(1., .93, .78), .25 + .5 * f) * l * lum;
       float a = vF.y * mix(.50, .82, max(h * .6, f));
+      // glow: steht auf Schnee, dort als dunkle Tinte
+      c = mix(c, vT.rgb * mix(vec3(1.15), vT.rgb * 1.2, max(h * .55, f)) * (l * l * 1.5 - .1) * (.5 + vL) * lum, vF.w); a = mix(a, .94, vF.w);
       o = vec4(haze(c, vP) * a, a);
     }`,
   );
@@ -1190,6 +1205,7 @@ const Army = (() => {
     die,
     icon,
     forget: () => icons.clear(),
+    renew,
     ang,
   };
 })();

@@ -77,7 +77,7 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await P.eval(`Save.set("hints", false); Save.set("confirm", false); 0`);
     for (const g of ["low", "mid", "high", "ultra"]) {
       await P.eval(`Save.set("gfx", "${g}"); 0`);
-      await sleep(700);
+      await P.until(`GL.level == "${g}"`, 30000); // Sie wird nebenher übersetzt
       const [m, s] = await P.bright();
       assert.ok(m > 12 && s > 6, `Güte ${g}: Helligkeit ${m.toFixed(0)}, Streuung ${s.toFixed(0)}`);
     }
@@ -116,13 +116,13 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
       let far = 1;
       for (let i = 0; i < 9 && (await P.eval("UI.state")) == "say"; i++) {
         await sleep(150);
-        await P.until("!View.cam.busy", 4000);
+        await P.until("!View.cam.busy", 20000);
         far = Math.min(far, await P.eval(seen));
         await P.eval("UI.advance(); 0");
       }
       await P.until(`Game.phase == "plan" && !UI.modal`, 8000);
       await sleep(100);
-      await P.until("!View.cam.busy", 4000);
+      await P.until("!View.cam.busy", 20000);
       const now = await P.eval(seen);
       assert.ok(now >= 0.6, `${id}: Nach dem Gespräch sind nur ${now} der eigenen Truppen im Bild`);
       assert.ok(far < now, `${id}: Während des Gesprächs hat die Kamera nichts anderes gezeigt (${far}, ${now})`);
@@ -132,7 +132,7 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await P.until(`Game.S.mis.id == "landing" && UI.state == "say"`, 15000);
     for (let i = 0; i < 9 && (await P.eval("UI.state")) == "say"; i++) {
       await sleep(150);
-      await P.until("!View.cam.busy", 4000);
+      await P.until("!View.cam.busy", 20000);
       await P.eval("View.cam.pan(-40, 0); window.at_ = View.cam.state(); UI.advance(); 0");
     }
     await P.until(`Game.phase == "plan" && !UI.modal`, 8000);

@@ -29,6 +29,30 @@ async function over(P) {
 }
 
 describe("Vorspann", { concurrency: +(process.env.E2E || 4) }, () => {
+  scene("Wer ihn noch einmal ansieht, während die Karte hinter dem Menü erst entsteht, sieht ihn auf seiner eigenen", {}, async (P) => {
+    // Der Aufbau dauert hier länger als alles andere, wie auf einem Rechner, der gerade viel zu tun hat
+    await P.page.before(`{
+      const t = setInterval(() => {
+        if (typeof Render == "undefined") return;
+        clearInterval(t);
+        const f = Render.prep;
+        Render.prep = async (S) => (await f(S), await new Promise((r) => setTimeout(r, 7000)), (window.late_ = 1));
+      }, 1);
+    }`);
+    await P.page.goto(P.url + "?mute&gfx=low");
+    await P.until("typeof App != 'undefined' && Menu.page == 'title'");
+    await P.eval("Save.prof.hints.film = 1; 0");
+    await P.click("[data-k=campaign]");
+    await P.click("[data-k=film]");
+    await P.until("Film.active");
+    const [late, ...box] = await P.eval("[window.late_ || 0, ...Terrain.box]");
+    assert.equal(late, 0, "Die Vorführung ist noch nicht fertig");
+    await P.until("window.late_ && Film.t > 0.5");
+    assert.deepEqual(await P.eval("[Film.active, Game.S, ...Terrain.box]"), [true, null, ...box]);
+    await P.eval("Film.skip(); 0");
+    await over(P);
+  });
+
   scene("Beim ersten Blick auf die Kampagne läuft er von selbst, danach nie wieder", {}, async (P) => {
     await P.open("gfx=low", { film: true });
     await P.click("[data-k=campaign]");
@@ -104,6 +128,7 @@ describe("Vorspann", { concurrency: +(process.env.E2E || 4) }, () => {
       await P.open("gfx=low");
       await P.click("[data-k=campaign]");
       await sleep(300);
+      const drawn = "new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))), 60))";
       // Zweimal derselbe Druck: Der erste zeigt den Knopf
       const twice = (f) => async () => (await f(), await sleep(60), await f());
       await P.eval(`window.pad_ = 0; navigator.getGamepads = () => [{ buttons: [{ pressed: !!pad_, value: +!!pad_ }], axes: [0, 0, 0, 0], connected: true, mapping: "standard" }]; 0`);
@@ -113,7 +138,8 @@ describe("Vorspann", { concurrency: +(process.env.E2E || 4) }, () => {
         Taste: twice(() => P.page.key("j")),
         Klick: twice(() => P.page.click(300, 200)),
         Finger: twice(() => P.page.tap(300, 200)),
-        Gamepad: twice(async () => (await P.eval("pad_ = 1; 0"), await sleep(60), await P.eval("pad_ = 0; 0"), await sleep(60))),
+        // Der Knopf wird je Bild abgefragt: So lange halten, bis wirklich welche gezeichnet sind, auch wenn nebenan andere Browser rechnen
+        Gamepad: twice(async () => (await P.eval(`pad_ = 1; ${drawn}`), await P.eval(`pad_ = 0; ${drawn}`))),
         "Zurück-Taste": () => P.eval("history.back(); 0"),
       };
       const ways = Object.entries(HOW),
@@ -136,16 +162,18 @@ describe("Vorspann", { concurrency: +(process.env.E2E || 4) }, () => {
       await P.until("Menu.page == 'title'", 5000);
     });
 
-  /** Bild und Ton zusammen? Stockt das Bild, weil nebenan andere Browser rechnen, holt es den Ton gleitend wieder ein. */
+  /** Bild und Ton zusammen? Stockt das Bild, weil nebenan andere Browser rechnen, holt es den Ton mit dem nächsten wieder ein:
+      Einzelne Messungen dürfen deshalb danebenliegen, drei von vieren nicht. */
   async function synced(P, say) {
     const l = [];
     for (let i = 0; i < 12; i++) {
-      l.push(await P.eval(`[Film.t, Score.at("film")]`));
+      l.push(await P.eval(`[Film.t, Score.at("film"), performance.now() / 1000, frames_]`));
       await sleep(150);
     }
-    const off = l.map(([a, b]) => (b == null ? 99 : Math.abs(a - b))).sort((a, b) => a - b);
+    const off = l.map(([a, b]) => (b == null ? 99 : Math.abs(a - b))).sort((a, b) => a - b),
+      one = (l[11][2] - l[0][2]) / Math.max(1, l[11][3] - l[0][3]); // so lange steht ein Bild, genauer geht es nicht
     assert.ok(off[11] < 99, say + ": keine Musik");
-    assert.ok(off[6] < 0.12 && off[11] < 0.4, `${say}: Bild und Ton ${off[6].toFixed(2)} s auseinander, höchstens ${off[11].toFixed(2)}`);
+    assert.ok(off[6] < 0.1 + one && off[8] < 0.3 + one, `${say}: Bild und Ton auseinander um ${off.map((d) => d.toFixed(2)).join(" ")} s, ein Bild ${one.toFixed(3)} s`);
   }
 
   scene("Langsamer Rechner: Der Film wartet kurz auf die Musik, läuft dann stumm los, und sie setzt am nächsten Schnitt richtig ein", {}, async (P) => {

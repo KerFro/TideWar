@@ -22,7 +22,8 @@ const GL = (() => {
     W = 0,
     H = 0,
     pass = "",
-    hdr = true,
+    hdr = true, // Zwischenbilder heller als Weiß
+    lean = true, // … auch gepackt in 32 Bit; manche iPhones können nur RGBA16F
     dyn = 1, // Anteil der Bildgröße, den die Automatik gerade erlaubt
     now = 0;
   const keep = [], // Aufbaufunktionen; laufen nach einem Kontextverlust erneut
@@ -31,13 +32,14 @@ const GL = (() => {
      * Gütestufen. scale: Anteil der Bildgröße · msaa: Kantenglättung · shadow, casc: Schattenkarte, Stufen · pre: erst die
      * Tiefe, daraus Verdeckung · scene: Bild und Tiefe für Wasser und Partikel · env, mats: Kantenlänge von Umgebung und
      * Werkstoffen · parts: Partikel · detail: Beiwerk 0..1 · fine: Rundungen der Modelle · grass: Halme 0..1 · lamps:
-     * Punktlichter · vol: Lichtstrahlen · dof: Tiefenunschärfe · fxaa: Glättung im fertigen Bild
+     * Punktlichter · vol: Lichtstrahlen · dof: Tiefenunschärfe · fxaa: Glättung im fertigen Bild · px: so viele Bildpunkte
+     * hat die Leinwand höchstens, sonst rechnen sich große Bildschirme zu Tode
      */
     LV = {
-      low: { tier: 0, scale: 0.75, msaa: 0, shadow: 1024, casc: 1, pre: 0, scene: 0, env: 32, mats: 128, bloom: 4, parts: 1200, detail: 0.5, fine: 1, grass: 0, lamps: 6, vol: 0, dof: 0, fxaa: 1 },
-      mid: { tier: 1, scale: 1, msaa: 2, shadow: 2048, casc: 1, pre: 1, scene: 0, env: 64, mats: 256, bloom: 5, parts: 2500, detail: 0.8, fine: 1, grass: 0.3, lamps: 10, vol: 0, dof: 0, fxaa: 0 },
-      high: { tier: 2, scale: 1, msaa: 4, shadow: 3072, casc: 2, pre: 1, scene: 1, env: 128, mats: 512, bloom: 6, parts: 5000, detail: 1, fine: 1.5, grass: 0.7, lamps: 16, vol: 1, dof: 1, fxaa: 0 },
-      ultra: { tier: 3, scale: 1, msaa: 4, shadow: 4096, casc: 2, pre: 1, scene: 1, env: 128, mats: 1024, bloom: 6, parts: 8000, detail: 1, fine: 2, grass: 1, lamps: 24, vol: 2, dof: 2, fxaa: 0 },
+      low: { tier: 0, px: 1.3e6, scale: 0.75, msaa: 0, shadow: 1024, casc: 1, pre: 0, scene: 0, env: 32, mats: 128, bloom: 4, parts: 1200, detail: 0.5, fine: 1, grass: 0, lamps: 6, vol: 0, dof: 0, fxaa: 1 },
+      mid: { tier: 1, px: 2.6e6, scale: 1, msaa: 2, shadow: 2048, casc: 1, pre: 1, scene: 0, env: 64, mats: 256, bloom: 5, parts: 2500, detail: 0.8, fine: 1, grass: 0.3, lamps: 10, vol: 0, dof: 0, fxaa: 0 },
+      high: { tier: 2, px: 5.2e6, scale: 1, msaa: 4, shadow: 3072, casc: 2, pre: 1, scene: 1, env: 128, mats: 512, bloom: 6, parts: 5000, detail: 1, fine: 1.5, grass: 0.7, lamps: 16, vol: 1, dof: 1, fxaa: 0 },
+      ultra: { tier: 3, px: 8.4e6, scale: 1, msaa: 4, shadow: 4096, casc: 2, pre: 1, scene: 1, env: 128, mats: 1024, bloom: 6, parts: 8000, detail: 1, fine: 2, grass: 1, lamps: 24, vol: 2, dof: 2, fxaa: 0 },
     };
   let Q = { ...LV.high };
 
@@ -243,8 +245,9 @@ const GL = (() => {
       return [s, src];
     };
     const head = GLSL.head(tier) + d,
-      [v, vsrc] = sh(gl.VERTEX_SHADER, head + p.vs),
-      [f, fsrc] = sh(gl.FRAGMENT_SHADER, head + GLSL.FLIB + p.fs);
+      // Endet der Quelltext mit #endif, will der Übersetzer danach noch eine neue Zeile
+      [v, vsrc] = sh(gl.VERTEX_SHADER, head + p.vs + "\n"),
+      [f, fsrc] = sh(gl.FRAGMENT_SHADER, head + GLSL.FLIB + p.fs + "\n");
     const id = gl.createProgram();
     gl.attachShader(id, v);
     gl.attachShader(id, f);
@@ -301,12 +304,12 @@ const GL = (() => {
         rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
         r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
         rg8: [gl.RG8, gl.RG, gl.UNSIGNED_BYTE],
-        rgb11f: hdr ? [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV] : [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
+        rgb11f: [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV],
         rgba16f: hdr ? [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT] : [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
         r32f: [gl.R32F, gl.RED, gl.FLOAT],
         r16f: [gl.R16F, gl.RED, gl.FLOAT],
         depth: [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT],
-      }[o.fmt || "rgba8"];
+      }[o.fmt == "rgb11f" && !lean ? "rgba16f" : o.fmt || "rgba8"];
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -414,64 +417,21 @@ const GL = (() => {
       }
     return out;
   }
-  /** Kachelbare Wellen aus vielen gerichteten Sinuswellen: Normale in rg, Höhe in b. */
-  function waveData(n = 256) {
-    let s = 777;
-    const rnd = () => {
-        s = (s * 16807) % 2147483647;
-        return s / 2147483647;
-      },
-      L = [];
-    for (let i = 0; i < 34; i++) {
-      const k = 2 + rnd() ** 1.6 * 22,
-        a = (rnd() - 0.5) * 2.6 + 0.6,
-        kx = Math.round(Math.cos(a) * k),
-        ky = Math.round(Math.sin(a) * k),
-        q = Math.hypot(kx, ky) || 1;
-      L.push([kx, ky, rnd() * 6.283, 1 / Math.pow(q, 1.15)]);
-    }
-    const out = new Uint8Array(n * n * 4),
-      T = Float32Array.from({ length: n * 2 }, (_, i) => Math.sin((i / n) * 6.283185)),
-      hs = new Float32Array(n * n);
-    let m = 0;
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++) {
-        let h = 0;
-        for (const [kx, ky, ph, a] of L) {
-          const t = (((kx * x + ky * y + (ph / 6.283185) * n) % n) + n) % n;
-          // spitze Kämme, breite Täler
-          const w = T[t | 0] * 0.5 + 0.5;
-          h += w * w * a;
-        }
-        hs[y * n + x] = h;
-        m = Math.max(m, h);
-      }
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++) {
-        const k = y * n + x,
-          g = (a, b) => (hs[((b + n) % n) * n + ((a + n) % n)] / m) * 14,
-          dx = g(x + 1, y) - g(x - 1, y),
-          dy = g(x, y + 1) - g(x, y - 1);
-        out[k * 4] = Math.max(0, Math.min(255, 127.5 - dx * 110));
-        out[k * 4 + 1] = Math.max(0, Math.min(255, 127.5 - dy * 110));
-        out[k * 4 + 2] = (hs[k] / m) * 255;
-        out[k * 4 + 3] = 255;
-      }
-    return out;
-  }
-
   // ---------- Zwischenbilder ----------
   let T = {}; // alle Ziele der aktuellen Größe
+  const sound = new Set(); // geprüfte Arten: Jede Nachfrage wartet auf den Treiber, deshalb nur beim ersten Mal
   const status = (n) => {
+    if (sound.has(n)) return;
     const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-    if (s != gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) throw new Error(`Zwischenbild ${n}: ${s}`);
+    if (s == gl.FRAMEBUFFER_COMPLETE) sound.add(n);
+    else if (!gl.isContextLost()) throw new Error(`Zwischenbild ${n}: ${s}`);
   };
   function target(w, h, fmt = "rgba16f") {
     const t = tex({ w, h, fmt }),
       f = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, f);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-    status("Farbe");
+    status("Farbe " + fmt);
     return { t, f, w, h };
   }
   function drop(o) {
@@ -493,7 +453,7 @@ const GL = (() => {
         const c = target(w, h, fmt),
           d = tex({ w, h, fmt: "depth" });
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, d, 0);
-        status(n);
+        status(n + fmt);
         o.tx.push(c.t, d);
         o.fb.push(c.f);
         return { ...c, d };
@@ -511,12 +471,12 @@ const GL = (() => {
           gl.bindRenderbuffer(gl.RENDERBUFFER, b);
           gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n > 1 ? n : 0, i, w, h);
         };
-      store(c, !hdr ? gl.RGBA8 : alpha ? gl.RGBA16F : gl.R11F_G11F_B10F);
+      store(c, !hdr ? gl.RGBA8 : alpha || !lean ? gl.RGBA16F : gl.R11F_G11F_B10F);
       store(d, gl.DEPTH_COMPONENT24);
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
-      status("Kantenglättung");
+      status("Kantenglättung " + n + fmt);
       o.ms = f;
       o.rb.push(c, d);
       o.fb.push(f);
@@ -686,13 +646,13 @@ const GL = (() => {
       "env",
       FULL,
       `in vec2 uv; out vec4 o; uniform vec3 uA, uB, uD;
-      ${Sky.GLSL}
+      ${Sky.FULL}
       void main() {
         vec2 q = uv * 2. - 1.;
         vec3 d = normalize(uD + uA * q.x + uB * q.y);
         // Boden: von der Sonne beschienen, zum Horizont hin im Dunst
         vec3 g = gndC.rgb * .9 + sunC.rgb * max(sun.y, 0.) * vec3(.030, .032, .020);
-        vec3 c = d.y > 0. ? heaven(d) : mix(fogC.rgb, g, smoothstep(0., -.10, d.y));
+        vec3 c = d.y > 0. ? heaven(d) : mix(mist(d), g, smoothstep(0., -.10, d.y));
         o = vec4(min(c, vec3(24.)), 1.);
       }`,
     ),
@@ -717,6 +677,8 @@ const GL = (() => {
         o = vec4(s / t, 1.);
       }`,
     );
+  Sky.setup({ prog, FULL, bind, full: () => gl.bindVertexArray(vaoFull), get gl() { return gl; }, get tier() { return Q.tier; } });
+  keep.push(Sky.reset);
   let EC = null; // { n, raw, env, f, sig, at }
   function cube(n, levels) {
     const t = gl.createTexture(),
@@ -737,7 +699,8 @@ const GL = (() => {
       if (EC) drop({ tx: [EC.raw, EC.env], fb: [EC.f] });
       EC = { n, raw: cube(n, Math.log2(n) + 1), env: cube(n, LEVELS), f: gl.createFramebuffer(), sig: null, at: -9 };
     }
-    const sig = [...env.sun, ...env.sunC, ...env.sky, ...env.gnd, ...env.fog, env.night || 0, env.wet || 0],
+    Sky.tick(env, now, force);
+    const sig = [...env.sun, ...env.sunC, ...env.sky, ...env.gnd, ...env.fog, env.night || 0, env.wet || 0, ...Sky.sig],
       off = EC.sig ? sig.reduce((m, v, i) => Math.max(m, Math.abs(v - EC.sig[i])), 0) : 9,
       wait = Math.abs(now - EC.at);
     if (!force && (off < 0.004 ? wait < 0.5 : off < 0.25 && wait < 0.12)) return bind(7, EC.env, "cube");
@@ -749,7 +712,7 @@ const GL = (() => {
     gl.bindVertexArray(vaoFull);
     gl.bindFramebuffer(gl.FRAMEBUFFER, EC.f);
     const C = gl.TEXTURE_CUBE_MAP_POSITIVE_X;
-    pEnv.use();
+    Sky.bind(pEnv.use());
     gl.viewport(0, 0, n, n);
     FACE.forEach(([uA, uB, uD], i) => {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, C + i, EC.raw, 0);
@@ -786,6 +749,10 @@ const GL = (() => {
     };
     keep.push(m.make);
     if (gl) m.make();
+    m.free = () => {
+      gl.deleteBuffer(m.vb);
+      keep.splice(keep.indexOf(m.make), 1);
+    };
     return m;
   }
   const IS = 20; // Werte je Exemplar: Matrix 3x4, Farbe+Blitz, Zustand
@@ -936,16 +903,17 @@ const GL = (() => {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, d);
     }
   }
-  const mist = { w: 0, h: 0, t: null, on: 0, cur: null, goal: null, out: null, near: null, busy: 0 };
+  const mist = { w: 0, h: 0, t: null, on: 0, cur: null, goal: null, out: null, near: null, busy: 0, men: null, room: null, key: 0 };
   /** Sichtbare Felder (Uint8Array oder null = alles sichtbar). Der Übergang läuft weich in frame(). */
   function sight(w, h, V, snap) {
     const R = 5,
       gx = (w + 2) * R,
       gy = (h + 2) * R;
     if (mist.w != w || mist.h != h || !mist.t) {
-      Object.assign(mist, { w, h, cur: new Float32Array(gx * gy).fill(1), goal: new Float32Array(gx * gy), out: new Uint8Array(gx * gy) });
+      Object.assign(mist, { w, h, cur: new Float32Array(gx * gy).fill(1), goal: new Float32Array(gx * gy), out: new Uint8Array(gx * gy * 2) });
+      Object.assign(mist, { men: new Float32Array(gx * gy), room: new Float32Array(gx * gy), key: 0 });
       if (mist.t) gl.deleteTexture(mist.t);
-      mist.t = tex({ w: gx, h: gy, fmt: "r8", data: mist.out });
+      mist.t = tex({ w: gx, h: gy, fmt: "rg8", data: mist.out });
       // je Bildpunkt die Felder der Umgebung mit Gewicht
       const ww = Hex.X * (w + 0.5),
         wh = 1.5 * (h - 1) + 2;
@@ -981,6 +949,29 @@ const GL = (() => {
     if (snap) mist.cur.set(mist.goal);
     mist.busy = 1;
   }
+  /** Wo Figuren stehen, je [x, z, wie deutlich]: Dort lichten sich Nebel und Flugsand (fx.js), sonst fände man sie nicht. */
+  function crowd(L) {
+    if (!mist.t) return;
+    const key = L.reduce((s, [x, z, a]) => s * 1.7 + x * 31 + z * 7 + a, L.length) % 1e9;
+    if (key == mist.key) return;
+    mist.key = key;
+    mist.busy = 1;
+    const gx = (mist.w + 2) * 5,
+      gy = (mist.h + 2) * 5,
+      sx = (Hex.X * (mist.w + 2.5)) / gx,
+      sz = (1.5 * mist.h + 3.5) / gy;
+    mist.men.fill(0);
+    for (const [x, z, a] of L) {
+      const u = (x + Hex.X) / sx - 0.5,
+        v = (z + 1.5) / sz - 0.5;
+      for (let j = Math.max(0, Math.ceil(v - 5)); j <= Math.min(gy - 1, v + 5); j++)
+        for (let i = Math.max(0, Math.ceil(u - 5)); i <= Math.min(gx - 1, u + 5); i++) {
+          const k = a * Math.min(1, Math.max(0, 1.7 - 1.15 * Math.hypot((i - u) * sx, (j - v) * sz))),
+            n = j * gx + i;
+          if (k > mist.men[n]) mist.men[n] = k;
+        }
+    }
+  }
   function mistStep(dt) {
     if (!mist.t || !mist.busy) return;
     const k = 1 - Math.exp(-dt * 5);
@@ -989,13 +980,17 @@ const GL = (() => {
       const d = mist.goal[i] - mist.cur[i];
       mist.cur[i] += d * k;
       m = Math.max(m, Math.abs(d));
-      mist.out[i] = mist.cur[i] * 255;
+      mist.out[i * 2] = mist.cur[i] * 255;
+      const e = mist.men[i] - mist.room[i];
+      mist.room[i] += e * k;
+      m = Math.max(m, Math.abs(e));
+      mist.out[i * 2 + 1] = mist.room[i] * 255;
     }
     if (m < 0.004) mist.busy = 0;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, mist.t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, (mist.w + 2) * 5, (mist.h + 2) * 5, gl.RED, gl.UNSIGNED_BYTE, mist.out);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, (mist.w + 2) * 5, (mist.h + 2) * 5, gl.RG, gl.UNSIGNED_BYTE, mist.out);
   }
 
   // ---------- Kamera ----------
@@ -1018,81 +1013,14 @@ const GL = (() => {
     return { o: [a[0], a[1], a[2]], d: V3.norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]) };
   };
 
-  // ---------- Tageslicht ----------
-  // Stützstellen je Runde im Tag (0..16): Sonnenrichtung (Azimut 0 = Osten, im Uhrzeigersinn; Höhe), Farben
-  const DAYS = [
-    // h, Azimut, Höhe, Sonne, Himmel, Boden, Dunst, Nacht, Belichtung
-    [0, 0.35, 0.5, [3.3, 2.5, 1.7], [0.42, 0.52, 0.72], [0.3, 0.25, 0.2], [0.8, 0.7, 0.6], 0, 1],
-    [2.5, 0.75, 0.82, [3.4, 3.0, 2.45], [0.46, 0.58, 0.78], [0.3, 0.27, 0.22], [0.66, 0.74, 0.82], 0, 0.95],
-    [5, 1.35, 1.05, [3.3, 3.1, 2.75], [0.48, 0.6, 0.8], [0.3, 0.28, 0.24], [0.62, 0.74, 0.86], 0, 0.93],
-    [7.5, 2.1, 0.72, [3.5, 2.75, 1.95], [0.44, 0.54, 0.74], [0.32, 0.27, 0.21], [0.76, 0.72, 0.68], 0, 0.97],
-    [9.2, 2.6, 0.36, [3.4, 1.75, 0.85], [0.42, 0.4, 0.58], [0.3, 0.2, 0.17], [0.86, 0.5, 0.34], 0.25, 1.02],
-    [10.2, 2.8, 0.3, [0.9, 0.55, 0.6], [0.26, 0.29, 0.5], [0.13, 0.11, 0.17], [0.3, 0.26, 0.42], 0.75, 1.15],
-    [11, 0.5, 0.75, [0.62, 0.82, 1.35], [0.17, 0.24, 0.46], [0.08, 0.1, 0.18], [0.1, 0.15, 0.3], 1, 1.3],
-    [13.2, 1.5, 0.95, [0.62, 0.84, 1.4], [0.17, 0.25, 0.47], [0.08, 0.1, 0.18], [0.1, 0.16, 0.32], 1, 1.3],
-    [14.2, 0.2, 0.28, [0.95, 0.6, 0.72], [0.3, 0.32, 0.54], [0.16, 0.14, 0.2], [0.44, 0.36, 0.5], 0.6, 1.12],
-    [15, 0.25, 0.34, [2.7, 1.55, 0.95], [0.4, 0.43, 0.62], [0.27, 0.2, 0.18], [0.84, 0.58, 0.46], 0.15, 1.02],
-    [16, 0.35, 0.5, [3.3, 2.5, 1.7], [0.42, 0.52, 0.72], [0.3, 0.25, 0.2], [0.8, 0.7, 0.6], 0, 1],
-  ];
-  const SKYW = {
-    //        Sonne Himmel  Dunst  Dunstfarbe (Anteil, Farbe)     nass schnee staub Wolken Wind
-    clear: [1, 1, 1, [0, 1, 1, 1], 0, 0, 0, 0.35, 0.5],
-    rain: [0.34, 1.05, 2.2, [0.6, 0.42, 0.48, 0.54], 1, 0, 0, 0.1, 0.9],
-    storm: [0.18, 0.86, 3, [0.7, 0.26, 0.31, 0.38], 1, 0, 0, 0, 1.8],
-    fog: [0.42, 1.2, 9, [0.75, 0.72, 0.76, 0.78], 0.35, 0, 0, 0, 0.25],
-    snow: [0.5, 1.3, 4, [0.7, 0.78, 0.83, 0.9], 0.1, 1, 0, 0.1, 0.6],
-    dust: [0.55, 0.95, 7, [0.8, 0.72, 0.5, 0.28], 0, 0, 1, 0, 1.6],
-  };
-  /** Licht zur Tagesrunde h (0..16) bei Wetter wx. Liefert ein Umgebungsobjekt für frame(). */
-  function day(h, wx = "clear") {
-    h = ((h % 16) + 16) % 16;
-    let i = 0;
-    while (DAYS[i + 1][0] < h) i++;
-    const a = DAYS[i],
-      b = DAYS[i + 1],
-      t = (h - a[0]) / (b[0] - a[0]),
-      s = t * t * (3 - 2 * t),
-      l = (k) => (a[k].length ? V3.mix(a[k], b[k], s) : a[k] + (b[k] - a[k]) * s),
-      w = SKYW[wx] || SKYW.clear,
-      az = l(1),
-      el = l(2),
-      dim = 1 - 0.55 * l(7), // nachts ist Wetterdunst dunkler
-      // Nachts nimmt das Wetter dem Mond weniger Licht als bei Tag der Sonne, sonst sieht man die eigenen Leute nicht
-      sf = w[0] + (1 - w[0]) * 0.6 * l(7),
-      lift = 1 + (1 - w[0]) * 0.42 * l(7),
-      fc = l(6).map((x, k) => x + (w[3][k + 1] * dim * (l(7) > 0.5 ? 0.45 : 1) - x) * w[3][0]);
-    return {
-      sun: V3.norm([Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el) * -0.55 + 0.25]),
-      sunC: l(3).map((x) => x * sf),
-      sky: l(4).map((x) => x * w[1] * lift),
-      gnd: l(5).map((x) => x * w[1] * lift),
-      fog: fc,
-      dens: 0.0035 * w[2],
-      night: l(7),
-      exp: l(8),
-      wet: w[4],
-      snow: w[5],
-      dust: w[6],
-      cloud: w[7] * (1 - l(7) * 0.6),
-      wind: [0.8 * w[8], 0.45 * w[8]],
-      sh: 0.55 + 0.45 * Math.min(1, w[0] * 1.6),
-    };
-  }
-  const mixEnv = (a, b, t) => {
-    const o = {};
-    for (const k in b) o[k] = b[k].length ? V3.mix(a[k] || b[k], b[k], t).concat() : (a[k] ?? b[k]) + (b[k] - (a[k] ?? b[k])) * t;
-    if (a.sun && b.sun) o.sun = V3.norm(b.sun.map((x, i) => a.sun[i] + (x - a.sun[i]) * t));
-    return o;
-  };
-
   // ---------- Punktlichter ----------
   let lamps = [];
   /** Punktlicht für dieses Bild: Ort, Reichweite, Farbe (HDR). cone: [dx, dy, dz, Kosinus des halben Winkels] für Scheinwerfer. */
   const lamp = (x, y, z, R, r, g, b, cone) => R > 0 && x + y + z + r + g + b < 1e9 && lamps.push([x, y, z, R, r, g, b, cone]); // ein NaN hier würde das ganze Bild verderben
 
   // ---------- Ein Bild ----------
-  const E = new Float32Array(112 + NL * 12),
-    AT = { cfg: 96, scr: 100, fwd: 104, shd: 108, lamps: 112 }; // Lage im Block Env
+  const E = new Float32Array(116 + NL * 12),
+    AT = { cfg: 96, scr: 100, fwd: 104, shd: 108, mist: 112, lamps: 116 }; // Lage im Block Env
   function putEnv(cam, env, o) {
     E.set(cam.vp, 0);
     E.set(o.LP || cam.vp, 16);
@@ -1113,11 +1041,12 @@ const GL = (() => {
     E.set([env.snow || 0, env.dust || 0, env.fogAt || 0, n], 80);
     E.set(env.hov || [-9, -9, 0, 0], 84);
     E.set(env.sel || [-9, -9, 0, 0], 88);
-    E.set([env.grid ?? 0.3, mist.on && !env.noFow ? 1 : 0, env.over ?? 1, 0], 92);
+    E.set([env.grid ?? 0.3, mist.on && !env.noFow ? 1 : 0, env.over ?? 1, env.white || 0], 92);
     E.set([0, 0, env.open || 0, o.LQ ? 2 : 1], AT.cfg);
     E.set([1 / o.w, 1 / o.h, cam.near, cam.far], AT.scr);
     E.set([...V3.norm(V3.sub(cam.at, cam.eye)), (2 * Math.tan(cam.fov / 2)) / o.h], AT.fwd);
     E.set(o.shd || [0.01, 0.01, 1.5, 1 / 1024], AT.shd);
+    E.set(env.air || [0, 0, 0, 0], AT.mist);
     for (let i = 0; i < n; i++) {
       const l = lamps[i],
         c = l[7];
@@ -1185,8 +1114,18 @@ const GL = (() => {
     // Die Tiefe reicht in jeder Stufe gleich weit zur Sonne hin: Was vor dem Ausschnitt steht, wirft auch Schatten hinein
     return { st, m: M4.mul(M4.ortho(cx - size / 2, cx + size / 2, cy - size / 2, cy + size / 2, -hi[2] - 12, -lo[2] + 4), L) };
   }
+  /** Die Sonnenkameras für ein Bild: A nah, B fern; two: Die nahe Stufe lohnt sich. */
+  function suns(cam, env, o) {
+    const far = o.far || 90,
+      [d0, d1] = depths(cam, o),
+      split = Q.casc > 1 && d1 / d0 > 2.4,
+      A = sunCam(cam, env, o, split ? Math.sqrt(Math.max(d0, 1.6) * d1) : far),
+      B = split ? sunCam(cam, env, o, far) : A;
+    return { A, B, two: split && A.st < B.st * 0.8 }; // nur, wenn sie wirklich feiner ist
+  }
   const quad = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
-  let vaoFull = null;
+  let vaoFull = null,
+    sunny = null; // Schattenkarte und Sonnenkameras des vorigen Bildes
 
   /**
    * Zeichnet ein Bild. o: { cam, env, dt, cast, solid, water, blend, dense, box: [x0,z0,x1,z1] der Karte,
@@ -1194,6 +1133,7 @@ const GL = (() => {
    */
   function frame(o) {
     if (!gl || gl.isContextLost()) return;
+    if (GL.blind && !o.out) return void (now += o.dt || 0);
     const cam = o.cam,
       env = o.env,
       k = Q.scale * dyn,
@@ -1204,14 +1144,12 @@ const GL = (() => {
     mistStep(o.dt || 0);
     const R = targets(w, h, !!o.alpha),
       deep = !!R.mid,
-      far = o.far || 90,
-      [d0, d1] = depths(cam, o),
-      split = Q.casc > 1 && d1 / d0 > 2.4,
-      A = sunCam(cam, env, o, split ? Math.sqrt(Math.max(d0, 1.6) * d1) : far),
-      B = split ? sunCam(cam, env, o, far) : A,
-      two = split && A.st < B.st * 0.8, // eine nahe Stufe lohnt nur, wenn sie wirklich feiner ist
-      near = two ? A : B,
-      SM = shadowMap();
+      SM = shadowMap(),
+      // Sparstufe: Schatten entstehen nur in jedem zweiten Bild neu, dazwischen gelten Karte und Sonnenkamera des vorigen
+      still = Q.lazy && !o.out && !o.cut && sunny && sunny.SM == SM && !sunny.again,
+      { A, B, two } = still ? sunny : suns(cam, env, o),
+      near = two ? A : B;
+    sunny = o.out ? null : { SM, A, B, two, again: still };
     putEnv(cam, env, { LP: near.m, LQ: two ? B.m : null, w, h, shd: [near.st, B.st, 1.5, 1 / Q.shadow] });
     lamps = [];
     gl.disable(gl.BLEND);
@@ -1220,7 +1158,7 @@ const GL = (() => {
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
     bind(0, NOISE);
-    bind(1, WAVE);
+    bind(1, (WAVE && WAVE()) || CALM);
     bind(3, mist.t || BLACK);
     bind(4, over.t || BLACK);
     bind(5, over.e || BLACK);
@@ -1229,7 +1167,7 @@ const GL = (() => {
     bind(18, BLACK);
     Mats.bind();
     surround(env, !!o.out);
-    if (Q.shadow) {
+    if (Q.shadow && !still) {
       bind(2, null, "array");
       bind(16, null, "array");
       gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -1266,7 +1204,7 @@ const GL = (() => {
     const cc = o.clear || env.fog;
     gl.clearColor(cc[0], cc[1], cc[2], o.alpha ? 0 : 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    if (deep) {
+    if (deep && Q.pre) {
       // Erst die Tiefe: Sie ergibt die Verdeckung, und danach wird jeder Bildpunkt nur noch einmal beleuchtet
       gl.colorMask(false, false, false, false);
       pass = "depth";
@@ -1330,7 +1268,9 @@ const GL = (() => {
   let last = null; // Kamera des vorigen Bildes, für die Bewegungsunschärfe
 
   // ---------- Stoppuhr der Grafikkarte ----------
-  const watch = { x: null, q: [], on: null, ms: 0, n: 0 };
+  const watch = { x: null, q: [], on: null, ms: 0, n: 0, old: 0 };
+  /** Von vorn messen, weil sich die Arbeit gerade geändert hat: Was noch unterwegs ist, gehört zum alten Bild. */
+  const rewind = () => ((watch.ms = 0), (watch.old = watch.q.length + (watch.on ? 1 : 0)));
   /** Misst jedes vierte Bild, wie lange die Karte daran rechnet; GL.gpu nennt den gleitenden Mittelwert in ms (0: unbekannt). */
   function clockGpu(start) {
     const X = watch.x;
@@ -1344,7 +1284,8 @@ const GL = (() => {
       const q = watch.q.shift(),
         ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
       gl.deleteQuery(q);
-      if (!gl.getParameter(X.GPU_DISJOINT_EXT) && ms > 0 && ms < 1000) watch.ms += (ms - watch.ms) * (watch.ms ? 0.15 : 1);
+      if (watch.old) watch.old--;
+      else if (!gl.getParameter(X.GPU_DISJOINT_EXT) && ms > 0 && ms < 1000) watch.ms += (ms - watch.ms) * (watch.ms ? 0.15 : 1);
     }
     if (watch.n++ % 4 || watch.q.length > 6 || !GL.timing) return;
     watch.on = gl.createQuery();
@@ -1393,17 +1334,42 @@ const GL = (() => {
 
   // ---------- Start ----------
   let NOISE = null,
-    WAVE = null,
+    WAVE = null, // rechnet den Seegang des Bilds und gibt die Wellenkarte zurück (sea.js)
+    CALM = null, // stille See, solange es keine gibt
     BLACK = null;
-  /** Güte, mit der es auf dieser Grafikkarte losgeht. */
-  const guess = () =>
-    /swiftshader|llvmpipe|software|basic render/i.test(GL.card)
-      ? "low"
-      : /mali|adreno|powervr|apple gpu|videocore/i.test(GL.card) || Math.min(screen.width, screen.height) < 600
-        ? "mid"
-        : "high";
-  /** Richtet WebGL2 auf der Leinwand ein. false, wenn es nicht verfügbar ist. */
-  function init(canvas, level = "auto") {
+  /** Bildpunkte je CSS-Punkt, mit denen ein Fenster dieser Größe in der Stufe l gezeichnet wird. */
+  const dots = (l, w, h, dpr) => Math.max(0.6, Math.min(dpr, LV[l].tier ? 2 : 1, Math.sqrt(LV[l].px / (w * h))));
+  /** Was der Browser über das Gerät verrät, für Pace.guess. */
+  function device() {
+    const w = innerWidth || 1,
+      h = innerHeight || 1,
+      dpr = devicePixelRatio || 1,
+      touch = navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches;
+    return {
+      card: GL.card,
+      px: Object.keys(LV).map((l) => w * h * dots(l, w, h, dpr) ** 2),
+      dpr,
+      mem: navigator.deviceMemory,
+      cores: navigator.hardwareConcurrency,
+      touch,
+    };
+  }
+  /** Stufe und Bildgröße { l, d }, mit denen es auf einer unbekannten Grafikkarte losgeht. */
+  const guess = () => (typeof Pace == "undefined" ? { l: "high", d: 1 } : Pace.guess(device()));
+  let less = 0, // Sparstufe 0 … 2, wenn der Prozessor bremst
+    tight = false; // wenig Speicher: kleinere Karten
+  /** Haushalt der Stufe l auf diesem Gerät. */
+  function budget(l) {
+    const q = { ...LV[l] };
+    if (tight) Object.assign(q, { mats: Math.min(q.mats, 256), shadow: Math.min(q.shadow, 2048) });
+    // Jede Schattenstufe und der Tiefendurchlauf schicken alle Netze noch einmal zur Karte
+    if (less) Object.assign(q, { casc: 1, lazy: 1, parts: q.parts * 0.6 });
+    if (less > 1) Object.assign(q, { pre: 0, detail: q.detail * 0.5, grass: q.grass * 0.5 });
+    return q;
+  }
+  /** Richtet WebGL2 auf der Leinwand ein. false, wenn es nicht verfügbar ist. fit gibt der Leinwand ihre Größe, solange der
+      Treiber noch nichts zu tun hat; später müsste das warten, bis er alle Programme angenommen hat. */
+  function init(canvas, level = "auto", fit) {
     cv = canvas;
     try {
       gl = cv.getContext("webgl2", {
@@ -1421,11 +1387,14 @@ const GL = (() => {
     const info = gl.getExtension("WEBGL_debug_renderer_info"),
       name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
     GL.card = name;
-    hdr = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+    lean = !!gl.getExtension("EXT_color_buffer_float");
+    hdr = lean || !!gl.getExtension("EXT_color_buffer_half_float");
     gl.getExtension("OES_texture_float_linear");
-    if (level == "auto") level = guess();
+    const { mem = 8, touch } = device();
+    tight = mem <= 2 || (touch && (mem <= 4 || Math.min(screen.width, screen.height) < 600));
+    if (level == "auto") level = GL.auto ? GL.auto() : guess().l;
     GL.level = LV[level] ? level : "high";
-    Q = { ...LV[GL.level] };
+    Q = budget(GL.level);
     fine();
     cv.addEventListener("webglcontextlost", (e) => {
       e.preventDefault();
@@ -1435,56 +1404,90 @@ const GL = (() => {
       GL.lost = false;
       over.t = over.e = mist.t = null;
       T = {};
-      SH = RAW = EC = last = null;
-      Object.assign(watch, { x: null, q: [], on: null });
+      SH = RAW = EC = last = sunny = null;
+      Object.assign(watch, { x: null, q: [], on: null, old: 0 });
       setup();
       if (GL.onback) GL.onback();
     });
+    if (fit) fit();
     setup();
     return true;
   }
   function setup() {
-    gl.getExtension("EXT_color_buffer_float");
-    gl.getExtension("EXT_color_buffer_half_float");
-    gl.getExtension("OES_texture_float_linear");
+    // Erweiterungen alle vorweg: Jede neue fragt beim Treiber nach, und der hat gleich lange zu tun
+    const X = "EXT_color_buffer_float EXT_color_buffer_half_float OES_texture_float_linear EXT_texture_filter_anisotropic KHR_parallel_shader_compile";
+    for (const x of X.split(" ")) gl.getExtension(x);
     watch.x = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+    // Dann die Programme: Der Treiber übersetzt sie nebenher, während hier und in den Modellen gerechnet wird
+    progs.forEach((p) => ((p.v = {}), (p.on = null)));
+    brew(Q.tier).forEach((p) => kick(p));
     ubo = gl.createBuffer();
     gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
     gl.bufferData(gl.UNIFORM_BUFFER, E.byteLength, gl.DYNAMIC_DRAW);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
     vaoFull = gl.createVertexArray();
     NOISE = tex({ w: 256, h: 256, data: noiseData(), repeat: 1, mip: 1 });
-    WAVE = tex({ w: 256, h: 256, data: waveData(), repeat: 1, mip: 1 });
+    CALM = tex({ w: 1, h: 1, data: new Uint8Array([128, 128, 128, 51]) });
     BLACK = tex({ w: 1, h: 1, data: new Uint8Array([0, 0, 0, 0]) });
     bind(6, BLACK);
-    const again = progs.filter((p) => p.v[Q.tier]);
-    progs.forEach((p) => ((p.v = {}), (p.on = null)));
-    again.forEach((p) => kick(p)); // nach einem Kontextverlust alles auf einmal neu aufgeben
     keep.forEach((f) => f());
   }
-  /** Alle Programme der Stufe tier übersetzen. Erst werden sie gemeinsam aufgegeben, dann eins nach dem anderen abgeholt:
-      So arbeitet der Treiber auf allen Kernen, und das Bild bleibt beweglich. */
-  async function warm(tick, tier = Q.tier) {
+  /** Programme, die ein Bild der Stufe tier braucht: zuerst, womit beim Start gebacken wird, dann die längsten, sonst warten am
+      Ende alle auf einen Nachzügler. */
+  function brew(tier) {
+    const { pre } = Object.values(LV).find((l) => l.tier == tier),
+      n = (p) => (p.name == BAKE ? 1e9 : p.fs.length);
+    return progs.filter((p) => !p.z || pre).sort((a, b) => n(b) - n(a));
+  }
+  const BAKE = "fx-atlas",
+    nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** Fertig übersetzt? Fragt nur nach, ohne zu warten; kann der Browser das nicht, gilt alles als fertig. */
+  function ripe(p, tier) {
     const x = gl.getExtension("KHR_parallel_shader_compile"),
-      nap = (ms) => new Promise((r) => setTimeout(r, ms)),
-      pre = Object.values(LV).find((l) => l.tier == tier).pre,
-      todo = progs.filter((p) => !p.z || pre),
+      v = p.v[tier];
+    return !x || !v || !!v.u || gl.isContextLost() || gl.getProgramParameter(v.id, x.COMPLETION_STATUS_KHR);
+  }
+  /** Alle Programme der Stufe tier übersetzen. Erst werden sie gemeinsam aufgegeben, dann eins nach dem anderen abgeholt:
+      So arbeitet der Treiber auf allen Kernen. Nach je ms Rechenzeit kommt der Browser dran, damit sich das Bild weiterbewegt. */
+  async function warm(tick, tier = Q.tier, ms = 12) {
+    const todo = brew(tier),
       done = (p) => p.v[tier] && p.v[tier].u;
     let t = performance.now();
-    for (const p of todo) {
-      kick(p, tier);
-      if (performance.now() - t < 14) continue;
-      await nap(0);
+    const air = async (w = 0) => {
+      if (!w && performance.now() - t < ms) return;
+      await nap(w || (ms < 12 ? 8 : 0));
       t = performance.now();
-    }
+    };
+    for (const p of todo) kick(p, tier), await air();
     for (let l = todo.filter((p) => !done(p)); l.length && !gl.isContextLost(); ) {
-      const go = x ? l.filter((p) => !p.v[tier] || gl.getProgramParameter(p.v[tier].id, x.COMPLETION_STATUS_KHR)) : [l[0]];
-      for (const p of go) if (!done(p)) build(p, tier);
+      const go = l.filter((p) => ripe(p, tier));
+      for (const p of go) {
+        if (gl.isContextLost()) break;
+        build(p, tier);
+        await air();
+      }
       l = l.filter((p) => !done(p));
       tick && tick(1 - l.length / todo.length);
-      await nap(go.length ? 0 : 12);
+      await air(go.length ? 0 : 12);
     }
     tick && tick(1);
+  }
+  /** Fx.init() backt mit einem Programm: wartet, bis es übersetzt ist, ohne den Browser anzuhalten. */
+  async function oven() {
+    const p = progs.find((p) => p.name == BAKE);
+    while (p && !ripe(p, Q.tier)) await nap(6);
+  }
+  /** Wartet, bis die Grafikkarte alles Aufgetragene erledigt hat, und prüft dann, welche Zwischenbilder sie kann. Im ersten Bild
+      käme jede Antwort erst nach allem, was noch unterwegs ist, und solange stünde die Seite still. */
+  async function idle() {
+    const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    for (let i = 0; s && i < 300 && !gl.isContextLost() && gl.getSyncParameter(s, gl.SYNC_STATUS) != gl.SIGNALED; i++) await nap(6);
+    gl.deleteSync(s);
+    for (const f of ["rgba16f", "rgb11f", "rg8", "rgba8"]) {
+      const t = target(4, 4, f);
+      drop({ tx: [t.t], fb: [t.f] });
+    }
   }
   /** Größe der Leinwand in CSS-Punkten; dpr = Bildpunkte je CSS-Punkt. */
   function size(w, h, dpr = 1) {
@@ -1495,28 +1498,49 @@ const GL = (() => {
       cv.height = H;
     }
   }
+  let shifting = null, // { l, p }: Stufe, die gerade nebenher übersetzt wird
+    later = 0;
   /** Güte sofort umstellen. Fehlende Programme übersetzt der nächste Aufruf, das kann stocken; shift() vermeidet das. */
   function level(l) {
     if (!LV[l]) return;
+    shifting = null;
     GL.level = l;
-    Q = { ...LV[l] };
+    Q = budget(l);
     fine();
     if (EC) EC.sig = null;
+    rewind();
+    clearTimeout(later);
+    later = setTimeout(trim, 15000);
     if (GL.onlevel) GL.onlevel(l);
+  }
+  /** Gibt die Programme der anderen Stufen frei. Erst eine Weile nach dem Wechsel: Bewährt er sich nicht, geht es gleich zurück. */
+  function trim() {
+    if (!gl || gl.isContextLost()) return;
+    const on = [Q.tier, shifting && LV[shifting.l].tier];
+    for (const p of progs)
+      for (const t in p.v)
+        if (!on.includes(+t)) {
+          const { id, job } = p.v[t];
+          if (job) gl.deleteShader(job.v), gl.deleteShader(job.f);
+          gl.deleteProgram(id);
+          delete p.v[t];
+        }
   }
   /** Rundungen der Modelle, die ab jetzt entstehen. */
   const fine = () => typeof Shape != "undefined" && (Shape.fine = Q.fine);
-  let shifting = null;
-  /** Güte ohne Ruckeln umstellen: übersetzt die Programme nebenher und schaltet dann um. */
-  function shift(l) {
+  /** Güte ohne Ruckeln umstellen: übersetzt die Programme nebenher, wartet auf calm() und schaltet dann um. Ein späterer
+      Wunsch geht vor. */
+  function shift(l, calm) {
     if (!LV[l] || !gl) return Promise.resolve();
     if (shifting && shifting.l == l) return shifting.p;
     const s = (shifting = { l });
-    return (s.p = warm(null, LV[l].tier).then(() => {
-      if (shifting != s) return;
-      shifting = null;
-      if (!gl.isContextLost()) level(l);
-    }));
+    return (s.p = warm(null, LV[l].tier, 3)
+      .then(calm)
+      .then(() => {
+        if (shifting != s) return;
+        shifting = null;
+        if (!gl.isContextLost()) level(l);
+      }));
   }
 
   const GL = {
@@ -1525,10 +1549,15 @@ const GL = (() => {
     LV,
     init,
     warm,
+    oven,
+    idle,
     size,
     setLevel: level,
     shift,
+    trim,
     guess,
+    device,
+    dots,
     prog,
     tex,
     bind,
@@ -1537,11 +1566,12 @@ const GL = (() => {
     batch,
     areas,
     sight,
+    crowd,
     look,
     project,
     ray,
-    day,
-    mixEnv,
+    day: Sky.day,
+    mixEnv: Sky.mix,
     lamp,
     frame,
     snap,
@@ -1550,6 +1580,8 @@ const GL = (() => {
     casc: 0, // Schattenstufe, die gerade gezeichnet wird: 0 nah, 1 fern
     timing: true, // Stoppuhr der Grafikkarte an
     lost: false,
+    blind: false, // Bilder nur mitzählen, nicht zeichnen: So zeigt sich, wie schnell der Bildschirm ist, siehe pace.js
+    auto: null, // nennt die Stufe, mit der es bei „auto“ losgeht; sonst entscheidet guess()
     onback: null,
     onlevel: null,
     /** Funktion, die GL-Dinge anlegt: läuft sofort (falls bereit) und nach jedem Kontextverlust. */
@@ -1575,12 +1607,26 @@ const GL = (() => {
     get gpu() {
       return watch.ms;
     },
+    /** Hier meldet sea.js die Funktion an, die zu Beginn jedes Bilds die Wellenkarte tWave liefert. */
+    set wave(f) {
+      WAVE = f;
+    },
     /** Anteil der Bildgröße 0,4 … 1; die Automatik senkt ihn, bevor sie eine Gütestufe aufgibt. */
     get dyn() {
       return dyn;
     },
     set dyn(v) {
-      dyn = Math.max(0.4, Math.min(1, v));
+      const d = Math.max(0.4, Math.min(1, v));
+      if (d != dyn) (dyn = d), rewind();
+    },
+    /** Sparstufe 0 … 2: weniger Durchläufe und Beiwerk, wenn der Prozessor nicht nachkommt. */
+    get less() {
+      return less;
+    },
+    set less(c) {
+      if (less == c) return;
+      less = c;
+      if (gl) (Q = budget(GL.level)), rewind();
     },
     /** Dreieck über das ganze Bild, für Nachbearbeitung und Backen (Programm muss gebunden sein). */
     quad() {

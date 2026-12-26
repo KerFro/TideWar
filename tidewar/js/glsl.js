@@ -47,18 +47,19 @@ layout(std140) uniform Env {
   vec4 wea;     // x Schnee, y Staub, z Dunst ab dieser Entfernung, w Zahl der Punktlichter
   vec4 hov;     // Zeiger: Feld c, r, Stärke, Art (0 neutral, 1 erlaubt, 2 Angriff, 3 gesperrt)
   vec4 sel;     // Auswahl: Feld c, r, Stärke, frei
-  vec4 grid;    // x Gitterlinien, y Nebel des Krieges an, z Stärke der Flächen, w frei
+  vec4 grid;    // x Gitterlinien, y Nebel des Krieges an, z Stärke der Flächen, w 1: Der Boden der Karte ist weiß
   vec4 cfg;     // x Verdeckung lesbar (tOcc), y Szene und Tiefe lesbar (tScene, tDepth), z Anteil offene Welt 0..1, w Schattenstufen
   vec4 scr;     // xy 1 / Bildgröße, z Nah-, w Fernebene
   vec4 fwd;     // xyz Blickrichtung, w Bildpunkt in der Entfernung 1
   vec4 shd;     // Schattenkarte: x, y Weite eines Punkts in der Welt (nah, fern), z Weichheit in Punkten, w 1 / Kantenlänge
+  vec4 mistC;   // rgb Leuchten des Dunsts zur Sonne hin, w Nebelbänke 0..1
   vec4 lp[${NL}]; // Punktlichter: xyz Ort, w Reichweite
   vec4 lc[${NL}]; // rgb Farbe, w Kosinus des Kegels (−2: rundum)
   vec4 ld[${NL}]; // xyz Richtung des Kegels
 };
 uniform sampler2D tNoise;       // kachelbar: r Wolken, g fein, b Zellen, a weißes Rauschen
 uniform sampler2D tWave;        // kachelbar: rg Wellennormale, b Höhe
-uniform sampler2D tFow;         // r Sicht 0..1 über die Karte
+uniform sampler2D tFow;         // über die Karte: r Sicht 0..1, g wo Figuren stehen 0..1
 uniform sampler2D tOver;        // je Feld: rgb Farbe, a Stärke der Fläche
 uniform sampler2D tEdge;        // je Feld: r Bits der Außenkanten, gba Farbe
 uniform sampler2D tHeight;      // r Bodenhöhe über die Karte (von terrain.js)
@@ -228,16 +229,29 @@ vec3 lits(vec3 alb, vec3 n, vec3 p, float ro, float me, float ao, vec3 tr, float
 vec3 lit(vec3 alb, vec3 n, vec3 p, float ro, float me, float ao) { return lits(alb, n, p, ro, me, ao, vec3(0.), 0.); }
 
 // ---- Dunst ----
+/** Leuchten des Dunsts zur Sonne hin. */
+vec3 glow(vec3 d) {
+  float s = max(0., .5 + .5 * dot(d.xz, normalize(sun.xz + 1e-4)));
+  s *= s;
+  return mistC.rgb * s * s * (.35 + .65 * s * s);
+}
+/** Farbe des Dunsts in der Ferne. In genau diese Farbe geht der Himmel (sky.js) am Horizont über. */
+vec3 mist(vec3 d) { return fogC.rgb + glow(d); }
 vec3 haze(vec3 c, vec3 p) {
   vec3 d = p - eye.xyz;
   float l = length(d), f = 1. - exp(-max(0., l - wea.z) * fogC.w);
   f *= mix(1., .55, smoothstep(0., 3., p.y));
-  vec3 g = fogC.rgb;
 #if TIER > 0
-  // Gegen die Sonne leuchtet der Dunst
-  g += sunC.rgb * .10 * pow(max(dot(d / l, sun.xyz), 0.), 6.) * (1. - .8 * gndC.w);
+  if (mistC.w > 0.) {
+    // Nebelbänke: liegen flach auf Wasser und Senken und ziehen langsam; von oben schaut man hindurch
+    float n = nz(p.xz * .027 + eye.w * vec2(.0021, .0012)).r * .66 + nz(p.xz * .083 - eye.w * vec2(.0017, .0026)).r * .34;
+    f = max(f, mistC.w * smoothstep(.44, .66, n) * exp(-max(p.y - skyC.w, 0.) * 2.4) * (1. - exp(-l * .14)) * .32 / (abs(d.y / l) + .32));
+  }
+  f = clamp(f, 0., 1.);
+  return mix(c, fogC.rgb + glow(d / l) * f, f); // was nah ist, soll das Leuchten nicht verschlucken
+#else
+  return mix(c, fogC.rgb, clamp(f, 0., 1.));
 #endif
-  return mix(c, g, clamp(f, 0., 1.));
 }
 /** Nebel des Krieges: Was niemand sieht, liegt grau im Dunst. */
 vec3 fow(vec3 c, vec2 p) {
@@ -308,8 +322,11 @@ Mat mat2x(int l, vec2 uv) {
 /** Neigung g eines Werkstoffs auf die Normale legen: t, b Richtungen von u und v. */
 vec3 tilt(vec3 n, vec3 t, vec3 b, vec2 g) { return normalize(n - (t * g.x + b * g.y)); }
 
-/** Gitter, Reichweiten, Auswahl und Zeiger auf Boden und Wasser. */
-vec3 hexes(vec3 col, vec2 p) {
+/** Farbe eines Zeichens auf weißem Grund: Licht bliche dort aus, deshalb mit w = 1 derselbe Ton als Tinte, dunkel und satt. */
+vec3 ink(vec3 c, float w) { return w > 0. ? mix(c, pow(c / max(max(c.r, max(c.g, c.b)), .01), vec3(4.)) * .42, w) : c; }
+
+/** Gitter, Reichweiten, Auswahl und Zeiger auf Boden und Wasser. w: Anteil Schnee, über Wasser 0. */
+vec3 hexes(vec3 col, vec2 p, float w) {
   vec2 q;
   ivec2 h = hexAt(p, q);
   if (h.x < 0 || h.y < 0 || h.x >= int(map.x) || h.y >= int(map.y)) return col;
@@ -328,28 +345,29 @@ vec3 hexes(vec3 col, vec2 p) {
     // trennt die Felder
     float k = ov.a * grid.z;
     vec3 t = ov.rgb / max(max(ov.r, max(ov.g, ov.b)), .01);
-    col = mix(col, (col * 1.3 + dot(col, vec3(.3, .5, .2)) * .25) * mix(vec3(1.), t, clamp(k * 1.9 - .16, .10, .9)) + ov.rgb * lum * .07, min(1., k * 2.6));
-    col = mix(col, ov.rgb * lum * 1.25, k * (.08 + .55 * smoothstep(.22, 0., g) + 1.1 * (1. - smoothstep(px * .5, px * 1.7, g))));
+    col = mix(col, (col * mix(1.3, .85, w) + dot(col, vec3(.3, .5, .2)) * .25 * (1. - w)) * mix(vec3(1.), t, clamp(k * 1.9 - .16 + .5 * w, .10, .9)) + ov.rgb * lum * .07, min(1., k * (2.6 + 1.2 * w)));
+    col = mix(col, ink(ov.rgb, w) * lum * 1.25, k * (.08 + .55 * smoothstep(.22, 0., g) + 1.1 * (1. - smoothstep(px * .5, px * 1.7, g))));
   }
   if (e < 8.) {
     // Gestrichelt: zwei Striche je Kante, die an den Ecken zusammenlaufen; dafür breiter und ohne viel Schein
     bool da = (m & 64) != 0;
-    float w = max(.018, px * 1.1) * (da ? 1.8 : 1.), c = smoothstep(w + px, w, e) * .92, b = exp(-e * 9.) * (da ? .16 : .42);
+    float l = max(.018, px * 1.1) * (da ? 1.8 : 1.) * (1. + .4 * w), c = smoothstep(l + px, l, e) * mix(.92, 1., w), b = exp(-e * 9.) * (da ? .16 : .42);
     if (da) c *= smoothstep(-.15, .2, cos(t * PI * 4.));
-    col = mix(col, ed.gba * lum * 1.35, max(c, b) * grid.z);
+    col = mix(col, ink(ed.gba, w) * lum * 1.35, max(c, b) * grid.z);
   }
   if (h == ivec2(sel.xy) && sel.z > 0.) {
-    float pu = .5 + .5 * sin(eye.w * 3.), w = max(.013, px * .9), c = smoothstep(w + px, w, abs(g - .055)), b = exp(-abs(g - .055) * 14.) * (.26 + .14 * pu);
-    col = mix(col, vec3(1., .74, .34) * lum * (1.3 + .25 * pu), max(c, b) * sel.z);
+    float pu = .5 + .5 * sin(eye.w * 3.), l = max(.013, px * .9) * (1. + .4 * w), c = smoothstep(l + px, l, abs(g - .055)), b = exp(-abs(g - .055) * 14.) * (.26 + .14 * pu);
+    col = mix(col, ink(vec3(1., .74, .34), w) * lum * (1.3 + .25 * pu), max(c, b) * sel.z);
   }
   if (h == ivec2(hov.xy) && hov.z > 0.) {
-    vec3 k = hov.w < .5 ? vec3(1., .97, .9) : hov.w < 1.5 ? vec3(.55, .95, 1.) : hov.w < 2.5 ? vec3(1., .35, .22) : vec3(.6);
+    vec3 k = hov.w < .5 ? mix(vec3(1., .97, .9), vec3(.6, .7, 1.), w) : hov.w < 1.5 ? vec3(.55, .95, 1.) : hov.w < 2.5 ? vec3(1., .35, .22) : vec3(.6);
     // Klammern in den Ecken statt eines ganzen Rings
     float an = abs(fract((atan(q.y, q.x) / PI) * 3.) - .5) * 2., c = smoothstep(.034 + px, .034, abs(g - .05)) * smoothstep(.42, .30, an);
-    col = mix(col, k * lum * 1.6, max(c, .10 * smoothstep(.6, 0., g)) * hov.z);
+    col = mix(col, ink(k, w) * lum * 1.6, max(c, .10 * smoothstep(.6, 0., g)) * hov.z);
   }
   return col;
 }
+vec3 hexes(vec3 col, vec2 p) { return hexes(col, p, grid.w); }
 `;
   const defs = MATS.map((n, i) => `#define M_${n.toUpperCase()} ${i}\n`).join("");
   /** Kopf eines Programms für die Gütestufe tier. */

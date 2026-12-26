@@ -697,6 +697,43 @@ test("Live: Stimmen begrenzt, Musik weicht aus, alles lässt sich abstellen", as
   assert.deepEqual(r.errors, []);
 });
 
+// Der Browser rechnet den Ton in Blöcken und schiebt den Grundwert eines Reglers manchmal in den nächsten. Beginnt die Kurve
+// einer Fahrt davor, bricht er ab, und die Fahrt bleibt stumm. Erzwingen lässt sich das nicht, also liegt hier an jedem
+// Regler von vornherein ein Wert kurz in der Zukunft.
+const rides = loud(async (page) => {
+  await lab(page);
+  return page.eval(`(async () => {
+    const l = Sfx.names.filter((n) => Sfx.info(n).loop),
+      D = Snd.on(),
+      P = BaseAudioContext.prototype,
+      mute = [];
+    await Sfx.ready();
+    while (!(D.ctx.currentTime > 0.1)) await new Promise((ok) => setTimeout(ok, 20));
+    for (const [k, p] of [["createGain", "gain"], ["createStereoPanner", "pan"], ["createBufferSource", "playbackRate"]]) {
+      const make = P[k];
+      P[k] = function () {
+        const n = make.call(this);
+        n[p].setValueAtTime(n[p].value, this.currentTime + 0.1);
+        return n;
+      };
+    }
+    for (const n of l) {
+      try {
+        if (!Sfx.play(n)) mute.push(n);
+      } catch (e) {
+        mute.push(n + ": " + e.message);
+      }
+      Sfx.stopAll(0.01);
+    }
+    return { n: l.length, mute };
+  })()`);
+});
+test("Jede Fahrt ist zu hören, auch wenn der Browser einen Regler schon weitergeschoben hat", async () => {
+  const r = await rides;
+  assert.ok(r.n > 10, `${r.n} Fahrten`);
+  assert.deepEqual(r.mute, []);
+});
+
 // ---------- Vorrechnen ----------
 const lone = loud(async (page) => {
   await lab(page, `window.Worker = undefined`);

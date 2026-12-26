@@ -1,5 +1,5 @@
 // Start, Bildschleife, Partien beginnen und beenden, Speichern, Tonregie (Bauplan §18).
-// Adresszusätze zum Testen: ?view=2d ?gfx=low|mid|high ?quick=k1 (sofort ins Gefecht) ?mission=id ?film ?mute
+// Adresszusätze zum Testen: ?view=2d ?gfx=low|mid|high|ultra ?quick=k1 (sofort ins Gefecht) ?mission=id ?film ?mute
 // ?intro (zu quick und mission: mit Auftakt)
 let View = null; // Render (3D) oder Classic (2D)
 const App = (() => {
@@ -22,8 +22,9 @@ const App = (() => {
   // ---------- Darstellung ----------
   /** Welche Darstellung die Einstellung v meint. */
   const kind = (v) => (v == "auto" ? (Save.prof.weak ? "2d" : "3d") : v);
-  const up = {}; // eingerichtet? Versprechen, sobald damit begonnen ist; 0 = geht in diesem Browser nicht
-  let wish = 0; // zählt Wünsche nach einer Darstellung: Der letzte gilt, auch wenn ein früherer noch lädt
+  const up = {}; // eingerichtete Darstellungen: { soon, done }, null = geht in diesem Browser nicht
+  let wish = 0, // zählt Wünsche nach einer Darstellung: Der letzte gilt, auch wenn ein früherer noch lädt
+    live = false; // Zeichnet die Darstellung schon? Beim Start steht das Menü da, lange bevor die Shader fertig sind
   function canvas(kind) {
     let c = $(kind == "3d" ? "c" : "c2");
     if (!c) {
@@ -34,21 +35,44 @@ const App = (() => {
     }
     return c;
   }
-  /** Richtet die gewünschte Darstellung ein; ohne WebGL2 die klassische. tick(0..1) für den Ladebalken. */
-  async function show(kind, tick = () => {}) {
-    const my = ++wish,
-      ready = async (v) => {
-        up[v.kind] ??= v.init(canvas(v.kind)) ? Promise.resolve(v.warm && v.warm(tick)) : 0;
-        return up[v.kind] !== 0 && (await up[v.kind], true);
-      };
-    let v = kind == "2d" ? Classic : Render;
-    if (v === Render && !(await ready(v))) v = Classic;
+  /** Beginnt, eine Darstellung einzurichten. Ab soon nimmt sie Karten an, ab done zeichnet sie. */
+  function ready(v, tick) {
+    if (v.kind in up) return up[v.kind];
+    const u = (up[v.kind] = v.init(canvas(v.kind)) ? {} : null);
+    if (u)
+      u.soon = new Promise((ok) => {
+        u.done = (async () => v.warm && (await v.warm(tick, ok)))();
+        u.done.then(ok, ok);
+      });
+    return u;
+  }
+  /** Zeigt die gewünschte Darstellung; ohne WebGL2 die klassische. tick(0..1) für den Ladebalken. open läuft beim Start,
+      sobald feststeht, welche es wird: Menü und Oberfläche warten nicht auf Modelle und Shader. */
+  async function show(kind, tick = () => {}, open) {
+    const my = ++wish;
+    let v = kind == "2d" ? Classic : Render,
+      u = ready(v, tick) || ready((v = Classic), tick);
+    if (!u) throw new Error("No way to draw in this browser.");
+    if (open) swap(v), open();
+    await u.soon;
     if (v === Render && GL.lost) {
-      v = Classic;
       Game.toast("Your graphics card is not answering. Reload the page for the model table.", "warn");
+      u = ready((v = Classic), tick);
+      await u.soon;
     }
-    if (v === Classic && !(await ready(v))) throw new Error("No way to draw in this browser.");
-    if (my != wish || View === v) return;
+    if (my != wish) return;
+    if (View !== v) swap(v);
+    if (open && !Game.S) {
+      const o = reel();
+      if (v.prep) await v.prep(o.S);
+      // Wer schnell klickt, ist schon im Vorspann: Der braucht seine eigene Karte, und danach beginnt die Vorführung von selbst
+      if (my == wish && !Game.S && !Film.active) demo(o);
+    }
+    await u.done;
+    if (v === Render) await GL.idle();
+  }
+  /** Wechselt zur eingerichteten Darstellung v. */
+  function swap(v) {
     const was = View;
     View = v;
     if (was) {
@@ -84,14 +108,9 @@ const App = (() => {
     if (!k || /^(music|sfx|amb)$/.test(k)) for (const b of ["music", "sfx", "amb"]) Snd.volume(b, mute ? 0 : Save.get(b));
     if (!k || k == "sfx") Snd.volume("ui", mute ? 0 : Save.get("sfx") * 0.85);
     if (k == "speed") Game.rate = v;
-    if (k == "gfx" && GL.gl && !GL.lost) {
-      GL.setLevel(v == "auto" ? GL.guess() : v);
-      grace = 2; // „auto“ misst von vorn
-      if (View.kind == "3d") {
-        size();
-        Game.S && View.load(Game.phase == "plan" ? Game.S : Game.V, Game.viewer);
-      }
-    }
+    if (k == "gfx" && GL.gl && !GL.lost) Auto.pick();
+    if (!k || k == "lens") Post.plain = !Save.get("lens");
+    if (!k || k == "fps") $("rate").hidden = !Save.get("fps");
     if (k == "view") {
       if (v == "auto" && Save.prof.weak) (Save.prof.weak = 0), Save.store(); // neu ausgesucht, neu messen
       busy(show(kind(v), bar));
@@ -102,7 +121,7 @@ const App = (() => {
 
   // ---------- Ladebild ----------
   const boot = $("boot"),
-    bar = (k) => (boot.querySelector("i").style.width = Math.round(k * 100) + "%");
+    bar = (k) => (boot.querySelector("i").style.transform = `scaleX(${k.toFixed(3)})`);
   /** Zeigt das Ladebild, bis p fertig ist. */
   async function busy(p) {
     boot.classList.remove("off");
@@ -221,23 +240,23 @@ const App = (() => {
     restart: !!setup && setup.mode != "net",
     replay: !!(done && done.log.length),
   });
-  /** Titelbild: Dahinter spielt die KI gegen sich selbst. */
+  /** Titelbild: Dahinter spielt die KI gegen sich selbst (beim Start erst, wenn die Modelle stehen, siehe show). */
   function title() {
-    if (Game.mode != "demo" || !Game.S) demo();
+    if (live && (Game.mode != "demo" || !Game.S)) demo();
     Menu.open("title");
   }
-  function demo() {
+  /** Eine Vorführung: Karte, Kommandeure und Tageszeit nach dem Zufall. */
+  function reel() {
     const l = ["k2", "k1", "k5", "k3"],
       co = Object.keys(CO),
-      n = (seed() >>> 3) % 997;
+      n = (seed() >>> 3) % 997,
+      opt = { co: [co[n % co.length], co[(n + 3) % co.length]], seed: n + 1, dawn: [8, 7, 15, 0][n % 4], drops: 1, fund: [900, 900] };
+    return { mode: "demo", S: Sim.create(mapOf(l[n % l.length]), opt), fresh: 1, lvl: 2 };
+  }
+  function demo(o = reel()) {
     setup = null;
     UI.show(false);
-    Game.start({
-      mode: "demo",
-      M: mapOf(l[n % l.length]),
-      opt: { co: [co[n % co.length], co[(n + 3) % co.length]], seed: n + 1, dawn: [8, 7, 15, 0][n % 4], drops: 1, fund: [900, 900] },
-      lvl: 2,
-    });
+    Game.start(o);
   }
 
   // ---------- Vorspann ----------
@@ -245,6 +264,7 @@ const App = (() => {
   const unseen = () => !Save.prof.hints.film && !Object.keys(Save.prof.camp.done).length && !Tween.calm() && Film.able();
   /** Zeigt den Vorspann vor der Kampagnenseite. Danach läuft hinter dem Menü wieder die Vorführung. */
   async function film() {
+    if (!live) await busy(up[View.kind].done);
     if (Film.active || !Film.able()) return;
     keep(1);
     Game.quit(1);
@@ -253,7 +273,6 @@ const App = (() => {
     Save.prof.hints.film = 1;
     Save.store();
     document.body.classList.add("in-film");
-    grace = 2;
     if (await Film.play()) Tally.hit(Film.t < Film.len ? "film-weg" : "film-ganz");
     document.body.classList.remove("in-film");
     page = null; // Kamera und Musik richten sich neu nach der offenen Seite
@@ -404,7 +423,8 @@ const App = (() => {
       const V = k == "plan" ? Game.S : Game.V,
         p = Game.viewer;
       let hold = null; // darauf wartet das Auftaktgespräch
-      View.sync(V, p);
+      if (k == "plan" && Auto.due()) View.load(V, p, true);
+      else View.sync(V, p);
       fresh = true;
       if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect() }; // Blick dessen, der eben geplant hat
       if (k == "pass") {
@@ -435,7 +455,7 @@ const App = (() => {
     Game.on("ev", calm((e) => void (e.e == "say" && e.at && View.cam.to(...e.at, { ms: 1100 })))); // Auftaktgespräch: zeigen, wovon die Rede ist
     Game.on("beat", calm((l, _, n, O) => View.beat(l, Game.V, O)));
     Game.on("ev", calm((e, o) => View.play(e, Game.V, o)));
-    Game.on("start", () => (grace = 2));
+    Game.on("start", () => Auto.rest(2000));
     Game.on("sel hover orders marks", () => (fresh = true));
     Game.on("orders", () => keep());
     Game.on("over", over);
@@ -514,26 +534,33 @@ const App = (() => {
   // ---------- Bildschleife ----------
   let t0 = 0,
     halt = false,
-    slow = 0, // s, die das Bild schon zu langsam ist
-    grace = 2, // s Schonfrist: Laden und Kartenbau zählen nicht
     dark = 0, // s, die die Grafikkarte schon weg ist
     ticks = 0;
   function frame(t) {
     requestAnimationFrame(frame);
+    if (!Auto.beat(t)) return;
     const real = (t - t0) / 1000,
-      rt = clamp(real, 0.001, 0.1);
+      rt = clamp(real, 0.001, 0.1),
+      a = performance.now();
     t0 = t;
     try {
+      Auto.before();
       step(rt);
-      pace(real);
+      Auto.after(real * 1000, performance.now() - a);
+      lost(real);
     } catch (e) {
       // Ein Fehler in einem Bild darf die Schleife nicht beenden; melden, aber nicht 60-mal je Sekunde
       if (step.err !== e.message) console.error(e);
       step.err = e.message;
     }
-    window.frames_ = ++ticks;
+    if (live && !(GL.blind && View.kind == "3d")) window.frames_ = ++ticks; // zählt nur, was gezeichnet wurde
   }
   function step(rt) {
+    if (!live) {
+      // Karte und Shader sind noch in Arbeit. Wer schneller ist als sie, sieht so lange noch einmal das Ladebild
+      boot.classList.toggle("off", !!Menu.page && !(Menu.page == "campaign" && unseen()));
+      return Menu.frame(rt);
+    }
     if (Film.active) return Film.frame(rt);
     const demoing = Game.mode == "demo",
       play = Game.phase == "play";
@@ -578,35 +605,173 @@ const App = (() => {
     if (page == "title" && unseen()) Score.soon("film");
     Ton.cue();
   }
-  /** Automatische Güte: Hält das Gerät keine 40 Bilder je Sekunde, geht es eine Stufe herunter. Schafft es auch mit der
-      kleinsten keine 12, übernimmt die flache Karte. rt = wahre Dauer des letzten Bilds in s. */
-  function pace(rt) {
-    if (!View || View.kind != "3d" || document.hidden) return;
-    // Treiber abgestürzt oder Grafikspeicher voll: Meist ist das Bild gleich wieder da. Sonst geht es flach weiter
-    dark = GL.lost ? dark + Math.min(rt, 0.25) : 0;
-    if (dark > 4) {
-      dark = 0;
-      busy(show("2d", bar));
-      return void Game.toast("Your graphics card stopped answering, so you get the flat chart. Reload the page for the model table.", "warn");
-    }
-    if (GL.lost) return;
-    const dt = Math.min(rt, 0.25), // ein einzelner langer Hänger ist noch kein langsames Gerät
-      n = Save.get("gfx") == "auto" && !Q.has("gfx") && { high: "mid", mid: "low" }[GL.level],
-      flat = GL.level == "low" && Save.get("view") == "auto" && !Q.has("view") && !Q.has("gfx");
-    if (grace > 0) return void (grace -= dt);
-    if (!n && !flat) return;
-    slow = rt > (n ? 0.026 : 0.085) ? slow + dt : Math.max(0, slow - 1.5 * dt);
-    if (slow < (n ? 2.5 : 4)) return;
-    slow = 0;
-    if (n) {
-      GL.setLevel(n);
-      return size();
-    }
-    Save.prof.weak = 1;
-    Save.store();
+  /** Treiber abgestürzt oder Grafikspeicher voll: Meist ist das Bild gleich wieder da. Sonst geht es flach weiter.
+      rt = wahre Dauer des letzten Bilds in s. */
+  function lost(rt) {
+    dark = GL.lost && View && View.kind == "3d" && !document.hidden ? dark + Math.min(rt, 0.25) : 0;
+    if (dark < 4) return;
+    dark = 0;
     busy(show("2d", bar));
-    Game.toast("The model table is too much for this device, so you get the flat chart. Settings, Picture, Map brings it back.", "info");
+    Game.toast("Your graphics card stopped answering, so you get the flat chart. Reload the page for the model table.", "warn");
   }
+
+  // ---------- Selbsteinstellung der Grafik ----------
+  // Misst jedes Bild, fragt pace.js und setzt um, was dabei herauskommt, möglichst so, dass man den Wechsel nicht sieht. Was sich
+  // bewährt, merkt sich das Profil je Grafikkarte.
+  const Auto = (() => {
+    let S = Pace.fresh(),
+      next = "", // Stufe, die gerade nebenher übersetzt wird
+      go = null, // Sie ist fertig und wartet auf einen günstigen Moment
+      since = 0, // seit wann
+      stale = false, // Die Karte entstand mit einer anderen Stufe
+      noteT = 0,
+      touched = 0, // letzte Eingabe
+      still = 0, // ms, die sich im Bild schon nichts bewegt
+      at = [0, 0, 0, 0],
+      n = 0,
+      sum = 0,
+      fps = 0;
+    const on = () => Save.get("gfx") == "auto",
+      battle = () => Cinema.active || Film.active,
+      /** 0 Karte, 1 Titelbild und Gespräche, 2 Kampfszene und Vorspann */
+      film = () => (battle() ? 2 : View.kind == "3d" && Stage.filming ? 1 : 0),
+      calm = () => live && still > 1500 && performance.now() - touched > 2000,
+      rank = (l) => Pace.LEVELS.indexOf(l);
+
+    /** Stufe, mit der es auf dieser Grafikkarte losgeht: was sich hier zuletzt bewährt hat, sonst eine Schätzung. */
+    function first() {
+      const d = GL.device(),
+        o = Save.prof.tune[d.card],
+        top = Pace.cap(d),
+        per = S.per; // der Bildschirm ist noch derselbe
+      S = Pace.fresh({ ...Pace.guess(d), top, per });
+      if (o && Pace.LEVELS.includes(o.l)) {
+        // Das Fenster ist inzwischen größer: Das Bild beginnt entsprechend kleiner
+        const k = Math.min(1, Math.sqrt(o.px / d.px[rank(o.l)]) || 1);
+        S = Pace.fresh({ ...o, d: Math.max(Pace.LOW, o.d * (k > 0.87 ? 1 : k)), top, per });
+      }
+      Pace.rest(S, 2500);
+      GL.less = S.c;
+      return S.l;
+    }
+    /** Die Einstellung hat sich geändert: Die neue Stufe entsteht nebenher, danach auch die Karte. */
+    function pick() {
+      turn(on() ? first() : Save.get("gfx"), true);
+      if (!on()) GL.less = 0;
+    }
+    /** Wechselt zur Stufe l, sobald sie übersetzt ist und es nicht stört. own: Der Spieler hat sie gewählt, dann sofort. */
+    async function turn(l, own) {
+      next = l;
+      if (own && go) go(); // Vielleicht steht genau diese Stufe schon bereit
+      await GL.shift(l, () => (own ? null : new Promise((r) => ((go = r), (since = performance.now())))));
+      if (next != l) return; // inzwischen kam ein anderer Wunsch
+      next = "";
+      go = null;
+      if (GL.level != l) return void (S.l = GL.level); // Grafikkarte verloren
+      stale = own;
+      size();
+      if (own && View.kind == "3d" && Game.S && Game.phase != "play") (stale = false), View.load(Game.phase == "plan" ? Game.S : Game.V, Game.viewer, true);
+      Pace.rest(S, 1500);
+    }
+    /** Steht das Bild oder läuft nur das Titelbild, vergeht das alte über dem neuen. In Bewegung sähe man es dabei doppelt; dort
+        fällt ein Wechsel aber auch nicht auf. */
+    const veil = () =>
+      View.kind == "3d" && !Menu.solid && !GL.lost && !GL.blind && !Tween.calm() && (still > 300 || film() == 1) && Cinema.melt(500);
+    /** Die neue Stufe ist bereit: Mitten in eine Szene platzt sie nie. Hinunter geht es sonst sofort, hinauf erst bei einem
+        Schnitt, hinter einer Menüseite oder wenn alles ruht, nach einer halben Minute auch so. */
+    function ease() {
+      if (!go || GL.blind || (battle() && !(Film.active && Stage.lens.cut))) return;
+      if (rank(next) > rank(GL.level) && !Menu.solid && !film() && still < 700 && performance.now() - since < 30000) return;
+      veil();
+      go();
+      go = null;
+    }
+    /** Schreibt auf, was sich auf dieser Karte bewährt hat; ein Aufstieg zählt erst, wenn er gehalten hat. */
+    function note() {
+      clearTimeout(noteT);
+      noteT = 0;
+      if (!on() || !GL.card || next) return;
+      const T = Save.prof.tune,
+        { l, d, c } = S.risk || S,
+        d0 = GL.device();
+      T[GL.card] = { l, d, f: S.f, c, lock: S.lock, px: Math.round(d0.px[rank(l)]), at: Date.now() };
+      // An einem Rechner hängen selten mehr als zwei Karten, ihre Namen ändern sich aber mit dem Treiber
+      for (const k of Object.keys(T).sort((a, b) => T[b].at - T[a].at).slice(4)) delete T[k];
+      Save.store();
+    }
+    function apply(o) {
+      if (o.flat) {
+        if (Save.get("view") != "auto" || Q.has("view")) return;
+        Save.prof.weak = 1;
+        Save.store();
+        busy(show("2d", bar));
+        return void Game.toast("The model table is too much for this device, so you get the flat chart. Settings, Picture, Map brings it back.", "info");
+      }
+      veil();
+      GL.less = S.c;
+      if (o.l) turn(o.l);
+      clearTimeout(noteT);
+      noteT = setTimeout(note, 12000);
+    }
+    /** Ist jetzt ein Bild dran? Ruht die Karte und rührt niemand etwas an, genügen gut 30 je Sekunde für Wellen und Fahnen; das
+        schont den Akku. Hinter anderen Fenstern hält der Browser die Bilder von selbst an. */
+    const beat = (t) => {
+      if (live && Input.poll()) touched = performance.now();
+      return Pace.beat(S, t, calm()) || !live || (View.kind != "3d" && !calm());
+    };
+    /** Vor jedem Bild: Bildgröße, und ob überhaupt gezeichnet wird. */
+    function before() {
+      const down = next && rank(next) < rank(GL.level);
+      GL.dyn = !on() ? 1 : film() ? S.f : down ? Pace.LOW : S.d;
+      GL.blind = S.eye > 0;
+    }
+    /** Nach jedem Bild. ms: Abstand zum vorigen, js: Rechenzeit. */
+    function after(ms, js) {
+      sum += ms;
+      if ((++n, sum > 500)) {
+        fps = (1000 * n) / sum;
+        n = sum = 0;
+        if (Save.get("fps")) {
+          const b = View.pad().b;
+          $("rate").textContent = say();
+          $("rate").style.bottom = (b > 60 && !Menu.page ? b : 0) + "px"; // im Hochformat über der Befehlsleiste
+        }
+      }
+      if (!live) return;
+      const c = View.kind == "3d" ? Stage.now : View.cam.state(),
+        to = [c.x, c.z, c.d ?? c.k, c.yaw || 0],
+        move = to.some((x, i) => Math.abs(x - at[i]) > 3e-4) || film() || Tween.n || (Game.phase == "play" && !halt);
+      still = move ? 0 : still + ms;
+      if (move) at = to;
+      ease();
+      if (next || View.kind != "3d" || GL.lost || document.hidden) return;
+      const o = Pace.tick(S, {
+        dt: ms,
+        js,
+        gpu: GL.gpu,
+        film: film(),
+        cut: Stage.filming && Stage.lens.cut && !Cinema.active,
+        calm: calm(),
+        idle: Menu.solid || Mats.done < 1,
+        own: !on(),
+      });
+      if (o) apply(o);
+    }
+    const NAMES = { low: "Low", mid: "Medium", high: "High", ultra: "Ultra" };
+    /** Was gerade gilt, für die Einstellungen und die Anzeige der Bildrate. */
+    const now = () => ({ level: GL.level, name: NAMES[GL.level], size: GL.dyn, less: GL.less, fps, calm: calm(), flat: !View || View.kind != "3d" }),
+      say = () => {
+        const o = now();
+        return `${Math.round(fps)} fps${o.calm ? " at rest" : ""}` + (o.flat ? "" : ` · ${o.name}` + (o.size < 1 ? ` ${Math.round(o.size * 100)}%` : ""));
+      };
+    function init() {
+      GL.auto = first;
+      for (const e of ["pointermove", "pointerdown", "pointerup", "wheel", "keydown", "keyup", "touchmove", "focus", "resize"])
+        addEventListener(e, () => (touched = performance.now()), { capture: true, passive: true });
+      addEventListener("pagehide", note);
+    }
+    return { init, pick, beat, before, after, now, rest: (ms) => Pace.rest(S, ms), due: () => stale && !(stale = false) };
+  })();
 
   // ---------- Tonregie ----------
   const Ton = (() => {
@@ -719,32 +884,41 @@ const App = (() => {
     bar(0.03);
     if (Q.has("gfx")) Save.lend("gfx", Q.get("gfx"));
     Game.rate = Save.get("speed");
+    Auto.init();
     settings();
     Tags.init($("tags"));
+    $("c").style.opacity = 0;
     // Erst die Darstellung, denn die Oberfläche meldet ihr beim Einrichten die verdeckten Ränder
-    await show(Q.get("view") || kind(Save.get("view")), (k) => bar(0.05 + k * 0.9));
-    UI.init();
-    Menu.init();
-    Input.init();
-    hook();
-    Tally.init();
-    Ton.init();
-    addEventListener("resize", size);
-    matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => settings("calm"));
-    addEventListener("orientationchange", () => setTimeout(size, 250));
-    addEventListener("hashchange", arrive);
-    addEventListener("popstate", popped);
-    Net.kinds(); // fragt schon einmal nach dem direkten Weg, die Antwort braucht einen Moment
-    if (!direct() && !arrive()) title();
-    bar(1);
-    requestAnimationFrame((t) => {
-      t0 = t;
-      frame(t);
-      // Erst wegblenden, wenn das erste Bild steht
-      requestAnimationFrame(() => boot.classList.add("off"));
-      // Klänge vorrechnen, solange der Spieler das Titelbild ansieht
-      setTimeout(() => Ton.warm(), 400);
+    await show(Q.get("view") || kind(Save.get("view")), (k) => bar(0.05 + k * 0.9), () => {
+      UI.init();
+      Menu.init();
+      Input.init();
+      hook();
+      Tally.init();
+      Ton.init();
+      addEventListener("resize", size);
+      matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => settings("calm"));
+      addEventListener("orientationchange", () => setTimeout(size, 250));
+      addEventListener("hashchange", arrive);
+      addEventListener("popstate", popped);
+      Net.kinds(); // fragt schon einmal nach dem direkten Weg, die Antwort braucht einen Moment
+      if (!direct() && !arrive()) title();
+      requestAnimationFrame((t) => frame((t0 = t)));
     });
+    bar(1);
+    live = true;
+    dispatchEvent(new Event("pictures")); // Einheitenbilder, für die bis eben die Shader fehlten
+    // Erst zeigen, wenn das erste Bild steht: hinter dem Menü blendet die Karte auf
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const c = canvas(View.kind);
+        boot.classList.add("off");
+        c.style.opacity = "";
+        if (Menu.page && !Tween.calm()) c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease-out" });
+        // Klänge vorrechnen, solange der Spieler das Titelbild ansieht
+        setTimeout(() => Ton.warm(), 400);
+      }),
+    );
   }
   // Ohne Ton (Rechte, alte Browser) darf nichts hängen: Fehler beim Start sichtbar machen
   addEventListener("load", () =>
@@ -771,6 +945,8 @@ const App = (() => {
     title,
     mapOf,
     has,
+    /** Stufe, Bildgröße und Bildrate, die gerade gelten: { level, name, size, less, fps, calm, flat }. */
+    look: () => Auto.now(),
     get setup() {
       return setup;
     },

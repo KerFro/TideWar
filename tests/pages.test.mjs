@@ -51,7 +51,7 @@ test("Die Auswertung steht für sich: vom Spiel nur die Liste der Kennzahlen, un
   assert.match(readFileSync(join(DIR, "README.md"), "utf8"), /^## Wie oft wird gespielt\?$/m, "dorthin zeigt der Verweis am Ende der Seite");
 });
 
-test("Werkstattseiten: Im Netz führen sie nichts aus, was in ihrer Adresse steht", { skip: chromePath() ? false : "kein Chrome oder Edge gefunden (CHROME_PATH setzen)", timeout: 120000 }, async () => {
+test("Werkstattseiten: Im Netz führen sie nichts aus, was in ihrer Adresse steht", { skip: chromePath() ? false : "kein Chrome oder Edge gefunden (CHROME_PATH setzen)", timeout: 180000 }, async () => {
   // Sie nehmen zum Ausprobieren Code und Dateinamen aus der Adresse. Das Repository liegt mit ihnen offen im Netz: Dort könnte
   // sonst jeder Link im Namen des Spiels tun, was er will.
   // Erlaubt ist nur diese Zeile und das bloße Nachsehen, ob ein Schalter dasteht
@@ -62,24 +62,22 @@ test("Werkstattseiten: Im Netz führen sie nichts aus, was in ihrer Adresse steh
     assert.deepEqual(s.match(/location\.(search|hash|href)|URLSearchParams/g) || [], [], f);
   }
   const js = encodeURIComponent("window.boese_ = 1"),
-    pages = [`menu.html?js=${js}`, `hud.html?js=${js}`, `play3d.html?js=${js}`, `classic.html?js=${js}`, `fx.html?fx=js:x&js=${js}`, `props.html?code=${js}`, `view.html?get=${js}`],
-    ran = async (P, url) => {
+    pages = [`menu.html?js=${js}`, `hud.html?js=${js}`, `play3d.html?gfx=low&js=${js}`, `classic.html?js=${js}`, `fx.html?gfx=low&fx=js:x&js=${js}`, `props.html?code=${js}`, `view.html?get=${js}`],
+    /** Millisekunden, bis der Code gelaufen ist, höchstens ms; 0, wenn er nicht läuft. */
+    ran = async (P, url, ms) => {
       await P.goto(url);
-      for (let i = 0; i < 60; i++) {
-        if (await P.eval("window.boese_ || 0")) return 1;
-        await new Promise((r) => setTimeout(r, 50));
-      }
+      for (const t = performance.now(); performance.now() - t < ms; await new Promise((r) => setTimeout(r, 50))) if (await P.eval("window.boese_ || 0")) return performance.now() - t + 1;
       return 0;
     };
   const srv = await serve(ROOT),
     [near, far] = await Promise.all([launch({ w: 800, h: 600 }), online({ w: 800, h: 600 })]);
   try {
-    const [a, b] = await Promise.all([
-      (async () => { const o = []; for (const p of pages) o.push(await ran(near.page, srv.url + "tests/dev/" + p)); return o; })(),
-      (async () => { const o = []; for (const p of pages) o.push(await ran(far.page, new URL("../tests/dev/" + p, HOME).href)); return o; })(),
-    ]);
-    assert.deepEqual(a, pages.map(() => 1), "Gegenprobe: Am eigenen Rechner läuft der Code, sonst prüft der Test nichts");
-    assert.deepEqual(b, pages.map(() => 0));
+    for (const p of pages) {
+      const a = await ran(near.page, srv.url + "tests/dev/" + p, 30000);
+      assert.ok(a, `Gegenprobe ${p}: Am eigenen Rechner läuft der Code, sonst prüft der Test nichts`);
+      // Im Netz so lange warten, wie er hier gebraucht hat, und noch eine gute Weile
+      assert.equal(await ran(far.page, new URL("../tests/dev/" + p, HOME).href, a * 1.5 + 1200), 0, p);
+    }
   } finally {
     await Promise.all([near.close(), far.close()]);
     srv.close();

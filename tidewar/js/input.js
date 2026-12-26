@@ -3,6 +3,7 @@
 //   Input.init()        Tastatur und Gamepad anmelden (einmal)
 //   Input.bind(canvas)  Kartenfläche; erneut aufrufen, wenn die Darstellung wechselt
 //   Input.frame(rt)     jedes Bild: Schwung, gehaltene Tasten, Feld unter dem Zeiger, Gamepad
+//   Input.poll()        jeder Takt des Bildschirms, auch ohne Bild: Tut gerade jemand etwas am Gamepad?
 const Input = (() => {
   const { PI, hypot, abs, max, min, atan2, exp, round } = Math;
   const KEYS = [
@@ -418,16 +419,29 @@ const Input = (() => {
   }
 
   // ---------- Gamepad ----------
-  const pad = { b: [], t: 0, d: null };
+  const pad = { b: [], q: [], t: 0, d: null }; // b: Knöpfe beim letzten Bild, q: seither gedrückt
+  const plugged = () => navigator.getGamepads && [...navigator.getGamepads()].find((x) => x && x.connected && x.mapping == "standard");
+  /** Ein Gamepad meldet sich nicht von selbst wie Maus und Tasten. Gezeichnet wird aber nicht bei jedem Takt, in Ruhe nur gut
+      30-mal je Sekunde: Ein kurzer Druck dazwischen ginge verloren. */
+  function poll() {
+    const g = plugged();
+    if (!g) return false;
+    g.buttons.forEach((b, i) => {
+      if (!b.pressed) pad.b[i] = false;
+      else if (!pad.b[i]) pad.q[i] = true;
+    });
+    return g.buttons.some((b) => b.pressed) || g.axes.some((v) => abs(v) > 0.18);
+  }
   function gamepad(rt) {
-    const l = navigator.getGamepads ? navigator.getGamepads() : [],
-      g = [...l].find((x) => x && x.connected && x.mapping == "standard");
+    const g = plugged();
     if (!g) return;
     const hit = (i) => {
         const on = g.buttons[i] && g.buttons[i].pressed,
-          was = pad.b[i];
+          was = pad.b[i],
+          q = pad.q[i];
         pad.b[i] = on;
-        return on && !was;
+        pad.q[i] = false;
+        return (on || q) && !was;
       },
       ax = (i) => (abs(g.axes[i] || 0) > 0.18 ? g.axes[i] : 0),
       on = (i) => g.buttons[i] && g.buttons[i].value;
@@ -559,5 +573,5 @@ const Input = (() => {
     Game.on("start quit", () => (wide = null));
     Game.on("phase", () => (moved = true));
   }
-  return { KEYS, init, bind, frame, back, act, step };
+  return { KEYS, init, bind, frame, poll, back, act, step };
 })();

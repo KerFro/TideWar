@@ -416,27 +416,50 @@ const Cinema = (() => {
     return L.map((m) => scout(m, spot, atan2(eye[2] - at[2], eye[0] - at[0]))).filter(Boolean).sort((a, b) => b.v - a.v)[0];
   }
   /** Kran zwischen der Einstellung s und der Kartenkamera: f(t, r, cut) stellt das Bild t Sekunden nach dem Beginn, r = 0 unten,
-      1 über der Karte. */
-  function crane(s, spot) {
+      1 über der Karte, und when(r) sagt vorher, wann er dort ist. Hängt unterwegs etwas im Weg, nimmt er den Bogen höher. */
+  function crane(s, spot, when) {
     const to = Stage.map(),
       [x, y, z] = [0, 1, 2].map((i) => to.eye[i] - to.at[i]),
       B = { w: atan2(z, x), h: atan2(y, hypot(x, z)), d: hypot(x, y, z), c: [...to.at] },
       turn = atan2(sin(B.w - s.w), cos(B.w - s.w)),
       soft = (k) => k * k * k * (k * (k * 6 - 15) + 10),
-      part = (k, a, b) => soft(max(0, min(1, (k - a) / (b - a))));
+      part = (k, a, b) => soft(max(0, min(1, (k - a) / (b - a)))),
+      way = (t, r, up) => {
+        // Erst aufrichten, dann zurückweichen: So bleibt das Motiv im Bild, während die Karte aufgeht
+        const a = part(r, 0, 0.82),
+          b = part(r, 0.08, 1),
+          c = s.f ? on(s.f) : s.p,
+          o = [0, 1, 2].map((i) => lerp(c[i], B.c[i], b)),
+          w = s.w + lerp(s.turn * 1.6 * t, turn, b),
+          h = lerp(s.h + s.rise * t, B.h, a),
+          d0 = s.d * (1 - s.push * 1.5 * t),
+          d = d0 * (B.d / d0) ** b,
+          eye = [o[0] + cos(w) * cos(h) * d, o[1] + sin(h) * d + up * 4 * a * (1 - a), o[2] + sin(w) * cos(h) * d];
+        eye[1] = max(eye[1], lerp(ground(eye[0], eye[2]) + 0.26, 0, b));
+        return { a, b, o, eye, fov: lerp(s.fov, 0.5, b) };
+      };
+    /** Wie viel dem Bogen up in die Quere kommt: Kronen und Mauern auf dem Weg, Zweige dicht vor der Linse. */
+    const snag = (up) => {
+      let n = up * 0.1;
+      for (let i = 0, p; i <= 24; i++) {
+        const { eye, o, fov } = way(when(i / 24), i / 24, up);
+        if (eye[1] > 5) break;
+        n += (p && !see(p, eye) ? 3 : 0) + 1 - room(eye, o, fov);
+        p = eye;
+      }
+      return n;
+    };
+    look(s.f || { x: s.p[0], z: s.p[2] }, s.f || { x: s.p[0], z: s.p[2] }, 10);
+    let up = 0,
+      least = snag(0);
+    for (const u of [0.7, 1.5, 2.5, 4]) {
+      if (least < 0.2 + u * 0.1) break;
+      const n = snag(u);
+      if (n < least) [up, least] = [u, n];
+    }
+    see = null;
     return (t, r, cut) => {
-      // Erst aufrichten, dann zurückweichen: So bleibt das Motiv im Bild, während die Karte aufgeht
-      const a = part(r, 0, 0.82),
-        b = part(r, 0.08, 1),
-        c = s.f ? on(s.f) : s.p,
-        o = [0, 1, 2].map((i) => lerp(c[i], B.c[i], b)),
-        w = s.w + lerp(s.turn * 1.6 * t, turn, b),
-        h = lerp(s.h + s.rise * t, B.h, a),
-        d0 = s.d * (1 - s.push * 1.5 * t),
-        d = d0 * (B.d / d0) ** b,
-        eye = [o[0] + cos(w) * cos(h) * d, o[1] + sin(h) * d, o[2] + sin(w) * cos(h) * d],
-        fov = lerp(s.fov, 0.5, b);
-      eye[1] = max(eye[1], lerp(ground(eye[0], eye[2]) + 0.26, 0, b));
+      const { a, b, o, eye, fov } = way(t, r, up);
       Stage.film({ eye, at: place(eye, o, fov, spot.map((v) => v * (1 - a))), fov, open: 1 - part(r, 0.3, 0.86), map: b, focus: o, dof: s.dof * (1 - a), hand: 0.5 * (1 - a) }, cut);
     };
   }
@@ -457,7 +480,7 @@ const Cinema = (() => {
     if (!s) return false;
     return (async () => {
       try {
-        const to = crane(s, spot);
+        const to = crane(s, spot, (r) => (HOLD + r * RISE) / 1000);
         enter(t);
         box.classList.add("shut"); // geschlossene Blende; sie geht auf, sobald das erste Bild steht
         to(0, 0, true);
@@ -487,7 +510,7 @@ const Cinema = (() => {
       end = () => void (my == run && finish());
     if (!s) return null;
     try {
-      const to = crane(s, spot);
+      const to = crane(s, spot, (r) => ((1 - r) * RISE) / 1000);
       enter(t);
       await Tween.run(RISE + HOLD * 1.5, (_, k) => {
         if (my != run) return;
@@ -614,14 +637,20 @@ const Cinema = (() => {
           n = hypot(x, z) || 1;
         return [-0.1, 0.35, 0.8].filter((y) => see(e, [c[0] + (x / n) * 0.95, c[1] + y, c[2] + (z / n) * 0.95])).length / 3;
       },
-      dry = (e) => e[1] > ground(e[0], e[2]) + 0.28;
+      dry = (e) => e[1] > ground(e[0], e[2]) + 0.28,
+      /** Hat die Kamera auf ihrem ganzen Weg Luft um sich, oder streift sie einen Busch? */
+      apart = (s) =>
+        [0, 0.17, 0.33, 0.5, 0.75, 1].every((k) => {
+          const [x, y, z] = arc(s, c, s.len * k);
+          return see([x - 0.3, y, z], [x + 0.3, y, z]) && see([x, y, z - 0.3], [x, y, z + 0.3]) && see([x, y, z], [x, y + 0.4, z]);
+        });
     let best = null;
     for (const s of L.sort((a, b) => b.v - a.v)) {
       if (best && best.v > s.v + 2.1) break;
       const eye = arc(s, c, 0),
         end = arc(s, c, s.len);
       if (!dry(eye) || !dry(end)) continue;
-      const v = s.v + min(free(eye), free(end)) * 1.6 + room(eye, place(eye, c, fov, spot), fov) * 0.5;
+      const v = s.v + min(free(eye), free(end)) * 1.6 + room(eye, place(eye, c, fov, spot), fov) * 0.5 - (apart(s) ? 0 : 1);
       if (!best || v > best.v) best = { ...s, v };
     }
     see = null;
@@ -664,8 +693,9 @@ const Cinema = (() => {
     } else {
       // Fährt das Motiv, fährt die Kamera mit; wer weniger Bewegung wünscht, sieht ein Standbild
       const q = s.f ? on(s.f) : s.p,
-        g = !s.c ? 1 : calm() ? 0 : 1 - Math.exp(-rt * 2.2);
-      s.c = q.map((v, i) => lerp(s.c ? s.c[i] : v, v, g));
+        g = s.c ? 1 - Math.exp(-rt * 2.2) : 1;
+      // Bei „Weniger Bewegung“ folgt sie nur, wenn es wirklich fährt, nicht dem Schaukeln eines Schiffs
+      s.c = q.map((v, i) => (s.c && calm() && Math.abs(v - s.c[i]) < 0.1 ? s.c[i] : lerp(s.c ? s.c[i] : v, v, g)));
       const eye = arc(s, s.c, k),
         up = max(0, ground(eye[0], eye[2]) + 0.26 - eye[1]);
       s.up = s.up == null ? up : lerp(s.up, up, 1 - Math.exp(-rt * (up > s.up ? 5 : 0.8)));
@@ -713,10 +743,10 @@ const Cinema = (() => {
         tl.melt = false;
       });
   }
-  let still = null; // Leinwand mit dem letzten Bild der alten Einstellung, das über der neuen vergeht
-  /** Nach dem Zeichnen: Überblendung beginnen. Auslesen lässt sich das Bild nur, bevor der Browser es anzeigt. */
-  function after() {
-    if (!tl || !tl.melt) return;
+  let still = null; // Leinwand mit dem vorigen Bild, das über dem neuen vergeht
+  /** Weicher Wechsel: Das letzte Bild vergeht in ms über dem, was danach gezeichnet wird. Nur gleich nach dem Zeichnen aufrufen;
+      auslesen lässt sich das Bild nur, bevor der Browser es anzeigt. */
+  function melt(ms) {
     const c = document.querySelector("#c");
     if (!still) {
       still = document.createElement("canvas");
@@ -728,9 +758,20 @@ const Cinema = (() => {
     still.width = c.width;
     still.height = c.height;
     still.getContext("2d").drawImage(c, 0, 0);
+    still.style.transitionDuration = "";
     still.classList.add("on");
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        still.style.transitionDuration = ms + "ms";
+        still.classList.remove("on");
+      }),
+    );
+  }
+  /** Nach dem Zeichnen: Überblendung zur nächsten Einstellung des Titelbilds beginnen. */
+  function after() {
+    if (!tl || !tl.melt || GL.blind) return; // blind: Es wurde nichts gezeichnet, die Leinwand ist leer
+    melt(1000);
     turn();
-    requestAnimationFrame(() => requestAnimationFrame(() => still.classList.remove("on")));
   }
   function frame(dt, rt) {
     if (active && shot && !calm() && (drift[0] || drift[1] || drift[2])) {
@@ -784,6 +825,7 @@ const Cinema = (() => {
     strike,
     frame,
     after,
+    melt,
     /** Für Tests: laufende Einstellung hinter dem Titelbild. */
     get reel() {
       return tl && tl.shot;

@@ -359,18 +359,19 @@ const Post = (() => {
           tex0: 9,
           tBloom: 10,
           look: [env.exp ?? 1, env.sat ?? 1.02, env.vig ?? 0.42, bloom ? (env.bloom ?? 1) * 0.06 : 0],
-          tint: [...(env.tint || [1, 1, 1]), o.alpha || lo ? 0 : 0.012],
+          tint: [...(env.tint || [1, 1, 1]), o.alpha || lo ? 0 : grain],
           veil: env.veil || [0, 0, 0, 0],
           uShade: env.shade || [0.97, 1, 1.05],
           uLight: env.light || [1.02, 1, 0.97],
           keepA: o.alpha ? 1 : 0,
-          uTilt: o.alpha || q.dof ? 0 : env.tilt || 0,
-          lens: o.alpha || !q.tier ? 0 : env.lens || 0,
+          uTilt: o.alpha || q.dof || Post.plain ? 0 : env.tilt || 0,
+          lens: o.alpha || !q.tier || Post.plain ? 0 : env.lens || 0,
           px,
           ...wv,
         });
         GL.quad();
       },
+      grain = Post.plain ? 0 : 0.012,
       wv = o.alpha ? { uN: 0 } : waves(cam);
     if (o.alpha) {
       to(o.out);
@@ -445,10 +446,16 @@ const Post = (() => {
     grade(src, bloom, true);
     to(o.out);
     bind(9, Z.ldr.t);
-    pLast.use().set({ tex0: 9, px, uF: [q.fxaa, sharp, 0.012, 0] });
+    pLast.use().set({ tex0: 9, px, uF: [q.fxaa, sharp, grain, 0] });
     GL.quad();
   }
   /** Wer weniger Bewegung wünscht, bekommt auch keine Unschärfe. */
-  const still = () => typeof Tween != "undefined" && Tween.calm();
-  return { run, deep, shock };
+  const still = () => Post.plain || (typeof Tween != "undefined" && Tween.calm());
+  const Post = {
+    run,
+    deep,
+    shock,
+    plain: false, // Einstellung „Film effects“ aus: weder Unschärfe noch Farbsäume noch Korn
+  };
+  return Post;
 })();

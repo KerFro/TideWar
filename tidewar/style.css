@@ -69,7 +69,7 @@ canvas.map {
 #tags {
   pointer-events: none;
 }
-/* Überblendung hinter dem Titelbild: das letzte Bild der alten Einstellung vergeht über der neuen */
+/* Weicher Wechsel (Cinema.melt): Das vorige Bild vergeht über dem neuen */
 #melt {
   pointer-events: none;
   opacity: 0;
@@ -341,12 +341,51 @@ html.calm *::after {
   border-width: 0 1px 1px;
   background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 10%) 0 100% / 100% 4px no-repeat;
 }
+/* Nur transform: Das bewegt der Browser auch weiter, während das Spiel rechnet */
 #boot .track i {
   display: block;
   height: 3px;
-  width: 0;
+  overflow: hidden;
   background: var(--brass);
-  transition: width 0.2s;
+  transform: scaleX(0);
+  transform-origin: 0 0;
+  transition: transform 0.6s cubic-bezier(0.2, 0.6, 0.3, 1);
+  will-change: transform;
+}
+#boot .track i::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #fff9, transparent);
+  animation: glint 1.6s linear infinite;
+}
+@keyframes glint {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+#boot.off .track i::after {
+  animation: none;
+}
+/* Bildrate (Einstellung „Frame rate“), siehe Auto in main.js */
+#rate {
+  position: absolute;
+  left: var(--sl);
+  bottom: 0; /* im Spiel über der Leiste am unteren Rand, siehe main.js */
+  z-index: 40;
+  padding: 0 0.6em;
+  background: var(--slate);
+  color: var(--dim);
+  font-size: calc(12px * var(--u));
+  line-height: 1.35;
+  pointer-events: none;
+}
+#rate:empty {
+  display: none;
 }
 
 /* ---- Kampfszene (cinema.js) ---- */
