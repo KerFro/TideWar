@@ -1,444 +1,750 @@
-const LV = [];
-const $ = (id) => document.getElementById(id),
-  cv = $("c"),
-  g = cv.getContext("2d");
-let mp = 1,
-  stg = "plan",
-  ord = { 1: [], 2: [] },
-  skip1 = 0,
-  skipAll = 0,
-  rd = 1,
-  rl = "M",
-  cur = null,
-  G,
-  U = [],
-  W,
-  H,
-  p = 1,
-  mode = 1,
-  md = 1,
-  sel = null,
-  busy = 0,
-  over = 0,
-  SZ = 30,
-  OX = 0,
-  OY = 0,
-  fund = [0, 300, 300],
-  lv = 0,
-  FX = [],
-  gid = 0;
-const sl = (ms) => new Promise((r) => setTimeout(r, ms));
-const tl = (c, r) => G[r * W + c],
-  ua = (c, r) => U.find((u) => ((u.c == c && u.r == r) || (u.c2 == c && u.r2 == r)) && u.hp > 0);
-const ctr = (c, r) => [OX + SZ * 1.732 * (c + (r & 1 ? 0.5 : 0)), OY + SZ * 1.5 * r];
-const NB = [
-  [
-    [1, 0],
-    [-1, 0],
-    [0, -1],
-    [-1, -1],
-    [0, 1],
-    [-1, 1],
-  ],
-  [
-    [1, 0],
-    [-1, 0],
-    [0, -1],
-    [1, -1],
-    [0, 1],
-    [1, 1],
-  ],
-];
-const nb = (c, r) =>
-  NB[r & 1].map((d) => [c + d[0], r + d[1]]).filter(([x, y]) => x >= 0 && y >= 0 && x < W && y < H);
-const cu = (c, r) => {
-  const x = c - (r - (r & 1)) / 2;
-  return [x, r, -x - r];
-};
-const dist0 = (a, b) => {
-  const p = cu(a.c, a.r),
-    q = cu(b.c, b.r);
-  return Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2]));
-};
-const cst = (u, t) =>
-  UN[u.k].fly
-    ? 1
-    : UN[u.k].sea
-      ? t.t == "d" || (u.k != "Q" && (t.t == "~" || t.t == "P"))
-        ? 1
-        : 99
-      : TR[t.t][0];
-LV.push(
-  { n: "Green Valley", m: gen({ w: 28, h: 17, sd: 48271, wl: 2.5, ml: 3.1, fl: 1.4, nf: 2, ce: 1, nc: 5 }) },
-  { n: "Twin Lakes", m: gen({ w: 30, h: 17, sd: 91763, wl: 1.5, ml: 3.2, fl: 1.5, nf: 2, ce: 0, nc: 6 }) },
-  {
-    n: "Highland Pass",
-    m: gen({ w: 28, h: 19, sd: 337741, wl: 2.8, ml: 1.9, fl: 1.8, nf: 3, ce: 0, nc: 6 }),
-  },
-  { n: "Marshlands", m: gen({ w: 32, h: 17, sd: 561023, wl: 1.7, ml: 3.3, fl: 0.5, nf: 2, ce: 1, nc: 7 }) },
-  {
-    n: "Grand Continent",
-    m: gen({ w: 34, h: 19, sd: 777011, wl: 2.2, ml: 2.6, fl: 1.1, nf: 3, ce: 0, nc: 9 }),
-  },
-);
-const mk = (k, o, c, r) => ({ k, p: o, c, r, hp: 10, m: 0, a: 0, ox: 0, oy: 0, f: o == 1 ? 1 : -1 });
-const st = (u) => ((u.x || 0) / 5) | 0;
-const dm = (a, d, t = tl(d.c, d.r).t) =>
-  Math.max(
-    1,
-    Math.round(
-      ((AT(a.k, d.k) * a.hp) / 10) * (1 + 0.08 * st(a)) -
-        (UN[d.k].d + (UN[d.k].fly ? 0 : TR[t][1]) + 0.3 * st(d)) * 0.5,
-    ),
-  );
-const can = (a, d, ds) =>
-  AT(a.k, d.k) > 0 &&
-  ds >= UN[a.k].mr &&
-  ds <= UN[a.k].r &&
-  !(UN[a.k].ag && !UN[d.k].fly && ds > 1) &&
-  (UN[d.k].cl != "u" || (d.seen ?? det(d, a.p)));
-const targets = (u) =>
-  u.a || rl != "A" || (u.k == "A" && u.m)
-    ? []
-    : U.filter((e) => e.p != u.p && e.hp > 0 && can(u, e, dist(u, e)));
-const pick = (u) => ({ u, R: u.m || rl != "M" ? null : reach(u), tg: targets(u) });
-let ac,
-  mus = 1,
-  step = 0,
-  tmr;
-let out;
-const au = () => {
-  if (!ac) {
-    ac = new (window.AudioContext || window.webkitAudioContext)();
-    out = ac.createGain();
-    out.gain.value = 0.8;
-    const d = ac.createDelay(1),
-      f = ac.createGain(),
-      w = ac.createGain();
-    d.delayTime.value = 0.36;
-    f.gain.value = 0.38;
-    w.gain.value = 0.3;
-    out.connect(ac.destination);
-    out.connect(d);
-    d.connect(f);
-    f.connect(d);
-    d.connect(w);
-    w.connect(ac.destination);
+// Start, Bildschleife, Partien beginnen und beenden, Speichern, Tonregie (Bauplan §18).
+// Adresszusätze zum Testen: ?view=2d ?gfx=low|mid|high ?quick=k1 (sofort ins Gefecht) ?mission=id ?film ?mute
+let View = null; // Render (3D) oder Classic (2D)
+const App = (() => {
+  const $ = (id) => document.getElementById(id),
+    Q = new URLSearchParams(location.search),
+    clamp = (x, a, b) => Math.max(a, Math.min(b, x)),
+    has = (S, k) => S.U.some((u) => u.k == k),
+    ended = () => Game.phase == "over";
+  let setup = null, // Angaben der laufenden Partie, zum Neubeginnen
+    done = null, // Ergebnis der letzten Partie für Auswertung und Wiederholung
+    fresh = true, // Markierungen neu bestimmen
+    cams = {}, // Kamerastand je Seite
+    met = {}, // Seiten, die ihre Karte schon gesehen haben
+    keepT = 0,
+    page = null,
+    mute = Q.has("mute");
+
+  // ---------- Darstellung ----------
+  /** Welche Darstellung die Einstellung v meint. */
+  const kind = (v) => (v == "auto" ? (Save.prof.weak ? "2d" : "3d") : v);
+  const up = {}; // eingerichtet? Versprechen, sobald damit begonnen ist; 0 = geht in diesem Browser nicht
+  let wish = 0; // zählt Wünsche nach einer Darstellung: Der letzte gilt, auch wenn ein früherer noch lädt
+  function canvas(kind) {
+    let c = $(kind == "3d" ? "c" : "c2");
+    if (!c) {
+      c = $("c").cloneNode(false);
+      c.id = "c2";
+      c.inert = !!Menu.page; // nicht vom Original erben: Wechselt die Karte im Menü, bliebe die neue sonst taub
+      $("c").after(c);
+    }
+    return c;
   }
-  if (ac.state == "suspended") ac.resume();
-};
-const MEL = [
-    [62, 2],
-    [69, 2],
-    [74, 4],
-    [70, 2],
-    [74, 2],
-    [77, 4],
-    [72, 3],
-    [69, 1],
-    [72, 2],
-    [77, 2],
-    [76, 2],
-    [72, 2],
-    [67, 4],
-    [74, 2],
-    [77, 2],
-    [81, 4],
-    [79, 2],
-    [77, 2],
-    [74, 2],
-    [70, 2],
-    [74, 2],
-    [79, 2],
-    [77, 2],
-    [74, 2],
-    [73, 2],
-    [76, 2],
-    [81, 4],
-  ],
-  BAS = [38, 34, 41, 36, 38, 34, 43, 33],
-  CH = [
-    [57, 62, 65],
-    [58, 62, 65],
-    [57, 60, 65],
-    [55, 60, 64],
-    [57, 62, 65],
-    [58, 62, 65],
-    [58, 62, 67],
-    [57, 61, 64],
-  ],
-  fq = (m) => 440 * 2 ** ((m - 69) / 12),
-  ST = 0.34,
-  MS = {};
-let ms = 0;
-MEL.forEach(([m, l]) => {
-  MS[ms] = [m, l];
-  ms += l;
-});
-const fx = (d, f) => FX.push({ a: performance.now(), d, f });
-const gr = (x, y, s, a, b) => {
-  const l = g.createLinearGradient(x, y - s, x, y + s);
-  l.addColorStop(0, a);
-  l.addColorStop(1, b);
-  return l;
-};
-const rr = (a, b, w, h, r) => {
-  g.beginPath();
-  g.roundRect(a, b, w, h, r);
-  g.fill();
-};
-let Z = 1,
-  vx = 0,
-  vy = 0,
-  drag = 0;
-const PT = new Map();
-const fit = () =>
-  Math.min(cv.clientWidth / ((W + 0.5) * 1.732), cv.clientHeight / ((H - 1) * 1.5 + 2)) * 0.97;
-const home = () => {
-  const u = U.find((u) => u.p == p);
-  if (u) goTo(u.c, u.r);
-};
-const see = (t) => {
-  const [x, y] = ctr(t.c, t.r);
-  if (x < SZ || y < SZ || x > cv.clientWidth - SZ || y > cv.clientHeight - SZ) goTo(t.c, t.r);
-};
-cv.onpointerdown = (e) => {
-  cv.setPointerCapture(e.pointerId);
-  drag = PT.size ? 1 : 0;
-  PT.set(e.pointerId, [e.offsetX, e.offsetY, e.offsetX, e.offsetY]);
-};
-cv.onpointermove = (e) => {
-  const q = PT.get(e.pointerId);
-  if (!q || !G) return;
-  const x = e.offsetX,
-    y = e.offsetY;
-  if (!drag && Math.hypot(x - q[2], y - q[3]) < 9) return;
-  drag = 1;
-  if (PT.size == 1) pan(x - q[0], y - q[1]);
-  else {
-    const o = [...PT.values()].find((v) => v !== q),
-      d0 = Math.hypot(q[0] - o[0], q[1] - o[1]);
-    pan((x - q[0]) / 2, (y - q[1]) / 2);
-    if (d0 > 9) zoom(Math.hypot(x - o[0], y - o[1]) / d0, (x + o[0]) / 2, (y + o[1]) / 2);
+  /** Richtet die gewünschte Darstellung ein; ohne WebGL2 die klassische. tick(0..1) für den Ladebalken. */
+  async function show(kind, tick = () => {}) {
+    const my = ++wish,
+      ready = async (v) => {
+        up[v.kind] ??= v.init(canvas(v.kind)) ? Promise.resolve(v.warm && v.warm(tick)) : 0;
+        return up[v.kind] !== 0 && (await up[v.kind], true);
+      };
+    let v = kind == "2d" ? Classic : Render;
+    if (v === Render && !(await ready(v))) v = Classic;
+    if (v === Render && GL.lost) {
+      v = Classic;
+      Game.toast("Your graphics card is not answering. Reload the page for the model table.", "warn");
+    }
+    if (v === Classic && !(await ready(v))) throw new Error("No way to draw in this browser.");
+    if (my != wish || View === v) return;
+    const was = View;
+    View = v;
+    if (was) {
+      // Mitten im Geschehen: Die Partie wartet nicht länger auf das alte Bild, die Ränder der Oberfläche gelten weiter
+      was.leave();
+      v.pad(was.pad());
+    }
+    Input.bind(canvas(v.kind));
+    for (const k of ["3d", "2d"]) {
+      const c = $(k == "3d" ? "c" : "c2");
+      if (c) c.hidden = k != v.kind;
+    }
+    size();
+    if (Game.S) {
+      View.load(Game.phase == "plan" ? Game.S : Game.V, Game.viewer);
+      fresh = true;
+    }
   }
-  q[0] = x;
-  q[1] = y;
-};
-cv.onpointerup = cv.onpointercancel = (e) => PT.delete(e.pointerId);
-cv.onwheel = (e) => {
-  e.preventDefault();
-  if (G) zoom(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY);
-};
-$("zm").onclick = () => {
-  if (!G) return;
-  if (Z > 1.05) {
-    Z = 1;
-    lay();
-  } else {
-    Z = Math.max(1.8, 24 / fit());
-    const t = sel ? sel.u : cur;
-    t ? goTo(t.c, t.r) : home();
+  function size() {
+    if (!View) return;
+    const w = innerWidth,
+      h = innerHeight,
+      d = devicePixelRatio || 1;
+    View.resize(w, h, d);
+    Tags.size(w, h, d);
   }
-};
-const KEY = "tidewar-save2";
-const load = () => {
-  try {
-    const s = JSON.parse(localStorage.getItem(KEY));
-    return s && s.v == 1 ? s : null;
-  } catch (x) {
-    return null;
+  function settings(k, v) {
+    const R = document.documentElement;
+    if (!k || k == "calm") R.classList.toggle("calm", Save.get("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (!k || k == "scale") R.style.setProperty("--u", Save.get("scale"));
+    if (!k || k == "cb") R.classList.toggle("cb", !!Save.get("cb"));
+    if (!k || k == "quiet") Snd.quiet = !!Save.get("quiet");
+    if (!k || /^(music|sfx|amb)$/.test(k)) for (const b of ["music", "sfx", "amb"]) Snd.volume(b, mute ? 0 : Save.get(b));
+    if (!k || k == "sfx") Snd.volume("ui", mute ? 0 : Save.get("sfx") * 0.85);
+    if (k == "speed") Game.rate = v;
+    if (k == "gfx" && GL.gl && !GL.lost) {
+      GL.setLevel(v == "auto" ? GL.guess() : v);
+      grace = 2; // „auto“ misst von vorn
+      if (View.kind == "3d") {
+        size();
+        Game.S && View.load(Game.phase == "plan" ? Game.S : Game.V, Game.viewer);
+      }
+    }
+    if (k == "view") {
+      if (v == "auto" && Save.prof.weak) (Save.prof.weak = 0), Save.store(); // neu ausgesucht, neu messen
+      busy(show(kind(v), bar));
+    }
+    if (k == "cb") Army.forget();
+    fresh = true;
   }
-};
-setInterval(save, 1000);
-addEventListener("pagehide", save);
-const info = () => {
-  $("info").innerHTML =
-    `${LV[lv].n} · <b style="color:${p == 1 ? "#3b82f6" : "#ef4444"}">Player ${p} plans ${rl == "M" ? "MOVES" : "ATTACKS"} · Round ${rd}</b> · 🔵 ${fund[1]} 🔴 ${fund[2]}`;
-};
-LV.forEach((l) => (l.m = navy(l.m)));
-const PC = (o) => (o == 1 ? "#3b82f6" : o == 2 ? "#ef4444" : "#cfd8dc");
-let NET = null,
-  DBP;
-const NA = "Online play needs a signed-in Claude account and access to this shared game.";
-const getDb = () => DBP || (DBP = window.claude ? claude.use("db") : Promise.resolve(null));
-cv.onclick = (e) => {
-  au();
-  if (drag || busy || over || !G || (mode && p == 2)) return;
-  const R = cv.getBoundingClientRect(),
-    mx = e.clientX - R.left,
-    my = e.clientY - R.top;
-  if (stg == "plan" && rl == "M") {
-    const f = bfac().find((t) => {
-      const [x, y] = ctr(t.c, t.r);
-      return Math.hypot(mx - x - SZ * 0.55, my - y + SZ * 0.55) < Math.max(SZ * 0.3, 14);
+
+  // ---------- Ladebild ----------
+  const boot = $("boot"),
+    bar = (k) => (boot.querySelector("i").style.width = Math.round(k * 100) + "%");
+  /** Zeigt das Ladebild, bis p fertig ist. */
+  async function busy(p) {
+    boot.classList.remove("off");
+    try {
+      await p;
+    } finally {
+      boot.classList.add("off");
+    }
+  }
+
+  // ---------- Partien ----------
+  /** Karte zu einer Kennung (Gen.list) oder einem Kartencode. */
+  function mapOf(id) {
+    const m = Gen.list.find((x) => x.id == id);
+    if (m) return m.make();
+    const o = Gen.parse(String(id));
+    if (!o) throw new Error("Unknown map: " + id);
+    return Gen.make(o);
+  }
+  const seed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+  function begin(o, s) {
+    setup = s;
+    done = null;
+    cams = {};
+    met = {};
+    mark = { gid: s.net ? s.net.id : seed().toString(36), sig: "", at: 0 };
+    Menu.close();
+    Game.start(o);
+    UI.show(o.mode != "demo");
+  }
+  /** Gefecht. s = { mode: ai|hot|net, map, opt, me, lvl, name, net } */
+  function play(s) {
+    const opt = { ...(s.opt || {}) };
+    if (opt.seed == null) opt.seed = seed();
+    const M = mapOf(s.map),
+      o = { mode: s.mode || "ai", M, opt, me: s.me || 1, lvl: s.lvl || 2, name: s.name || M.n, map: s.map };
+    if (o.mode == "net") {
+      s = { ...s, net: s.net || (Net.last && { kind: Net.last.kind, id: Net.last.id }) };
+      o.link = Net.link(s.net);
+    }
+    begin(o, { ...s, opt });
+  }
+  /** Gerade eröffnete Fernpartie sofort sichern: Die Einladung ist schon unterwegs, bevor hier jemand plant.
+      Liefert ihre Kennung; resume() setzt sie fort. */
+  function stash(s) {
+    const M = mapOf(s.map),
+      { kind, id, code } = Net.last,
+      net = { kind, id, code };
+    Save.keepNet(id, {
+      ...Game.fold({ mode: "net", M, opt: s.opt, me: s.me, name: s.name || M.n, map: s.map, net }),
+      setup: { ...s, net },
+      gid: id,
+      at: Date.now(),
     });
-    if (f) {
-      sel = null;
-      bm(f);
-      return;
+    return id;
+  }
+  /** Mission der Kampagne. o = { co: Kommandeur, lvl } */
+  function mission(id, o = {}) {
+    const m = Campaign.list.find((x) => x.id == id),
+      { M, opt } = m.make(Save.prof.camp.flags),
+      me = m.me || 1;
+    if (o.co) {
+      opt.co = [...(opt.co || m.co)];
+      opt.co[me - 1] = o.co;
+    }
+    if (opt.seed == null) opt.seed = Hex.hash(id);
+    begin({ mode: "camp", M, opt, me, lvl: o.lvl || 2, mis: id, name: m.n }, { mode: "camp", mission: id, ...o });
+  }
+  /** Gespeicherte Partie fortsetzen. id: ihre Art (camp, ai, hot) oder die Kennung einer Fernpartie, sonst die zuletzt gespielte. */
+  function resume(id) {
+    const s = id ? Save.game(id) || Save.nets().find((x) => x.net.id == id) : Save.last();
+    if (!s) return false;
+    setup = s.setup || null;
+    done = null;
+    cams = {};
+    met = {};
+    mark = { gid: s.gid || (s.net ? s.net.id : seed().toString(36)), sig: "", at: s.at || 1 };
+    Menu.close();
+    Game.resume(s, s.net ? Net.link(s.net) : null);
+    mark.sig = print(Game.save()); // Fortsetzen allein ist noch keine Änderung
+    UI.show(true);
+    return true;
+  }
+  function restart() {
+    if (!setup) return;
+    setup.mission ? mission(setup.mission, setup) : play(setup);
+  }
+  /** Zum Titel; die Partie bleibt gespeichert. */
+  function leave() {
+    keep(1);
+    Game.quit();
+    title();
+  }
+  function replay() {
+    const d = done;
+    if (!d || !d.log.length) return;
+    Menu.close();
+    Game.replay({ init: d.init, log: d.log, info: d.info });
+    done = d;
+    UI.show(true);
+  }
+  /** Fortschritt, Rekorde und alle laufenden Partien löschen, auch die auf dem Tisch. */
+  function wipe() {
+    Save.reset();
+    if (!Game.S || Game.mode == "demo") return;
+    clearTimeout(keepT);
+    setup = done = null;
+    Game.quit(1);
+    title();
+  }
+  const can = () => ({
+    resume: !!Save.last(),
+    restart: !!setup && setup.mode != "net",
+    replay: !!(done && done.log.length),
+  });
+  /** Titelbild: Dahinter spielt die KI gegen sich selbst. */
+  function title() {
+    if (Game.mode != "demo" || !Game.S) demo();
+    Menu.open("title");
+  }
+  function demo() {
+    const l = ["k2", "k1", "k5", "k3"],
+      co = Object.keys(CO),
+      n = (seed() >>> 3) % 997;
+    setup = null;
+    UI.show(false);
+    Game.start({
+      mode: "demo",
+      M: mapOf(l[n % l.length]),
+      opt: { co: [co[n % co.length], co[(n + 3) % co.length]], seed: n + 1, dawn: [1, 6, 8, 2][n % 4], drops: 1, fund: [900, 900] },
+      lvl: 2,
+    });
+  }
+
+  // ---------- Vorspann ----------
+  /** Beim ersten Blick auf die Kampagne läuft er von selbst; wer weniger Bewegung wünscht, startet ihn auf der Seite. */
+  const unseen = () => !Save.prof.hints.film && !Object.keys(Save.prof.camp.done).length && !Tween.calm() && Film.able();
+  /** Zeigt den Vorspann vor der Kampagnenseite. Danach läuft hinter dem Menü wieder die Vorführung. */
+  async function film() {
+    if (Film.active || !Film.able()) return;
+    keep(1);
+    Game.quit(1);
+    UI.show(false);
+    Cinema.title(false);
+    Save.prof.hints.film = 1;
+    Save.store();
+    document.body.classList.add("in-film");
+    grace = 2;
+    await Film.play();
+    document.body.classList.remove("in-film");
+    page = null; // Kamera und Musik richten sich neu nach der offenen Seite
+    if (!Game.S) demo();
+    if (Menu.page == "campaign") Menu.open("campaign");
+  }
+
+  // ---------- Speichern ----------
+  // Die laufende Partie: Kennung, woran man eine Änderung erkennt, und wann sie zuletzt weiterging. Gespeichert wird mit
+  // diesem Zeitpunkt; ein altes Fenster, das nur noch zugemacht wird, überschreibt damit keinen neueren Stand.
+  let mark = { gid: "", sig: "", at: 0 };
+  const print = (s) => (s ? JSON.stringify([s.S.rd, s.l, s.held, s.net]) : "");
+  function keep(now) {
+    clearTimeout(keepT);
+    const f = () => {
+      const s = Game.save();
+      if (!s || ended()) return;
+      const sig = print(s);
+      if (mark.sig != sig) mark.at = Date.now();
+      mark.sig = sig;
+      Object.assign(s, { gid: mark.gid, at: mark.at, setup });
+      if (s.net) Save.keepNet(s.net.id, s);
+      else Save.keep(s);
+    };
+    if (now) f();
+    else keepT = setTimeout(f, 250);
+  }
+  /** Ist dieselbe Partie in einem anderen Fenster weitergegangen, geht es hier mit dessen Stand weiter. */
+  function rejoin() {
+    if (document.hidden || !document.hasFocus()) return;
+    Save.sync();
+    if (!Game.S || !/^(ai|hot|net|camp)$/.test(Game.mode) || ended()) return;
+    const id = Game.mode == "net" ? mark.gid : Game.mode,
+      s = Save.peek(id);
+    if (!s || s.gid != mark.gid || !(s.at > mark.at)) return;
+    clearTimeout(keepT);
+    if (resume(id)) return Game.toast("This battle went on in your other window. You are up to date.");
+    Game.quit(1);
+    title();
+    Game.toast("This battle ended in your other window.");
+  }
+  /** Partie entschieden: Statistik, Rekorde, Auswertung. */
+  async function over(S) {
+    if (Game.mode == "demo") return setTimeout(() => Game.mode == "demo" && Game.phase == "over" && demo(), 4000);
+    if (Game.mode == "replay") {
+      const id = Game.id;
+      await wait(900);
+      return Game.id == id && done && Menu.open("result", done.res);
+    }
+    const { mode, me, info, log, init } = Game,
+      id = Game.id,
+      won = mode == "hot" ? S.over < 3 : S.over == me,
+      rounds = S.last || S.rd,
+      net = Game.save()?.net;
+    clearTimeout(keepT);
+    Save.end(mark.gid, mode);
+    const res = mode == "camp" ? Campaign.result(S) : null;
+    if (mode != "hot") {
+      const s = S.stat[me],
+        p = Save.prof.stat;
+      p.games++;
+      if (won) p.wins++;
+      p.kills += s.kills;
+      p.lost += s.lost;
+      p.caps += s.caps;
+      p.deal += Math.round(s.deal);
+      p.rounds += rounds;
+      if (won && mode == "ai" && info.map) {
+        const b = Save.prof.best[info.map];
+        if (!b || info.lvl > b.lvl || (info.lvl == b.lvl && rounds < b.rounds)) Save.prof.best[info.map] = { rounds, lvl: info.lvl };
+      }
+      Save.store();
+    }
+    if (res && res.won) Save.win(info.mis, res, rounds);
+    done = { init, log: [...log], info, res: { S, mode, mis: info.mis, won, draw: S.over > 2, res, me, net } };
+    await wait(1500);
+    if (Game.id == id) Menu.open("result", done.res);
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ---------- Verknüpfungen ----------
+  /** Erster Blick einer Seite auf eine Partie. Ist sie neu, erst die ganze Karte, dann hinunter zu den eigenen Truppen;
+      wer etwas anfasst, übernimmt die Kamera sofort. */
+  function descend(p) {
+    if (met[p]) return;
+    met[p] = 1;
+    const film = Game.fresh && !Game.log.length && !document.documentElement.classList.contains("calm");
+    if (film) View.cam.all(0);
+    View.cam.home(p, film ? 2200 : 700);
+  }
+  /** Wohin der Blick zu Beginn der Planung geht: an die Stelle s von der letzten Planung. Sind die Einheiten, die etwas
+      tun können (sonst alle eigenen), inzwischen weitergezogen, rückt er nach: so weit, wie es sich lohnt. */
+  function follow(s) {
+    const I = Game.idle(),
+      l = (I.length ? I : Game.V.U.filter((u) => u.p == Game.p && u.in == null)).map((u) => Hex.pos(u.c, u.r)),
+      P = s.rect;
+    if (!P || !l.length) return s;
+    const mid = [0, 1].map((k) => P.reduce((a, q) => a + q[k], 0) / P.length),
+      // Rand abziehen: Dort liegen Leisten und Übersichtskarte darüber
+      Q = P.map((q) => q.map((v, k) => mid[k] + (v - mid[k]) * 0.75)),
+      seen = (dx, dz) =>
+        l.filter(([x, z]) =>
+          Q.every(([ax, az], i) => {
+            const [bx, bz] = Q[(i + 1) % Q.length];
+            return (bx - ax) * (z - dz - az) - (bz - az) * (x - dx - ax) >= 0;
+          }),
+        ).length / l.length,
+      // Ein Schwenk über ein halbes Bild (12) muss ein Drittel der Einheiten zusätzlich ins Bild bringen
+      worth = (d) => seen(...d) - Math.hypot(...d) / 36;
+    let best = [0, 0],
+      n = worth(best);
+    for (const [x, z] of l)
+      for (const k of [0.25, 0.5, 0.75, 1]) {
+        const d = [(x - mid[0]) * k, (z - mid[1]) * k],
+          w = worth(d);
+        if (w > n) (best = d), (n = w);
+      }
+    return { ...s, x: s.x + best[0], z: s.z + best[1] };
+  }
+  let own = 0; // wer gerade plant und die Kamera führt
+  const calm = (f) => (...a) => (Game.rush > 1 ? null : f(...a));
+  function hook() {
+    Game.on("start", () => {
+      View.load(Game.V, Game.viewer);
+      fresh = true;
+      own = 0;
+    });
+    Game.on("phase", (k) => {
+      const V = k == "plan" ? Game.S : Game.V,
+        p = Game.viewer;
+      View.sync(V, p);
+      fresh = true;
+      if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect() }; // Blick dessen, der eben geplant hat
+      if (k == "pass") {
+        // Das Gerät wechselt: Keiner sieht, wohin der andere zuletzt geschaut hat
+        cams[p] ? View.cam.restore(cams[p], 0) : View.cam.home(p, 0);
+        View.phase && View.phase();
+      }
+      if (k == "play") {
+        // Beim Abspielen führt die Kamera; danach geht es zurück an die eigene Stelle
+        if (p && !own) descend(p); // Auftaktgespräch, noch hat niemand geplant
+        View.phase && View.phase();
+      }
+      if (k != "wait") own = k == "plan" ? p : 0;
+      if (k == "plan") {
+        // Nach dem Auftaktgespräch schaut die Kamera noch dorthin, wovon zuletzt die Rede war
+        if (!cams[p]) met[p] ? View.free || View.cam.home(p, 1100) : descend(p);
+        else if (!View.free) View.cam.restore(follow(cams[p]), 700);
+        View.phase && View.phase();
+      }
+      // Wer gleich nach dem Versiegeln schließt, soll nicht noch einmal versiegeln müssen
+      if (Game.mode != "demo") keep(Game.mode == "net" && k == "wait");
+    });
+    Game.on("shown", (V) => {
+      View.sync(V, Game.viewer);
+      fresh = true;
+    });
+    Game.on("ev", calm((e) => void (e.e == "say" && e.at && View.cam.to(...e.at, { ms: 1100 })))); // Auftaktgespräch: zeigen, wovon die Rede ist
+    Game.on("beat", calm((l, _, n, O) => View.beat(l, Game.V, O)));
+    Game.on("ev", calm((e, o) => View.play(e, Game.V, o)));
+    Game.on("start", () => (grace = 2));
+    Game.on("sel hover orders marks", () => (fresh = true));
+    Game.on("orders", () => keep());
+    Game.on("over", over);
+    // Fehler in Darstellung oder Oberfläche: melden und weiterspielen, die nächste Phase gleicht das Bild ab
+    Game.on("error", (e) => console.error(e));
+    Game.on("crash", (e) => {
+      console.error(e);
+      UI.show(false);
+      Game.quit(1);
+      title();
+      Game.toast("Something broke. Your game is saved up to this round.", "warn");
+    });
+    Save.on(settings);
+    // Browser verschlucken das Schließen; deshalb schon beim Verstecken sichern
+    addEventListener("pagehide", () => keep(1));
+    document.addEventListener("visibilitychange", () => (document.hidden ? keep(1) : rejoin()));
+    addEventListener("focus", rejoin);
+    addEventListener("storage", rejoin);
+  }
+  /** Brief der Gegenseite zu seiner Partie legen, die dafür geöffnet wird. Wirft, wenn sie nicht hier ist. */
+  function deliver(text) {
+    if (Net.id != Net.read(text).id && !resume(Net.read(text).id)) throw new Error("These orders belong to a game that is not on this device.");
+    try {
+      Net.arrive(text);
+      if (Game.phase == "plan") Game.toast("Their letter is here. Seal your orders, then the round is played.");
+    } catch (e) {
+      Game.toast(e.message, "warn");
     }
   }
-  let h = null,
-    bd = 1e9;
-  for (const t of G) {
-    const [x, y] = ctr(t.c, t.r),
-      d = Math.hypot(x - mx, y - my);
-    if (d < bd) {
-      bd = d;
-      h = t;
+  /** Code in der Adresse (#TW3…): Einladung zeigen oder den Brief zur passenden Partie legen. Liefert false ohne Code. */
+  function arrive() {
+    if (!/TW3/.test(location.hash)) return false;
+    let h = location.hash.slice(1);
+    try {
+      h = decodeURIComponent(h);
+    } catch (x) {} // von einem Messenger verstümmelt; read() findet den Code vielleicht trotzdem
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const q = Net.read(h);
+      Film.stop();
+      keep(1);
+      if (q.kind == "invite") {
+        // Dieselbe Einladung noch einmal geöffnet: angefangene Partie fortsetzen
+        if (!resume(q.id)) {
+          title();
+          Menu.open("online", { code: h, guest: 1 });
+        }
+        return true;
+      }
+      deliver(h);
+    } catch (e) {
+      if (!Game.S || Game.mode == "demo") Menu.page || title();
+      Game.toast(e.message, "warn");
     }
+    return true;
   }
-  if (bd > SZ) {
-    sel = null;
-    return;
+
+  // ---------- Zurück-Taste des Browsers ----------
+  // Solange mehr als das Titelbild offen ist, liegt ein eigener Eintrag im Verlauf. „Zurück“ führt dann im Spiel eine Ebene
+  // hinauf, wie Escape, statt die Seite zu verlassen.
+  let fence = false;
+  const inside = () => (Menu.page ? Menu.page != "title" : !!Game.S && Game.mode != "demo");
+  function guard() {
+    fence = true;
+    try {
+      history.pushState({ tidewar: 1 }, "");
+    } catch (x) {} // in manchen Rahmen verboten
   }
-  cur = h;
-  act(h);
-};
-$("en").onclick = () => et();
-$("mn").onclick = menu;
-$("mu").onclick = () => {
-  au();
-  mus = !mus;
-  $("mu").style.opacity = mus ? 1 : 0.5;
-  mus ? music() : clearInterval(tmr);
-};
-const setO = (q) => {
-    ord[p] = ord[p].filter((x) => x.u !== q.u);
-    ord[p].push(q);
-    q.u.m = q.t == "m";
-    q.u.a = q.t == "a";
-  },
-  clrO = (u) => {
-    ord[p] = ord[p].filter((x) => x.u !== u);
-    u.m = u.a = 0;
-    fixO();
-  },
-  inc = (q) => G.filter((t) => t.o == q).reduce((s, t) => s + (t.t == "F" || t.t == "P" ? 60 : 100), 0),
-  roleTxt = () => (rl == "M" ? "MOVES" : "ATTACKS");
-let tab = 0;
-addEventListener("keydown", (e) => {
-  const ov = $("ov");
-  if (ov.className) {
-    if (e.key == "Escape" && G) ov.className = "";
-    return;
+  function popped() {
+    if (/TW3/.test(location.hash)) return; // ein Brief, siehe arrive
+    fence = false;
+    if (Film.active) return Film.skip();
+    inside() ? Input.back() : history.back();
   }
-  if (!G || busy) return;
-  const k = e.key.toLowerCase(),
-    I = { d: 0, a: 1, e: 2, q: 3, c: 4, z: 5 }[k];
-  if (document.activeElement) document.activeElement.blur();
-  au();
-  if (I != null) {
-    e.preventDefault();
-    cur = cur || tl(0, 0);
-    const d = NB[cur.r & 1][I],
-      x = cur.c + d[0],
-      y = cur.r + d[1];
-    if (x >= 0 && y >= 0 && x < W && y < H) see((cur = tl(x, y)));
-    return;
-  }
-  if (k == "enter" || k == "f") {
-    e.preventDefault();
-    if (cur) act(cur);
-    return;
-  }
-  if (k == " ") {
-    e.preventDefault();
-    et();
-    return;
-  }
-  if (k == "escape") sel = null;
-  if (k == "w" && sel) {
-    clrO(sel.u);
-    sel = null;
-  }
-  if (k == "b") $("bd").click();
-  if (k == "n" || k == "tab") {
-    e.preventDefault();
-    const l = U.filter((u) => u.p == p && u.hp > 0),
-      i = l.indexOf(sel && sel.u);
-    if (l.length) {
-      const u = l[(i + 1) % l.length];
-      cur = tl(u.c, u.r);
-      see(cur);
-      act(cur);
+
+  // ---------- Bildschleife ----------
+  let t0 = 0,
+    halt = false,
+    slow = 0, // s, die das Bild schon zu langsam ist
+    grace = 2, // s Schonfrist: Laden und Kartenbau zählen nicht
+    dark = 0, // s, die die Grafikkarte schon weg ist
+    ticks = 0;
+  function frame(t) {
+    requestAnimationFrame(frame);
+    const real = (t - t0) / 1000,
+      rt = clamp(real, 0.001, 0.1);
+    t0 = t;
+    try {
+      step(rt);
+      pace(real);
+    } catch (e) {
+      // Ein Fehler in einem Bild darf die Schleife nicht beenden; melden, aber nicht 60-mal je Sekunde
+      if (step.err !== e.message) console.error(e);
+      step.err = e.message;
     }
+    window.frames_ = ++ticks;
   }
-  if (k == "m") $("mu").click();
-});
-$("s1").onclick = () => {
-  skip1 = 1;
-};
-$("s2").onclick = () => {
-  skipAll = 1;
-  skip1 = 1;
-};
-$("bd").onclick = () => {
-  if (!G || busy || stg != "plan" || rl != "M") return;
-  const l = bfac();
-  if (!l.length) {
-    txt(cv.clientWidth / 2, cv.clientHeight / 2, "No free factory", "#ff8a80");
-    return;
+  function step(rt) {
+    if (Film.active) return Film.frame(rt);
+    const demoing = Game.mode == "demo",
+      play = Game.phase == "play";
+    halt = play && !demoing && (Game.pause || !!Menu.page);
+    const dt = rt * (play ? (halt ? 0 : Game.rush ? 14 : demoing ? 1 : Game.rate * (Cinema.active ? 1 : Game.tempo)) : 1) * Cinema.rate;
+    Input.frame(rt);
+    Tween.step(dt);
+    if (Game.S && View) {
+      if (fresh) {
+        fresh = false;
+        View.marks(Game.marks());
+      }
+      Cinema.frame(dt, rt);
+      // Hinter einer deckenden Menüseite ruht die Darstellung (und mit ihr die Vorführung); das spart Strom
+      if (!Menu.solid) View.frame(dt, rt);
+      if (!demoing) UI.frame(dt);
+    }
+    if (Menu.frame) Menu.frame(rt);
+    if (page !== Menu.page) turned();
+    if (!fence && inside()) guard();
+    Ton.frame(rt);
   }
-  const t = (sel && l.find((z) => z.c == sel.u.c && z.r == sel.u.r)) || (cur && l.find((z) => z === cur));
-  if (t || l.length == 1) {
-    bm(t || l[0]);
-    return;
+  /** Schauplatz des Schlussgesprächs: der nächste besondere Bau der Mission (Leuchtturm, Torhaus), falls es einen gibt. */
+  function landmark() {
+    if (!View || View.kind != "3d") return null;
+    const { x, z } = Stage.now,
+      far = (p) => Math.hypot(p[0] - x, p[1] - z);
+    return Game.V.G.filter((t) => t.look).map((t) => Hex.pos(t.c, t.r)).sort((a, b) => far(a) - far(b))[0];
   }
-  const o = $("ov");
-  o.className = "on";
-  o.innerHTML =
-    "<div class=pn><h3>Choose factory</h3>" +
-    l
-      .map(
-        (z, i) =>
-          `<button data-i=${i}>Factory ${z.c + 1}/${z.r + 1}${ua(z.c, z.r) ? " (unit leaving)" : ""}</button>`,
-      )
-      .join("") +
-    "<button data-i=x>Close</button></div>";
-  o.onclick = (e) => {
-    const i = e.target.dataset.i;
-    if (i == null) return;
-    o.className = "";
-    if (i != "x") bm(l[+i]);
+  /** Eine andere Menüseite ist offen (oder keine mehr). */
+  function turned() {
+    page = Menu.page;
+    if (page == "campaign" && unseen()) return void film();
+    const demo = Game.mode == "demo",
+      tale = page == "result" && !Menu.solid; // Schlussgespräch einer Mission über dem Schlachtfeld
+    document.body.classList.toggle("in-menu", !!page);
+    document.body.classList.toggle("in-tale", tale);
+    $("tags").hidden = demo || tale;
+    Cinema.title(demo || tale, tale, tale && landmark());
+    // Hinter dem Titelbild tobt das Gefecht in der Ferne, die Musik steht vorn
+    Snd.dim(demo ? 0.3 : tale ? 0.5 : 1);
+    if (page == "title" && unseen()) Score.soon("film");
+    Ton.cue();
+  }
+  /** Automatische Güte: Hält das Gerät keine 40 Bilder je Sekunde, geht es eine Stufe herunter. Schafft es auch mit der
+      kleinsten keine 12, übernimmt die flache Karte. rt = wahre Dauer des letzten Bilds in s. */
+  function pace(rt) {
+    if (!View || View.kind != "3d" || document.hidden) return;
+    // Treiber abgestürzt oder Grafikspeicher voll: Meist ist das Bild gleich wieder da. Sonst geht es flach weiter
+    dark = GL.lost ? dark + Math.min(rt, 0.25) : 0;
+    if (dark > 4) {
+      dark = 0;
+      busy(show("2d", bar));
+      return void Game.toast("Your graphics card stopped answering, so you get the flat chart. Reload the page for the model table.", "warn");
+    }
+    if (GL.lost) return;
+    const dt = Math.min(rt, 0.25), // ein einzelner langer Hänger ist noch kein langsames Gerät
+      n = Save.get("gfx") == "auto" && !Q.has("gfx") && { high: "mid", mid: "low" }[GL.level],
+      flat = GL.level == "low" && Save.get("view") == "auto" && !Q.has("view") && !Q.has("gfx");
+    if (grace > 0) return void (grace -= dt);
+    if (!n && !flat) return;
+    slow = rt > (n ? 0.026 : 0.085) ? slow + dt : Math.max(0, slow - 1.5 * dt);
+    if (slow < (n ? 2.5 : 4)) return;
+    slow = 0;
+    if (n) {
+      GL.setLevel(n);
+      return size();
+    }
+    Save.prof.weak = 1;
+    Save.store();
+    busy(show("2d", bar));
+    Game.toast("The model table is too much for this device, so you get the flat chart. Settings, Picture, Map brings it back.", "info");
+  }
+
+  // ---------- Tonregie ----------
+  const Ton = (() => {
+    let heat = 0.2, // Hitze des Gefechts 0..1
+      now = "",
+      t = 0;
+    const cue = () => {
+      const p = Menu.page,
+        S = Game.S && (Game.phase == "plan" ? Game.S : Game.V);
+      let n = "title";
+      if (p == "campaign") n = "camp";
+      else if (p == "mission") n = "brief";
+      else if (p == "result") n = done && done.res.won ? "win" : "lose";
+      else if (S && Game.mode != "demo") {
+        const wild = S.U.some((u) => u.k == "k" && (!Game.viewer || !Rules.hid(S, u, Game.viewer)));
+        if (wild) n = "levi";
+        else if (S.siege[1] || S.siege[2]) n = "siege";
+        else if (Game.phase == "play" && Game.log.length) n = "battle";
+        else if (Rules.wx(S).k == "storm" || (S.wx && S.wx.k == "storm")) n = "storm";
+        else n = Rules.night(S) ? "night" : "plan";
+      }
+      if (n == now && Score.now == n) return; // nach dem Vorspann ist es still, obwohl die Seite dieselbe ist
+      now = n;
+      Score.cue(n);
+    };
+    const mood = () => {
+      const S = Game.S && (Game.phase == "plan" ? Game.S : Game.V);
+      if (!S) return;
+      const p = Game.p || 1,
+        // Eigene Bedrängnis: Stärke im Verhältnis zum sichtbaren Gegner
+        sum = (q, l) => l.reduce((a, u) => a + (u.p == q ? (UN[u.k].c * u.hp) / Rules.mhp(u) : 0), 0),
+        a = sum(p, S.U),
+        b = sum(3 - p, Game.viewer ? Rules.foes(S, p) : S.U);
+      Score.mood({
+        role: Game.phase == "plan" ? Game.role() : S.mp == p ? "M" : "A",
+        heat,
+        night: !!Rules.night(S),
+        tide: Rules.lvl(S),
+        wx: S.wx ? S.wx.k : "clear",
+        side: Game.viewer || 1,
+        danger: clamp((S.siege[p] ? 0.6 : 0) + (b > 0 ? (b / (a + b) - 0.45) * 2 : 0), 0, 1),
+      });
+      Sfx.amb({ tide: Rules.lvl(S), wx: S.wx ? S.wx.k : "clear", night: !!Rules.night(S), biome: S.biome, zoom: View.near ?? 0.5 });
+    };
+    function init() {
+      const st = (n) => Score.sting(n),
+        mine = (p) => p == (Game.viewer || 1);
+      Game.on("phase", (k) => {
+        if (k == "plan") heat = Math.max(0.15, heat * 0.55);
+        cue();
+        mood();
+      });
+      Game.on("order", (q) => Sfx.play(q.t == "p" ? "confirm" : "order"));
+      Game.on("toast", (_, k) => k == "no" && Sfx.play("deny"));
+      Game.on("ev", (e, o) => {
+        if (Game.rush > 1 || Game.mode == "demo") return null;
+        if (e.e == "phase") st(e.k == "attack" ? "attack" : "move");
+        if (e.e == "round") st("round");
+        if (e.e == "cap" && e.p) st(mine(e.p) ? "capture" : mine(e.was) ? "lost" : "capture");
+        if (e.e == "die" && UN[e.k].c >= 450) st(mine(e.p) ? "lost" : "kill");
+        if (e.e == "power" || e.e == "tide" || e.e == "omen" || e.e == "siege") st(e.e);
+        if (e.e == "fight") heat = Math.min(1, heat + 0.07 + e.n * 0.012);
+        if (e.e == "die") heat = Math.min(1, heat + 0.08);
+        return null;
+      });
+      Game.on("shown", () => {
+        cue();
+        mood();
+      });
+      Game.on("over", () => (now = ""));
+    }
+    function frame(rt) {
+      t += rt;
+      if (t < 1.5) return;
+      t = 0;
+      if (Game.phase != "play") heat *= 0.985;
+      mood();
+    }
+    /** Rechnet Instrumente und Geräusche im Hintergrund vor. Ohne Ton (alte Browser) läuft das Spiel stumm weiter. */
+    const warm = () => Promise.all([Score, Sfx].map((x) => x.ready && x.ready())).catch((e) => console.warn("Ton: " + e.message));
+    return { init, cue, frame, warm };
+  })();
+
+  // ---------- Los ----------
+  /** Sofortstart aus der Adresse (?quick, ?mission). Unsinn darin führt zum Titel. */
+  function direct() {
+    const n = (k, a, b, d) => (+Q.get(k) >= a && +Q.get(k) <= b ? Math.round(+Q.get(k)) : d);
+    try {
+      if (Q.has("film")) title(), Menu.open("campaign"), film();
+      else if (Q.has("mission")) mission(Q.get("mission"), { lvl: n("lvl", 1, 4, 2) });
+      else if (Q.has("quick"))
+        play({
+          mode: Q.get("mode") == "hot" ? "hot" : "ai",
+          map: Q.get("quick"),
+          opt: Sim.tame(JSON.parse(Q.get("opt") || "{}")),
+          me: n("me", 1, 2, 1),
+          lvl: n("lvl", 1, 4, 2),
+        });
+      else return false;
+    } catch (e) {
+      console.warn(e);
+      title();
+      Game.toast("This address does not lead to a battle.", "warn");
+    }
+    return true;
+  }
+  async function start() {
+    bar(0.03);
+    if (Q.has("gfx")) Save.lend("gfx", Q.get("gfx"));
+    Game.rate = Save.get("speed");
+    settings();
+    Tags.init($("tags"));
+    // Erst die Darstellung, denn die Oberfläche meldet ihr beim Einrichten die verdeckten Ränder
+    await show(Q.get("view") || kind(Save.get("view")), (k) => bar(0.05 + k * 0.9));
+    UI.init();
+    Menu.init();
+    Input.init();
+    hook();
+    Ton.init();
+    addEventListener("resize", size);
+    matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => settings("calm"));
+    addEventListener("orientationchange", () => setTimeout(size, 250));
+    addEventListener("hashchange", arrive);
+    addEventListener("popstate", popped);
+    Net.kinds(); // fragt schon einmal nach dem direkten Weg, die Antwort braucht einen Moment
+    if (!direct() && !arrive()) title();
+    bar(1);
+    requestAnimationFrame((t) => {
+      t0 = t;
+      frame(t);
+      // Erst wegblenden, wenn das erste Bild steht
+      requestAnimationFrame(() => boot.classList.add("off"));
+      // Klänge vorrechnen, solange der Spieler das Titelbild ansieht
+      setTimeout(() => Ton.warm(), 400);
+    });
+  }
+  // Ohne Ton (Rechte, alte Browser) darf nichts hängen: Fehler beim Start sichtbar machen
+  addEventListener("load", () =>
+    start().catch((e) => {
+      console.error(e);
+      boot.classList.add("bad");
+      boot.append(Object.assign(document.createElement("p"), { textContent: "TideWar could not start: " + e.message }));
+    }),
+  );
+
+  return {
+    play,
+    mission,
+    stash,
+    deliver,
+    wipe,
+    resume,
+    restart,
+    leave,
+    replay,
+    film,
+    can,
+    title,
+    mapOf,
+    has,
+    get setup() {
+      return setup;
+    },
+    get done() {
+      return done;
+    },
   };
-};
-addEventListener("resize", rs);
-rs();
-menu();
-new ResizeObserver(() => rs()).observe(cv.parentNode);
-const root = document.documentElement,
-  HT = root.dataset.theme,
-  MQ = matchMedia("(prefers-color-scheme: dark)");
-let NT = 0,
-  TH = 0;
-try {
-  TH = +localStorage.getItem("tidewar-theme") || 0;
-} catch (x) {}
-$("th").onclick = () => {
-  TH = (TH + 1) % 3;
-  try {
-    localStorage.setItem("tidewar-theme", TH);
-  } catch (x) {}
-  theme();
-};
-theme();
-const CN = [
-  [
-    [1, 0],
-    [0, 1],
-    [-1, 1],
-    [-1, 0],
-    [-1, -1],
-    [0, -1],
-  ],
-  [
-    [1, 0],
-    [1, 1],
-    [0, 1],
-    [-1, 0],
-    [0, -1],
-    [1, -1],
-  ],
-];
-requestAnimationFrame(draw);
+})();

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="de">
+  <!-- Landschaftsbetrachter: zeigt ganze Karten im Licht des Spiels, alles über die Adresse steuerbar.
+         node tests/shot.mjs out.png --url tests/dev/world.html --query "map=k1&tide=-1&h=2.5" --until "window.frames_>10" --logs
+       Karte   map=k1 (Kennung aus Gen.list) · code=KELP-4471 · gen=strait&size=large&seed=7 · biome=arctic
+       Pegel   tide=-1|0|1 · water=0.1 (genau) · from=0&t=2.5 zeigt den Wechsel nach t Sekunden
+       Licht   h=0…16 (Tagesrunde) · wx=clear|rain|storm|fog|snow|dust
+       Kamera  at=c,r (Feld) · dist · pitch · yaw · fov · up (Höhe des Blickpunkts); ohne at die ganze Karte
+       Zeigen  grid=0.3 · over=1 (Reichweiten) · sel=c,r · units=1 (Klötze auf den Standplätzen) · clean=1 (nur Boden)
+       Technik q=low|mid|high|ultra · bench=60 (Bildzeit in window.bench_) · dt=0.016 (feste Schritte) · lose=1 (Kontextverlust)
+       Maus: ziehen dreht, Rad zoomt, rechte Taste verschiebt · Tasten 1 2 3 Pegel, N/T Tageszeit -->
+  <meta charset="utf-8" />
+  <title>TideWar Landschaft</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #0a1722;
+      overflow: hidden;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+  <canvas id="c"></canvas>
+  <script src="../../tidewar/js/data.js"></script>
+  <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/rules.js"></script>
+  <script src="../../tidewar/js/map.js"></script>
+  <script src="../../tidewar/js/mapgen.js"></script>
+  <script src="../../tidewar/js/sim.js"></script>
+  <script src="../../tidewar/js/gl.js"></script>
+  <script src="../../tidewar/js/shape.js"></script>
+  <script src="../../tidewar/js/props.js"></script>
+  <script src="../../tidewar/js/terrain.js"></script>
+  <script src="world.js"></script>
+</html>

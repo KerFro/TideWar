@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="de">
+  <!-- Partie in der 3D-Darstellung ohne Menüs und Oberfläche, alles über die Adresse steuerbar.
+         node tests/shot.mjs out.png --url tests/dev/play3d.html --query "map=k1&rounds=2&d=16" --until "window.frames_>10" --logs
+       Partie  map=k1 (Gen.list) · code=KELP-4471 · seed · rounds=n (vorab KI gegen KI) · co=holt,stahl · opt={…} · fog=1 · me=1|2
+       Bild    at=c,r · d (Abstand) · yaw (Grad) · tilt · all=1 · gfx=low|mid|high · js=… (nach dem Start ausführen)
+       Runde   play=1 spielt nach dem Start eine Runde ab · t=2.5 hält t Sekunden nach Beginn an · rate=1 · only=fight (nur diese
+               Ereignisse vorführen) · log=1 schreibt die Ereignisse in die Konsole · scenes=all|key|off Kampfszenen · title=1
+       Tests   hand=1 zeichnet nichts von selbst, tick_(dt) macht ein Bild (siehe tests/view3d.test.mjs) -->
+  <meta charset="utf-8" />
+  <title>TideWar Partie 3D</title>
+  <link rel="stylesheet" href="../../tidewar/style.css" />
+  <canvas id="c" class="map"></canvas>
+  <canvas id="tags" class="map"></canvas>
+  <script src="play3d.js"></script>
+</html>

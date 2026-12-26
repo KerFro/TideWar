@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="de">
+  <!-- Musterung: alle Einheiten aus models.js auf Spielentfernung und als Kontaktbogen.
+       army.html                          Feld mit allen Einheiten, gemischte Seiten und Richtungen, Bildpunkte je Welteinheit: ppu
+       army.html?sheet=blue,red,front     Kontaktbogen: je Einheit eine Zeile, je Ansicht ein Bild (Namen siehe VIEWS)
+       weitere Schalter: list=K,M,L  cols=8  ppu=62  h=2.5  wx=clear  names=1  t=0.7 (Zeitpunkt der Bewegungen)  live=1
+       aim=0.5 fire=1 (Rohrrücklauf)  go=1 (Fahrt)  bite=1 (Kiefer)  w=/ht= Bildgröße im Bogen  zoom=1  mode=pitch,yaw,abstand -->
+  <meta charset="utf-8" />
+  <title>TideWar Musterung</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #20282e;
+      font: 11px sans-serif;
+      color: #dfe5e8;
+    }
+    #c {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #g {
+      position: relative;
+      display: grid;
+      gap: 2px;
+      justify-content: start;
+      background: #20282e;
+    }
+    #g canvas {
+      display: block;
+    }
+    b {
+      position: fixed;
+      transform: translate(-50%, 0);
+      text-shadow: 0 1px 2px #000;
+      font-weight: 400;
+    }
+  </style>
+  <canvas id="c"></canvas>
+  <div id="g"></div>
+  <script src="../../tidewar/js/data.js"></script>
+  <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/gl.js"></script>
+  <script src="../../tidewar/js/shape.js"></script>
+  <script src="../../tidewar/js/models.js"></script>
+  <script>
+    (async () => {
+      const q = new URLSearchParams(location.search),
+        num = (k, d) => (q.has(k) ? +q.get(k) : d),
+        list = q.has("list") ? q.get("list").split(",") : [...Object.keys(UN), "B2"],
+        { M4 } = GL,
+        TEAM = [[0.42, 0.42, 0.4], [0.055, 0.25, 0.62], [0.62, 0.075, 0.045]],
+        FOV = 0.55,
+        // Ansichten: Neigung, Drehung (Kamera um die Einheit), Abstand in Modelllängen (0 = Spielentfernung), Seite, Tageszeit
+        VIEWS = {
+          blue: [50, 25, 0, 1],
+          red: [50, 205, 0, 2],
+          side0: [48, 0, 0, 1],
+          back0: [48, 130, 0, 2],
+          night: [50, 40, 0, 1, 11.5],
+          front: [16, 40, 1.9, 1],
+          frontr: [16, 40, 1.9, 2],
+          rear: [18, 215, 1.9, 1],
+          rearr: [18, 215, 1.9, 2],
+          side: [7, 0, 1.75, 1],
+          nose: [10, 80, 1.7, 2],
+          top: [88, 0, 1.9, 1],
+          high: [42, 30, 1.8, 1],
+          highr: [42, 210, 1.8, 2],
+          under: [-28, 30, 1.8, 1],
+          nightc: [22, 40, 1.9, 2, 11.5],
+          eve: [22, 40, 1.9, 1, 9],
+        };
+      if (!GL.init(document.getElementById("c"), q.get("q") || "high")) return document.body.append("kein WebGL2");
+      const t0 = performance.now(),
+        items = list.map((k, i) => {
+          const m = Models.unit(k),
+            u = UN[k] || { sea: 1 };
+          return { k, m, sea: u.sea, fly: u.fly, i };
+        });
+      window.built = Math.round(performance.now() - t0);
+      for (const it of items) it.b = it.m.parts.map((p) => GL.batch(GL.mesh(p.mesh), { two: p.two }));
+      // Bodenplatten: Land, Wasser, Rand
+      const hex = (r) => Array.from({ length: 6 }, (_, i) => [Math.sin((i * Math.PI) / 3) * r, Math.cos((i * Math.PI) / 3) * r]),
+        slab = (c, m, y = 0) =>
+          GL.batch(GL.mesh(Shape.make().col(c, m).ext(hex(0.985), y - 0.12, y, { bev: 0.015 }).done({ ao: 0 })), { max: 64 }),
+        plane = (c, m) => GL.batch(GL.mesh(Shape.make().col(c, m).box(0, -0.2, 0, 60, 0.2, 60).done({ ao: 0 }))),
+        G = [slab("#76835c"), slab("#2f6b80", "wet"), plane("#7b8763"), plane("#2f6b80", "wet"), slab("#a99a72")],
+        SEA = "#2b5f74";
+      await GL.warm();
+      const axis = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+      /** Stellt eine Einheit auf; st = Zustand der Bewegungen, gerechnet wie in army.js. */
+      function put(it, root, team, st, o = {}) {
+        const W = [];
+        it.m.parts.forEach((p, i) => {
+          const many = Array.isArray(p.at && p.at[0]),
+            up = p.par == null ? root : W[p.par];
+          for (const c of many ? p.at : [p.at || [0, 0, 0]])
+            for (const f of it.m.squad || [[0, 0]]) {
+              let L = M4.mul(it.m.squad && p.par == null ? M4.mul(root, M4.pose(f[0], 0, f[1], Math.sin(f[0] * 91) * 0.25)) : up, M4.move(...c));
+              const turn = (a, x) => (L = M4.mul(L, M4.axis(Array.isArray(a) ? a : axis[a], x))),
+                ph = p.ph || 0,
+                t = st.t + (it.m.squad ? f[0] * 3 : 0);
+              if (p.mv == "spin") turn(p.ax || "y", t * (p.sp || 6));
+              if (p.mv == "aim") turn("y", -st.aim);
+              if (p.mv == "recoil") L = M4.mul(L, M4.move(-(p.sp || 0.09) * st.fire, 0, 0));
+              if (p.mv == "roll") turn("z", (-st.go * t * 0.8) / p.sp);
+              if (p.mv == "leg") turn("z", st.go * Math.sin(t * 9 + ph * Math.PI) * 0.62);
+              if (p.mv == "sway") turn(p.ax || "z", Math.sin(t * 1.4 + ph) * (p.sp || 0.1));
+              if (p.mv == "wave") {
+                L = M4.mul(L, M4.move(0, Math.sin(t * 1.7 + ph) * 0.05, 0));
+                turn("z", Math.cos(t * 1.7 + ph) * 0.1);
+              }
+              if (p.mv == "jaw") turn("z", st.bite * 0.84);
+              if (p.mv == "burn") L = M4.mul(L, M4.scale(0.35 + st.go * 1.1 + 0.12 * Math.sin(t * 47), 0.8 + st.go * 0.2, 0.8 + st.go * 0.2));
+              if (!many && !it.m.squad) W[i] = L;
+              it.b[i].put(L, TEAM[team], { ph: it.i, ...o });
+            }
+        });
+      }
+      const state = () => ({ t: num("t", 0.35), aim: num("aim", 0), fire: num("fire", 0), go: num("go", 0), bite: num("bite", 0) });
+      if (!q.has("sheet")) {
+        // ---- Feld auf Spielentfernung ----
+        const cols = num("cols", 8),
+          rows = Math.ceil(items.length / cols),
+          gx = num("gap", 1.7321),
+          tags = [];
+        let yaw = 0;
+        items.forEach((it, i) => {
+          const r = Math.floor(i / cols);
+          it.x = (i % cols) * gx + (r & 1 ? gx / 2 : 0);
+          it.z = r * 1.5 * (gx / 1.7321);
+          yaw = (yaw * 5 + i * 3 + 1) % 6;
+          it.yaw = q.has("dir") ? num("dir", 0) : (yaw * Math.PI) / 3;
+          it.p = num("p", 0) || 1 + ((i + r) & 1);
+          if (q.has("names")) {
+            const el = document.createElement("b");
+            el.textContent = it.k + " " + ((UN[it.k] || {}).n || "");
+            document.body.append(el);
+            tags.push([el, it]);
+          }
+        });
+        const env = { ...GL.day(num("h", 2.5), q.get("wx") || "clear"), map: [1, 1, 2, 2], grid: 0, vig: 0.2 };
+        let last = performance.now(),
+          clock = num("t", 0.35);
+        const draw = (now) => {
+          const dt = Math.min(0.05, (now - last) / 1000);
+          last = now;
+          if (q.has("live")) clock += dt;
+          GL.size(innerWidth, innerHeight, devicePixelRatio);
+          const d = innerHeight / (2 * num("ppu", 62) * Math.tan(FOV / 2)),
+            p = (num("pitch", 50) * Math.PI) / 180,
+            at = [((cols - 0.5) * gx) / 2 - gx / 2 + 0.1 + num("x", 0), 0.1, ((rows - 1) * 1.5) / 2 + num("z", 0)],
+            cam = GL.look([at[0], at[1] + Math.sin(p) * d, at[2] + Math.cos(p) * d], at, FOV);
+          for (const b of G) b.clear();
+          G[3].put(M4.move(0, -0.5, 0));
+          for (const it of items) {
+            it.b.forEach((b) => b.clear());
+            G[it.sea ? 1 : it.k == "u" ? 4 : 0].put(M4.move(it.x, 0, it.z));
+            put(it, M4.pose(it.x, it.m.alt || 0, it.z, it.yaw), it.p, { ...state(), t: clock });
+          }
+          for (const [el, it] of tags) {
+            const s = GL.project(cam, it.x, 0, it.z + 0.72);
+            el.style.left = s[0] * 100 + "%";
+            el.style.top = s[1] * 100 + "%";
+          }
+          const all = () => (G.forEach((b) => b.draw()), items.forEach((it) => it.b.forEach((b) => b.draw())));
+          GL.frame({ cam, env, dt, top: 2, cast: all, solid: all });
+          window.frames_ = (window.frames_ || 0) + 1;
+          requestAnimationFrame(draw);
+        };
+        requestAnimationFrame(draw);
+        return;
+      }
+      // ---- Kontaktbogen ----
+      const views = q.get("sheet").split(","),
+        w = num("w", 300),
+        h = num("ht", 220),
+        g = document.getElementById("g");
+      document.getElementById("c").style.display = "none";
+      g.style.gridTemplateColumns = `repeat(${views.length * num("per", 1)}, ${w}px)`;
+      for (const it of items)
+        for (const v of views) {
+          const [pitch, yaw, far, team, hour] = VIEWS[v] || q.get(v).split(",").map(Number),
+            env = { ...GL.day(hour || num("h", 2.5), q.get("wx") || "clear"), map: [1, 1, 2, 2], grid: 0, vig: 0.1 },
+            p = (pitch * Math.PI) / 180,
+            a = (yaw * Math.PI) / 180,
+            size = Math.max(it.m.squad ? 1 : it.m.len, 0.75),
+            ppu = far ? (w / size / far) * 1.45 * num("zoom", 1) : num("ppu", 62),
+            d = h / (2 * ppu * Math.tan(FOV / 2)),
+            alt = it.m.alt || 0,
+            at = [num("x", 0), (far ? alt : alt * 0.6) + num("y", far ? it.m.h * 0.42 : 0.1), num("z", 0)],
+            eye = [at[0] + Math.sin(a) * Math.cos(p) * d, at[1] + Math.sin(p) * d, at[2] + Math.cos(a) * Math.cos(p) * d],
+            cam = GL.look(eye, at, FOV, w / h, Math.min(0.5, d * 0.2));
+          for (const b of G) b.clear();
+          items.forEach((x) => x.b.forEach((b) => b.clear()));
+          if (pitch > 0 || !it.sea) G[it.sea ? 3 : 2].put(M4.move(0, pitch < 0 ? -40 : 0, 0));
+          put(it, M4.pose(0, alt, 0, num("dir", 0)), num("p", 0) || team, state());
+          const all = () => (G.forEach((b) => b.draw()), it.b.forEach((b) => b.draw())),
+            c = GL.snap(w, h, { cam, env, top: 2 + alt, far: 14, alpha: false, cast: all, solid: all });
+          g.append(c);
+        }
+      window.frames_ = 99;
+    })().catch((x) => console.error(x.stack || String(x)));
+  </script>
+</html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <!-- Oberfläche ohne 3D: Karte flach (flat.js), Spielablauf echt.
+       hud.html?map=0&fog=1&lvl=2&rounds=3 (KI-Runden vorab)&co=holt,stahl&js=… (läuft nach dem Start)
+       Weitere Schalter: mis=light (Mission) · mode=hot|replay · me=2 · u=1.3 (Größe) · calm=1 · tip=1 (Hinweise an) ·
+       opt={"mode":"domination"} (Regeln für Sim.create) · noart=1 (ohne art.js). Fertige Lagen: Lab in hud.js -->
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>TideWar Oberfläche</title>
+  <link rel="stylesheet" href="../../tidewar/style.css" />
+  <link rel="stylesheet" href="../../tidewar/hud.css" />
+  <link rel="stylesheet" href="../../tidewar/menu.css" />
+  <canvas id="c" class="map" tabindex="0"></canvas>
+  <canvas id="tags" class="map"></canvas>
+  <div id="hud"></div>
+  <div id="menu"></div>
+  <script>
+    // Fehlende Teile (noch in Arbeit) sind kein Hindernis
+    const list = "data hex rules map mapgen sim plan ai campaign save tween tags mini audio score sfx play art ui menu"
+      .split(" ")
+      .filter((f) => f != "art" || !/[?&]noart=1/.test(location.search));
+    document.write(list.map((f) => `<script src="../../tidewar/js/${f}.js"><\/script>`).join("") + '<script src="flat.js"><\/script><script src="hud.js"><\/script>');
+  </script>
+</html>

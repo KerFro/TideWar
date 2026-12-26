@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="de">
+  <!-- Abhörplatz für score.js: alle Stücke, Stimmungsregler, Akzente und ein laufendes Spektrogramm.
+       Läuft per Doppelklick. Wechsel warten wie im Spiel auf den nächsten Taktstrich. -->
+  <meta charset="utf-8" />
+  <title>TideWar Abhörplatz</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0 18px 30px;
+      background: #0d1a24;
+      color: #d9e2e8;
+      font: 13px/1.5 system-ui, sans-serif;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      padding: 12px 0 8px;
+      background: #0d1a24;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 150px;
+      background: #000;
+      border-radius: 4px;
+    }
+    h2 {
+      margin: 18px 0 6px;
+      font-size: 13px;
+      color: #d8a852;
+    }
+    button {
+      margin: 0 5px 5px 0;
+      padding: 6px 11px;
+      border: 1px solid #34505f;
+      border-radius: 4px;
+      background: #17303e;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #21465a;
+    }
+    button[aria-pressed="true"] {
+      background: #d8a852;
+      color: #14202a;
+    }
+    label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 16px 6px 0;
+    }
+    #status {
+      min-height: 20px;
+      margin-top: 8px;
+    }
+    #status.bad {
+      color: #ff9b7a;
+    }
+  </style>
+  <header>
+    <canvas id="spec" width="1400" height="150"></canvas>
+    <div id="status">Ein Stück anklicken.</div>
+  </header>
+  <h2>Stücke</h2>
+  <div id="cues"></div>
+  <h2>Stimmung</h2>
+  <form id="mood">
+    <label>Rolle <select name="role"><option value="M">Zug</option><option value="A">Angriff</option></select></label>
+    <label>Seite <select name="side"><option value="1">Meridian</option><option value="2">Cinder</option></select></label>
+    <label>Hitze <input name="heat" type="range" min="0" max="1" step="0.05" value="0.5" /></label>
+    <label>Gefahr <input name="danger" type="range" min="0" max="1" step="0.05" value="0" /></label>
+    <label>Tide <input name="tide" type="range" min="-1" max="1" step="1" value="0" /></label>
+    <label>Wetter <select name="wx"></select></label>
+    <label><input name="night" type="checkbox" /> Nacht</label>
+  </form>
+  <h2>Akzente</h2>
+  <div id="stings"></div>
+  <script src="../../tidewar/js/audio.js"></script>
+  <script src="../../tidewar/js/score.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      M = $("mood").elements;
+    const button = (to, text, f) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.onclick = () => f(b);
+      to.append(b);
+      return b;
+    };
+    /** Ton starten; klappt es nicht, den Grund zeigen */
+    function sound() {
+      if (Snd.on()) return true;
+      let why = "der Browser lässt keinen Ton zu";
+      const c = new AudioContext();
+      try {
+        Snd.desk(c);
+      } catch (x) {
+        why = x.message;
+      }
+      c.close();
+      $("status").className = "bad";
+      $("status").textContent = "Kein Ton: " + why;
+      return false;
+    }
+    const mood = () =>
+      Score.mood({
+        role: M.role.value,
+        side: +M.side.value,
+        heat: +M.heat.value,
+        danger: +M.danger.value,
+        tide: +M.tide.value,
+        wx: M.wx.value,
+        night: M.night.checked,
+      });
+
+    for (const k of ["clear", "rain", "storm", "fog", "snow", "dust"]) M.wx.add(new Option(k));
+    $("mood").oninput = mood;
+    const all = Score.info.map((s) => {
+      const min = `${Math.floor(s.sec / 60)}:${String(s.sec % 60).padStart(2, "0")}`,
+        b = button($("cues"), `${s.n} · ${s.cue}${s.side ? [" Meridian", " Cinder"][s.side - 1] : ""} · ${min}`, () => {
+          if (s.side) M.side.value = s.side;
+          mood();
+          if (sound()) Score.cue(s.cue);
+        });
+      return [s, b];
+    });
+    button($("cues"), "Stille", () => Score.stop(2));
+    for (const n of Object.keys(Score.lab.STING)) button($("stings"), n, () => sound() && Score.sting(n));
+
+    // Laufendes Spektrogramm: 30 Hz bis 16 kHz, nach Oktaven
+    const X = $("spec").getContext("2d", { willReadFrequently: true });
+    let A, F;
+    (function draw() {
+      requestAnimationFrame(draw);
+      if (!Snd.live) return;
+      if (!A) {
+        A = Snd.live.ctx.createAnalyser();
+        A.fftSize = 8192;
+        A.smoothingTimeConstant = 0;
+        Snd.live.out.connect(A);
+        F = new Float32Array(A.frequencyBinCount);
+      }
+      A.getFloatFrequencyData(F);
+      const { width: w, height: h } = $("spec"),
+        col = X.createImageData(1, h);
+      for (let y = 0; y < h; y++) {
+        const hz = 30 * Math.pow(16000 / 30, 1 - y / h),
+          v = F[Math.min(F.length - 1, Math.round((hz / Snd.live.ctx.sampleRate) * A.fftSize))],
+          u = Math.max(0, Math.min(1, (v + 105) / 80));
+        col.data.set([255 * Math.min(1, u * 1.6), 255 * u * u, 480 * u * (1 - u), 255], y * 4);
+      }
+      X.drawImage($("spec"), -1, 0);
+      X.putImageData(col, w - 1, 0);
+      const { cur, loaded, stage } = Score.lab,
+        D = Snd.live;
+      for (const [s, b] of all) b.setAttribute("aria-pressed", !!cur && cur.P.n == s.n);
+      $("status").className = "";
+      if (!loaded) $("status").textContent = "Das Orchester stimmt noch …";
+      else if (!cur) $("status").textContent = "Stille";
+      else {
+        const t = D.ctx.currentTime - cur.T0,
+          B = cur.bars.find((x) => t < x.e) || cur.bars[0];
+        $("status").textContent =
+          `${Score.title} · Abschnitt ${B ? `${B.S.id.split(":")[1]}, Takt ${B.b + 1} von ${B.S.n}` : ""} · ` +
+          `${stage(D).act.filter((a) => a.s <= D.ctx.currentTime && a.e > D.ctx.currentTime).length} Stimmen`;
+      }
+    })();
+    Score.ready().then(() => (document.body.dataset.ready = 1));
+  </script>
+</html>

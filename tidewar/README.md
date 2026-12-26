@@ -1,32 +1,97 @@
 # Tidewar – Hex Tactics
 
-Rundenbasiertes Hex-Strategiespiel im Browser (Land, Luft, See). Reines HTML, CSS und JavaScript, ohne Build-Schritt.
+Rundenbasiertes Hex-Strategiespiel im Browser (Land, Luft, See). Reines HTML, CSS und JavaScript: kein Build-Schritt,
+keine Abhängigkeiten, keine fremden Dateien. 3D-Modelle, Landschaft, Musik, Geräusche und Porträts entstehen im Code.
+
+![Mission „Nineteen Days“: Saltgate vor dem Angriff, oben der Fahrplan des Meeres](../docs/bilder/karte.jpg)
+![Kampfszene: Ein Panzer trifft einen leichten Panzer am Strand](../docs/bilder/kampf.jpg)
 
 ## Starten
-`index.html` im Browser öffnen. Online spielen über GitHub: *Settings → Pages → Deploy from a branch → main / (root)*.
+`index.html` im Browser öffnen, ein Doppelklick genügt. Ins Netz stellen über GitHub:
+*Settings → Pages → Deploy from a branch → main / (root)*.
+
+Am schönsten in Chrome oder Edge mit Grafikkarte. Ohne WebGL 2 übernimmt von selbst eine 2D-Karte; unter
+*Settings → Picture → Map* lässt sie sich auch wählen. Ist das Gerät zu langsam, stellt sich das Bild eine Stufe zurück und
+wechselt notfalls auf die 2D-Karte.
+
+## Das Spiel in fünf Sätzen
+Jede Runde plant eine Seite ihre **Züge**, die andere ihre **Angriffe**, gleichzeitig und verdeckt; danach tauschen die Rollen.
+Schaden ist nie Zufall: Was die Vorschau zeigt, passiert auch, solange der gegnerische Kommandeur nicht dazwischenfunkt. Das
+Meer hält sich an einen **Fahrplan**: Bei Ebbe wird die Bucht zur Straße und Schiffe sitzen fest, bei Flut verschwinden die
+Strände, und wer noch darauf steht, geht langsam unter. Kommandeure geben aus Kommandopunkten Befehle, die ein Gefecht drehen
+können. Gewonnen hat, wer das Hauptquartier nimmt oder als Letzter steht.
+
+- **Kampagne**: acht Missionen mit eigener Geschichte, Vorspann, Entscheidungen und je drei Orden
+- **Gefecht** gegen vier Stufen der KI auf 18 Karten oder auf Zufallskarten (gleicher Code = gleiche Karte)
+- **Zu zweit an einem Gerät**, auch mit Nebel des Krieges
+- **Fernpartie per Brief**: Jede Runde wird ein kurzer Text, den man sich per Messenger schickt. Dafür braucht es keinen
+  Server, es läuft also auch auf GitHub Pages
+- Kampagne, Gefecht und Zweierpartie merken sich je einen eigenen Spielstand, Fernpartien laufen beliebig viele nebeneinander
+- Fünf Landschaften, Wetter, Tag und Nacht, Ruinen, Nachschubkisten und etwas, das unter der Bucht wohnt
+
+## Bedienung
+Maus, Finger, Tastatur und Gamepad. Alle Tasten stehen im Spiel unter *Manual → Controls*, die wichtigsten:
+
+| Taste | Wirkung |
+| --- | --- |
+| Linksklick · Rechtsklick | auswählen und befehlen · abwählen |
+| Ziehen · Mausrad · `,` `.` | Karte schieben · zoomen · drehen |
+| `Leertaste` | Planung abschließen, weiter, vorspulen |
+| `Tab` | nächste Einheit ohne Befehl |
+| `S` | die gewählte Einheit bleibt mit Absicht stehen oder hält ihr Feuer |
+| `T` | der Stab füllt fehlende Befehle auf |
+| `1` `2` `3` | Befehle des Kommandeurs |
+| `G` | Gefahrenbereich der Gegner |
+| `Strg Z` `Strg Y` | zurück, wiederholen |
 
 ## Aufbau
-| Datei | Inhalt |
-|---|---|
-| js/data.js | Einheiten, Werte, Gelände – hier wird ausbalanciert |
-| js/map.js | Karten und Startaufstellung |
-| js/rules.js | Bewegung, Kampf, Reparatur, Sonar |
-| js/ai.js | Computergegner |
-| js/render.js | Grafik und Gefechtsfenster |
-| js/audio.js | Musik und Effekte |
-| js/ui.js | Menüs, Eingabe, Zoom |
-| js/net.js | Online-Modus und Spielstand |
-| js/main.js | Zustand und Start (wird zuletzt geladen) |
+Zuerst [docs/ARCHITEKTUR.md](../docs/ARCHITEKTUR.md) lesen: Dateien, Schnittstellen und Regeln, an die sich alle halten.
 
-Einheitenzeile in data.js: Kürzel, Name, Kosten, Verteidigung, Bewegung, Reichweite, Klasse, Angriff gegen Infanterie, Fahrzeuge, Panzer, Helis, Jets, Schiffe, U-Boote (a = 10, b = 11).
+| Dateien in `js/` | Inhalt |
+| --- | --- |
+| `data.js` | alle Zahlen: Einheiten, Gelände, Gezeiten, Wetter, Kommandeure – **hier wird ausbalanciert** |
+| `hex.js rules.js map.js mapgen.js sim.js plan.js` | Spielregeln, Karten, Ablauf einer Runde (läuft auch ohne Browser) |
+| `ai.js campaign.js` | Computergegner, Missionen und Dialoge |
+| `play.js save.js net.js` | Ablauf einer Partie, Spielstände, Fernpartie |
+| `gl.js shape.js models.js props.js terrain.js fx.js army.js stage.js view3d.js` | 3D-Darstellung |
+| `cinema.js film.js` | Kampfszenen und Titelbild, Vorspann der Kampagne |
+| `classic.js` | 2D-Darstellung mit den Zeichnungen der ersten Fassung |
+| `tween.js tags.js` | Uhr und Schilder für beide Darstellungen |
+| `audio.js score.js sfx.js` | Mischpult, Musik, Geräusche |
+| `ui.js menu.js art.js mini.js input.js` | Oberfläche, Menüs, Porträts und Symbole, Übersichtskarte, Eingabe |
+| `main.js` | Start, Bildschleife, Tonregie (wird zuletzt geladen) |
+
+**Einheit ändern:** eine Zeile in `data.js`: Kürzel, Name, Kosten, Verteidigung, Bewegung, Reichweite, Klasse, Angriff gegen
+Infanterie, Fahrzeuge, Panzer, Helis, Jets, Schiffe, U-Boote (a = 10, b = 11), Sicht, Fortbewegung, Merkmale.
+**Karte bauen:** Textkarte in `map.js` oder `mapgen.js`, ein Zeichen je Feld; `Maps.check` meldet, was nicht stimmt.
+**Porträts und Symbole:** nicht in `art.js` ändern, sondern in `tools/portraits/`, siehe die Anleitung dort.
+
+## Testen
+Nötig sind nur Node ab Version 22 und Chrome oder Edge. Alles zusammen dauert auf einem schnellen Rechner gut vier Minuten;
+auf einem langsameren hilft `--test-concurrency=1`:
+
+```
+node --test --test-concurrency=4 "tests/*.test.mjs"
+```
+
+Einzeln geht es schneller, etwa `node --test tests/core.test.mjs` nach einer Änderung an den Regeln oder
+`node --test tests/e2e.test.mjs` für das ganze Spiel im Browser. Ob eine Änderung an den Zahlen fair bleibt, zeigt
+`node tests/balance.mjs`: Die KI spielt hunderte Partien gegen sich selbst. `node tests/affe.mjs` lässt neun Zufallsspieler
+wild durchs Spiel klicken und findet Abstürze, an die kein Test gedacht hat, `node tests/feldzug.mjs` spielt die ganze
+Kampagne von der ersten bis zur letzten Mission durch. Bildschirmfotos ohne Handarbeit macht
+`node tests/shot.mjs bild.png --query "quick=k1"`.
+
+Zum Ausprobieren im Browser: `index.html?quick=k1` springt sofort ins Gefecht (`&lvl=4` gegen den stärksten Gegner,
+`&mode=hot` zu zweit), `?mission=light` in eine Mission, `?film` zeigt den Vorspann, `?view=2d` und `?gfx=low|mid|high` legen
+die Darstellung fest, `?mute` schaltet den Ton ab.
 
 ## Zusammen entwickeln
 1. Pro Änderung ein eigener Branch: `git checkout -b neue-einheit`
-2. Committen, pushen, Pull Request öffnen.
-3. Vor dem Merge kurz gegen die KI spielen.
+2. In `index.html` jedes `?v=` um eins erhöhen. GitHub Pages lässt Browser Dateien zehn Minuten lang behalten; ohne neue
+   Nummer mischen sie alte mit neuen, und das Spiel startet nicht.
+3. Tests laufen lassen, committen, pushen, Pull Request öffnen.
+4. Vor dem Merge kurz gegen die KI spielen. Grafikfehler findet kein Test.
 
-Neue Funktionen dürfen in jede Datei. Code, der beim Laden sofort ausgeführt wird, gehört in main.js.
+Wer mit Claude weiterbaut: `CLAUDE.md` im Hauptordner sagt ihm das Nötigste und wohin er schauen soll.
 
-## Offen
-- Der Online-Modus läuft nur in der Claude-Version; auf GitHub braucht er ein eigenes Backend.
-- Transporter, Flugplätze, Hauptquartier, filmreifere Musik.
+Spieltexte sind Englisch, Kommentare und Doku Deutsch. Code, der beim Laden sofort ausgeführt wird, gehört in `main.js`.
