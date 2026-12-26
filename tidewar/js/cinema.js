@@ -662,9 +662,9 @@ const Cinema = (() => {
       const eye = s.eye.map((v, i) => v + s.drift[i] * k);
       Stage.film({ eye, at: place(eye, s.at, s.fov, [at[0] * 1.35, at[1]]), fov: s.fov, open: 1, focus: s.focus, hand: 0.6 }, tl.cut);
     } else {
-      // Fährt das Motiv, fährt die Kamera mit
+      // Fährt das Motiv, fährt die Kamera mit; wer weniger Bewegung wünscht, sieht ein Standbild
       const q = s.f ? on(s.f) : s.p,
-        g = s.c ? 1 - Math.exp(-rt * 2.2) : 1;
+        g = !s.c ? 1 : calm() ? 0 : 1 - Math.exp(-rt * 2.2);
       s.c = q.map((v, i) => lerp(s.c ? s.c[i] : v, v, g));
       const eye = arc(s, s.c, k),
         up = max(0, ground(eye[0], eye[2]) + 0.26 - eye[1]);
