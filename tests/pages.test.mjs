@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromePath, launch, ROOT, serve } from "./lib/chrome.mjs";
+import { HOME, online } from "./lib/online.mjs";
 
 const DIR = join(ROOT, "tidewar"),
   LINK = /(src|href)="([^"?]+)(?:\?v=(\d+))?"/g,
@@ -48,6 +49,41 @@ test("Die Auswertung steht für sich: vom Spiel nur die Liste der Kennzahlen, un
   assert.match(s, /<meta name="robots" content="noindex, nofollow" \/>/);
   assert.doesNotMatch(s, /Tally\.(hit|init)/, "wer sich die Zahlen ansieht, zählt nicht mit");
   assert.match(readFileSync(join(DIR, "README.md"), "utf8"), /^## Wie oft wird gespielt\?$/m, "dorthin zeigt der Verweis am Ende der Seite");
+});
+
+test("Werkstattseiten: Im Netz führen sie nichts aus, was in ihrer Adresse steht", { skip: chromePath() ? false : "kein Chrome oder Edge gefunden (CHROME_PATH setzen)", timeout: 120000 }, async () => {
+  // Sie nehmen zum Ausprobieren Code und Dateinamen aus der Adresse. Das Repository liegt mit ihnen offen im Netz: Dort könnte
+  // sonst jeder Link im Namen des Spiels tun, was er will.
+  // Erlaubt ist nur diese Zeile und das bloße Nachsehen, ob ein Schalter dasteht
+  const dev = join(ROOT, "tests/dev"),
+    ok = [`URLSearchParams(/^(localhost|127\\.0\\.0\\.1)?$/.test(location.hostname) ? location.search : "")`, ".test(location.search)"];
+  for (const f of readdirSync(dev)) {
+    const s = ok.reduce((s, k) => s.replaceAll(k, ""), readFileSync(join(dev, f), "utf8"));
+    assert.deepEqual(s.match(/location\.(search|hash|href)|URLSearchParams/g) || [], [], f);
+  }
+  const js = encodeURIComponent("window.boese_ = 1"),
+    pages = [`menu.html?js=${js}`, `hud.html?js=${js}`, `play3d.html?js=${js}`, `classic.html?js=${js}`, `fx.html?fx=js:x&js=${js}`, `props.html?code=${js}`, `view.html?get=${js}`],
+    ran = async (P, url) => {
+      await P.goto(url);
+      for (let i = 0; i < 60; i++) {
+        if (await P.eval("window.boese_ || 0")) return 1;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return 0;
+    };
+  const srv = await serve(ROOT),
+    [near, far] = await Promise.all([launch({ w: 800, h: 600 }), online({ w: 800, h: 600 })]);
+  try {
+    const [a, b] = await Promise.all([
+      (async () => { const o = []; for (const p of pages) o.push(await ran(near.page, srv.url + "tests/dev/" + p)); return o; })(),
+      (async () => { const o = []; for (const p of pages) o.push(await ran(far.page, new URL("../tests/dev/" + p, HOME).href)); return o; })(),
+    ]);
+    assert.deepEqual(a, pages.map(() => 1), "Gegenprobe: Am eigenen Rechner läuft der Code, sonst prüft der Test nichts");
+    assert.deepEqual(b, pages.map(() => 0));
+  } finally {
+    await Promise.all([near.close(), far.close()]);
+    srv.close();
+  }
 });
 
 test("Neu laden kurz nach der Veröffentlichung: Der Browser mischt die neue Fassung nicht mit der alten", { skip: chromePath() ? false : "kein Chrome oder Edge gefunden (CHROME_PATH setzen)", timeout: 90000 }, async () => {

@@ -1,7 +1,8 @@
 // Lädt die Dateien des Spiels, ersetzt Fehlendes durch Platzhalter und zeigt eine Partie. Siehe play3d.html.
 window.frames_ = 0;
 (async () => {
-  const q = new URLSearchParams(location.search),
+  // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+  const q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
     num = (k, d) => (q.has(k) ? +q.get(k) : d),
     pair = (k) => (q.has(k) ? q.get(k).split(",").map(Number) : null),
     load = (f) =>

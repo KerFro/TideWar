@@ -1,6 +1,7 @@
 // Zeigt Modelle auf einer schlichten Bodenplatte im Licht des Spiels. Siehe view.html.
 (async () => {
-  const q = new URLSearchParams(location.search),
+  // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+  const q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
     num = (k, d) => (q.has(k) ? +q.get(k) : d),
     load = (f) =>
       new Promise((ok, no) => {

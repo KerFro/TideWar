@@ -4,7 +4,8 @@ window.View = Classic;
 if (typeof Sfx == "undefined") window.Sfx = { at() {}, play() {}, gun: () => "x", motor: () => "x", boom: () => "x", amb() {} };
 
 const Lab = (() => {
-  const q = new URLSearchParams(location.search),
+  // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+  const q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
     num = (k, d) => (q.has(k) ? +q.get(k) : d),
     $ = (id) => document.getElementById(id);
   let halt = false,

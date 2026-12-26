@@ -45,7 +45,8 @@
   <script src="../../tidewar/js/map.js"></script>
   <script src="../../tidewar/js/mapgen.js"></script>
   <script>
-    const Q = new URLSearchParams(location.search),
+    // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+    const Q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
       num = (k, d) => (Q.has(k) ? +Q.get(k) : d),
       W = num("w", 380),
       opt = { units: num("units", 0), ...(Q.has("tide") ? { tide: num("tide", 0) } : {}) };
