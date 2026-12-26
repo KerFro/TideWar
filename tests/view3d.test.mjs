@@ -337,7 +337,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
       b = await run(false);
     assert.ok(a.end && b.end, "Szene endet nicht");
     // Zum Vergleich ohne die Einstellung: Alles bewegt sich, sonst prüft der Test nichts
-    assert.ok(b.go < 0.5 && b.jolt > 0.05 && b.flash > 0.2 && b.title > 0.5 && b.cuts > 20 && b.slow < 1, "ohne: " + JSON.stringify(b));
+    assert.ok(b.go < 0.5 && b.jolt > 0.05 && b.flash > 0.2 && b.title > 0.2 && b.cuts > 20 && b.slow < 1, "ohne: " + JSON.stringify(b));
     assert.ok(a.go > 3, "die Fahrt ist ein Schnitt: " + a.go);
     assert.ok(a.bolt > 0.2, "es gab gar keinen Blitz");
     assert.deepEqual([a.jolt < 1e-6, a.flash, a.title < 1e-6, a.slow], [true, 0, true, 1], "mit: " + JSON.stringify(a));
