@@ -486,6 +486,32 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     });
   });
 
+  scene("Schlussbild: Die Kamera geht zu den Siegern und bleibt dort, bis die Auswertung davor liegt", "map=k2", async (page) => {
+    const r = await page.eval(`(async () => {
+      // Fußvolk von Seite 1 steht auf dem gegnerischen Hauptquartier
+      const S = Game.S, h = S.G.find((t) => t.t == "H" && t.o == 2), u = S.U.find((u) => u.p == 1 && UN[u.k].cap), out = {};
+      S.U = S.U.filter((o) => o == u || o.c != h.c || o.r != h.r);
+      Object.assign(u, { c: h.c, r: h.r });
+      h.o = 1;
+      Rules.touch(S);
+      show_(S);
+      View.cam.all(0);
+      tick_(0.02);
+      let stop = null, done = false;
+      Cinema.finale(1, ["Victory", "Testfeld, round 3."]).then((f) => ((stop = f), (done = true)));
+      await see_(() => done, { max: 8, dt: 1 / 30 });
+      const [x, z] = Hex.pos(h.c, h.r), s = Stage.toScreen(x, 0.4, z);
+      out.there = done && s && s[2] > 60 && s[0] > innerWidth * 0.2 && s[0] < innerWidth * 0.9;
+      await see_(null, { max: 0.5 });
+      out.stays = [Stage.filming, Stage.open, Cinema.opening, document.querySelector("#cine .k-place b").textContent];
+      stop();
+      tick_(0.02);
+      out.over = [Stage.filming, Stage.open, Cinema.active, document.querySelector("#cine").className];
+      return out;
+    })()`);
+    assert.deepEqual(r, { there: true, stays: [true, 1, true, "Victory"], over: [false, 0, false, ""] });
+  });
+
   scene("Ganz nah: Die Kamera steht nie im Berg", "map=k2", async (page) => {
     const r = await page.eval(`(() => {
       let low = 9, n = 0;

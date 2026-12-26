@@ -5,8 +5,8 @@
 //   Cinema.battle(e, V, o)  Szene spielen; erfüllt sich, wenn die Karte wieder zu sehen ist
 //   Cinema.skip()           Rest im Schnelldurchlauf · active · rate (Zeitlupe, liest die Bildschleife)
 //   Cinema.clear()          Szene sofort beenden, weil die Karte neu aufgebaut oder gewechselt wird
-//   Cinema.intro(p, t)      Auftakt einer neuen Partie für Seite p, t = [Name, Zeile darunter]; false: hier gibt es nichts zu zeigen ·
-//                           opening: läuft er gerade?
+//   Cinema.intro(p, t)      Auftakt einer neuen Partie für Seite p, t = [Name, Zeile darunter]; false: hier gibt es nichts zu zeigen
+//   Cinema.finale(p, t)     Schlussbild für Sieger p; liefert, womit man es beendet · opening: läuft Auftakt oder Schlussbild?
 //   Cinema.title(an, low, [x, z])  Regie hinter dem Titelbild: wechselnde Einstellungen von der Vorführung. low: ruhiger Flug
 //                           beim Schlussgespräch einer Mission, unten im Bild wird gesprochen. [x, z]: Schauplatz, sonst folgt
 //                           er der Karte
@@ -19,7 +19,7 @@ const Cinema = (() => {
     { calm } = Tween,
     big = (f) => UN[f.u.k].big || f.u.k == "k";
   let active = false,
-    opening = false, // Auftakt einer Partie
+    opening = false, // Auftakt oder Schlussbild
     run = 0, // zählt Szenen: Eine abgebrochene räumt der nächsten nichts weg
     rate = 1,
     hurry = false,
@@ -390,78 +390,117 @@ const Cinema = (() => {
     }
   }
 
-  // ---------- Auftakt ----------
+  // ---------- Auftakt und Schlussbild ----------
   // Eine neue Partie beginnt wie ein Film: Die Blende geht auf, ein Bild auf Augenhöhe vor dem eigenen Hauptquartier, dann
   // hebt ein Kran die Kamera über das Schlachtfeld, und das offene Meer zieht sich auf das Blatt auf dem Kartentisch zurück.
+  // Am Ende geht es denselben Weg noch einmal hinunter, zu denen, die gewonnen haben.
   const HOLD = 1900, // so lange steht das erste Bild (ms)
-    RISE = 2500; // so lange steigt der Kran
-  /** Erstes Bild für Seite p: ihr Hauptquartier oder ihre stärkste Einheit, was mehr hermacht. spot: Platz im Bild · from:
-      Richtung, in der die Kartenkamera steht; der Kran soll steigen und nicht erst um die Karte laufen. */
-  function opener(p, spot, from) {
+    RISE = 2500; // so lange fährt der Kran
+  /** Motiv für Seite p, was am meisten hermacht: zu Beginn ihr Hauptquartier oder ihre stärkste Einheit, am Ende (last) wer auf
+      dem gegnerischen Hauptquartier steht. spot: Platz im Bild. Die Kamera bleibt auf der Seite, auf der auch die der Karte
+      steht: Der Kran soll steigen und nicht erst um die Karte laufen. */
+  function star(p, spot, last) {
     const L = [],
-      u = [...Render.units.values()].filter((f) => f.p == p && f.u.in == null && f.alpha > 0.5);
-    for (const t of Game.V.G)
-      if (t.t == "H" && t.o == p) {
-        const [x, z] = Hex.pos(t.c, t.r);
-        L.push({ p: [x, ground(x, z) + 0.45, z], one: t, w: 1 });
-      }
-    u.sort((a, b) => (UN[b.u.k].c || 0) - (UN[a.u.k].c || 0));
-    for (const f of u.slice(0, 2)) L.push({ f, one: f, w: 0.5 + (f.u.hero || f.u.nm ? 0.4 : 0) });
-    return L.map((m) => scout(m, spot, from)).filter(Boolean).sort((a, b) => b.v - a.v)[0];
+      { eye, at } = Stage.map(),
+      home = (c, r) => Game.V.G.some((t) => t.t == "H" && t.c == c && t.r == r);
+    for (const f of Render.units.values())
+      if (f.p == p && f.u.in == null && f.alpha > 0.5 && !f.fell)
+        L.push({ f, one: f, w: 0.2 + min(1, (UN[f.u.k].c || 900) / 1400) * 0.4 + (f.u.hero || f.u.nm ? 0.4 : 0) + (last && home(f.u.c, f.u.r) ? 2 : 0) });
+    L.sort((a, b) => b.w - a.w).splice(last ? 4 : 2);
+    if (!last || !L.length)
+      for (const t of Game.V.G)
+        if (t.t == "H" && t.o == p) {
+          const [x, z] = Hex.pos(t.c, t.r);
+          L.push({ p: [x, ground(x, z) + 0.45, z], one: t, w: 1 });
+        }
+    return L.map((m) => scout(m, spot, atan2(eye[2] - at[2], eye[0] - at[0]))).filter(Boolean).sort((a, b) => b.v - a.v)[0];
   }
-  /** Die Kartenkamera steht schon dort, wo der Kran ankommen soll. Erfüllt sich, wenn die Karte zu sehen ist. */
-  function intro(p, [name, line]) {
+  /** Kran zwischen der Einstellung s und der Kartenkamera: f(t, r, cut) stellt das Bild t Sekunden nach dem Beginn, r = 0 unten,
+      1 über der Karte. */
+  function crane(s, spot) {
     const to = Stage.map(),
       [x, y, z] = [0, 1, 2].map((i) => to.eye[i] - to.at[i]),
-      B = { w: atan2(z, x), h: to.pitch, d: to.dist, c: [...to.at] },
-      up = innerWidth <= innerHeight * 1.2,
-      spot = up ? [0, -0.06] : [0.2, -0.1], // links unten steht der Name
-      s = opener(p, spot, B.w),
-      my = ++run;
-    if (!s) return false;
-    const turn = Math.atan2(sin(B.w - s.w), cos(B.w - s.w)),
+      B = { w: atan2(z, x), h: atan2(y, hypot(x, z)), d: hypot(x, y, z), c: [...to.at] },
+      turn = atan2(sin(B.w - s.w), cos(B.w - s.w)),
       soft = (k) => k * k * k * (k * (k * 6 - 15) + 10),
       part = (k, a, b) => soft(max(0, min(1, (k - a) / (b - a))));
-    let first = true;
-    const at = (_, k) => {
-      if (my != run) return;
-      const t = (k * (HOLD + RISE)) / 1000,
-        r = max(0, (k * (HOLD + RISE) - HOLD) / RISE),
-        // Erst aufrichten, dann zurückweichen: So bleibt das Motiv im Bild, während die Karte aufgeht
-        a = part(r, 0, 0.82),
+    return (t, r, cut) => {
+      // Erst aufrichten, dann zurückweichen: So bleibt das Motiv im Bild, während die Karte aufgeht
+      const a = part(r, 0, 0.82),
         b = part(r, 0.08, 1),
         c = s.f ? on(s.f) : s.p,
         o = [0, 1, 2].map((i) => lerp(c[i], B.c[i], b)),
-        w = s.w + s.turn * 1.6 * t + (turn - s.turn * 1.6 * t) * b,
+        w = s.w + lerp(s.turn * 1.6 * t, turn, b),
         h = lerp(s.h + s.rise * t, B.h, a),
         d0 = s.d * (1 - s.push * 1.5 * t),
         d = d0 * (B.d / d0) ** b,
         eye = [o[0] + cos(w) * cos(h) * d, o[1] + sin(h) * d, o[2] + sin(w) * cos(h) * d],
         fov = lerp(s.fov, 0.5, b);
       eye[1] = max(eye[1], lerp(ground(eye[0], eye[2]) + 0.26, 0, b));
-      Stage.film({ eye, at: place(eye, o, fov, spot.map((v) => v * (1 - a))), fov, open: 1 - part(r, 0.3, 0.86), map: b, focus: o, dof: s.dof * (1 - a), hand: 0.5 * (1 - a) }, first);
-      first = false;
-      if (r > 0.02) box.classList.remove("told");
-      if (r > 0.84 && box.className) close();
+      Stage.film({ eye, at: place(eye, o, fov, spot.map((v) => v * (1 - a))), fov, open: 1 - part(r, 0.3, 0.86), map: b, focus: o, dof: s.dof * (1 - a), hand: 0.5 * (1 - a) }, cut);
     };
+  }
+  /** Platz des Motivs: Links unten steht die Schrift. */
+  const stand = () => (innerWidth <= innerHeight * 1.2 ? [0, -0.06] : [0.2, -0.1]);
+  /** Beginnt einen Auftritt mit Schrift t = [groß, Zeile darunter]. */
+  function enter([name, line]) {
+    active = opening = true;
+    hurry = false;
+    rate = 1;
+    screen("", `<div class="k-place"><b>${esc(name)}</b><p>${esc(line)}</p></div>`);
+  }
+  /** Die Kartenkamera steht schon dort, wo der Kran ankommen soll. Erfüllt sich, wenn die Karte zu sehen ist. */
+  function intro(p, t) {
+    const spot = stand(),
+      s = star(p, spot),
+      my = ++run;
+    if (!s) return false;
     return (async () => {
       try {
-        active = opening = true;
-        hurry = false;
-        rate = 1;
-        screen("", `<div class="k-place"><b>${esc(name)}</b><p>${esc(line)}</p></div>`);
+        const to = crane(s, spot);
+        enter(t);
         box.classList.add("shut"); // geschlossene Blende; sie geht auf, sobald das erste Bild steht
-        at(0, 0);
+        to(0, 0, true);
         void box.offsetWidth;
         await wait(60);
         if (my != run) return;
         box.classList.remove("shut");
         box.classList.add("iris", "told");
-        await Tween.run(HOLD + RISE, at);
+        await Tween.run(HOLD + RISE, (_, k) => {
+          if (my != run) return;
+          const ms = k * (HOLD + RISE),
+            r = max(0, (ms - HOLD) / RISE);
+          to(ms / 1000, r);
+          if (r > 0.02) box.classList.remove("told");
+          if (r > 0.84 && box.className) close();
+        });
       } finally {
         if (my == run) finish();
       }
     })();
+  }
+  /** Schlussbild für Sieger p. Bleibt stehen; liefert die Funktion, die es beendet, sobald die Auswertung davor liegt. */
+  async function finale(p, t) {
+    const spot = stand(),
+      s = star(p, spot, true),
+      my = ++run,
+      end = () => void (my == run && finish());
+    if (!s) return null;
+    try {
+      const to = crane(s, spot);
+      enter(t);
+      await Tween.run(RISE + HOLD * 1.5, (_, k) => {
+        if (my != run) return;
+        const ms = k * (RISE + HOLD * 1.5),
+          r = max(0, 1 - ms / RISE);
+        to(ms / 1000, r, !ms);
+        if (r < 0.25) box.classList.add("told");
+      });
+      return end;
+    } catch (x) {
+      end();
+      throw x;
+    }
   }
   /** Zurück zur Karte. */
   function finish() {
@@ -737,6 +776,7 @@ const Cinema = (() => {
     shots,
     battle,
     intro,
+    finale,
     skip,
     clear,
     title,

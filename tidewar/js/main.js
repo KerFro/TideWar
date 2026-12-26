@@ -329,9 +329,19 @@ const App = (() => {
     }
     if (res && res.won) Save.win(info.mis, res, rounds);
     done = { init, log: [...log], info, res: { S, mode, mis: info.mis, won, draw: S.over > 2, res, me, net } };
-    await wait(1500);
+    // Hat die Mission ein Schlussgespräch, spielt das über dem Schlachtfeld; sonst bekommen die Sieger ein eigenes Bild
+    const talk = mode == "camp" && Campaign.get(info.mis)?.[won ? "win" : "lose"]?.length;
+    let end = null;
+    if (talk || S.over > 2 || !staged()) await wait(1500);
+    else {
+      await wait(500);
+      if (Game.id == id) end = await Cinema.finale(S.over, [mode == "hot" ? `${FACTION[S.over].s} wins` : won ? "Victory" : "Defeat", [info.name, `round ${rounds}`].filter(Boolean).join(", ") + "."]);
+    }
     if (Game.id == id) Menu.open("result", done.res);
+    if (end) end();
   }
+  /** Darf die Kamera eigene Wege gehen? */
+  const staged = () => View.kind == "3d" && Save.get("scenes") != "off" && !document.documentElement.classList.contains("calm");
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // ---------- Verknüpfungen ----------
@@ -345,7 +355,7 @@ const App = (() => {
     if (met[p]) return;
     met[p] = 1;
     const film = Game.fresh && !Game.log.length && !document.documentElement.classList.contains("calm");
-    if (film && grand && View.kind == "3d" && Save.get("scenes") != "off") {
+    if (film && grand && staged()) {
       View.cam.home(p, 0);
       const run = Cinema.intro(p, [Game.info.name || "Tidewar", scenery(Game.V)]);
       if (run) return run;

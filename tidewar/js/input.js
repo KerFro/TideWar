@@ -319,7 +319,7 @@ const Input = (() => {
     if (k == "escape") return take() && back();
     if (k == "m" && !e.ctrlKey && !e.metaKey) return music();
     if (Menu.page || letter()) return; // Menüs und Briefbogen bedient der Browser über den Fokus
-    // Aus einer Szene führen nur die Tasten zum Vorspulen, aus dem Auftakt jede: Wer schon loslegt, will nicht zusehen
+    // Aus einer Szene führen nur die Tasten zum Vorspulen, aus Auftakt und Schlussbild jede: Wer schon loslegt, will nicht zusehen
     if (scene()) return void ((/^( |enter|x|f)$/.test(k) || (Cinema.opening && /^(.|arrow\w+|home|end)$/.test(k) && !e.ctrlKey && !e.metaKey && !e.altKey)) && take() && Cinema.skip());
     if (e.ctrlKey || e.metaKey) {
       if (k == "z") take() && (e.shiftKey ? Game.redo() : Game.undo()) && say("undo");
