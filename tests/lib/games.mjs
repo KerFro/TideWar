@@ -174,3 +174,164 @@ export function aiGame([n, map, max, level = 2]) {
   }
   return { map, over: S.over, why: S.why, rd: S.rd, ms };
 }
+/**
+ * Jemand klickt und drückt in jedem Augenblick irgendetwas: beim Planen, beim Zusehen, während die Gegenseite rechnet. Er lädt
+ * mittendrin neu, sieht sich die letzte Runde noch einmal an, hält an, spult vor. Nach jedem Griff muss die Planung gültig sein
+ * und die Karte sich zeichnen lassen; am Ende ergibt das Befehlsprotokoll dieselbe Partie. Wie tests/affe.mjs, nur ohne Browser
+ * und damit hundertmal so schnell; dafür sieht er nicht, was die Oberfläche daraus macht.
+ */
+export async function clickGame(n) {
+  const C = core(["mapgen", "play"], ["Gen", "Game"]),
+    { Game: G, Sim, Gen, Rules, Plan, CO, YARD, Campaign } = C,
+    ok = sane(C),
+    foe = chaos(C),
+    z = rng(n * 7919 + 3),
+    int = (k) => Math.floor(z() * k),
+    pick = (l) => l[int(l.length)],
+    tick = () => new Promise((r) => setTimeout(r)),
+    plain = (x) => JSON.parse(JSON.stringify(x)),
+    mode = ["ai", "hot", "camp", "net"][n % 4],
+    trail = [],
+    o = { griffe: 0, runden: 0, laden: 0, nochmal: 0, zusehen: 0, partien: 0 },
+    seen = () => (G.phase == "plan" ? G.S : G.V),
+    // Die Gegenseite einer Fernpartie antwortet irgendwann irgendetwas Erlaubtes
+    link = () => (mode == "net" ? { swap: async (S, p) => (await tick(), foe(Sim.clone(S), 3 - p, z)) } : undefined);
+  let boom = null;
+  // Die Vorführung wartet auf Animationen; in diesen Pausen geht das Klicken weiter
+  G.on("ev beat after", () => (z() < 0.25 ? tick() : null));
+  G.on("crash", (e) => (boom = e));
+
+  if (mode == "camp") {
+    const m = pick(Campaign.list),
+      { M, opt } = m.make({});
+    G.start({ mode, M, opt: { ...opt, seed: n }, me: m.me || 1, lvl: 1, mis: m.id }).catch(() => {});
+  } else {
+    const small = Gen.list.filter((m) => m.w * m.h < 480),
+      m = z() < 0.5 ? pick(small) : { make: () => Gen.make({ seed: n, size: "small" }) },
+      cos = Object.keys(CO);
+    G.start({
+      ...{ mode, M: m.make(), me: mode == "hot" ? 1 : 1 + int(2), lvl: 1, link: link() },
+      opt: { ...m.opt, seed: n, fog: int(2), wx: 1, drops: 1, wild: int(2), co: [pick(cos), pick(cos)], cp: [8, 8], fund: [900, 900], limit: 8 + 2 * int(4) },
+    }).catch(() => {});
+  }
+
+  /** Ein Feld, auf das jemand klicken würde: ein markiertes, eine Einheit, eine Werft, irgendeines, auch einmal daneben. */
+  const cell = () => {
+    const V = seen(),
+      s = G.sel,
+      x = z();
+    if (!V) return [0, 0];
+    const at = (u) => (u.in == null && u.r * V.W + u.c >= 0 ? [u.r * V.W + u.c] : []),
+      l =
+        s && x < 0.5
+          ? [...(s.go || new Map()).keys(), ...(s.on || new Map()).keys(), ...(s.tg || []).flatMap(at), ...(s.by || []).flatMap(at), ...(s.at || []).map(([c, r]) => r * V.W + c)]
+          : x < 0.8
+            ? V.U.flatMap(at)
+            : x < 0.9
+              ? V.G.flatMap((t, i) => (YARD[t.t] ? [i] : []))
+              : [],
+      i = l.length ? pick(l) : int(V.G.length + V.W);
+    return [i % V.W, Math.floor(i / V.W)];
+  };
+  /** Was in der Einheitentafel an Bord steht und aussteigen könnte. */
+  const rider = () => {
+    const s = G.sel;
+    if (!s || !s.u || s.foe || !G.planning() || G.role() != "M" || s.u.p != G.p) return 0;
+    const l = Plan.riders(G.S, G.l, s.u);
+    return l.length ? G.unload(s.u, pick(l).id) : 0;
+  };
+  /** Fenster zu und wieder auf: derselbe Stand, dieselben Befehle. */
+  const reload = () => {
+    const s = G.save();
+    if (!s) return;
+    const j = plain(s);
+    if (z() < 0.5) G.quit();
+    G.resume(j, link()).catch(() => {});
+    assert.deepEqual(essence(G.S), essence(j.S));
+    assert.deepEqual(plain(G.log), j.log);
+    o.laden++;
+  };
+  const DO = {
+      klick: [14, () => G.click(...cell(), z() < 0.3 ? { touch: 1 } : {})],
+      zeiger: [5, () => (z() < 0.15 ? G.hover(-1, -1) : G.hover(...cell()))],
+      abbrechen: [2, () => G.cancel()],
+      zurueck: [3, () => G.undo()],
+      vor: [2, () => G.redo()],
+      leeren: [0.3, () => G.clear()],
+      naechste: [3, () => G.next(z() < 0.3)],
+      warten: [2, () => G.sel && G.sel.u && G.hold(G.sel.u)],
+      streichen: [1, () => G.sel && G.sel.u && G.drop(G.sel.u)],
+      bauen: [4, () => G.sel && G.sel.site && G.sel.list.length && G.build(pick(G.sel.list))],
+      aussteigen: [4, rider],
+      kommandeur: [2, () => G.power(int(3))],
+      stab: [1.2, () => G.advise(z() < 0.3)],
+      antwort: [2, () => G.planning() && G.S.mis && G.S.mis.ask && G.answer(int(2))],
+      nochmal: [0.8, () => void G.rerun().then((x) => x && o.nochmal++, (e) => (boom = e))],
+      gefahr: [0.5, () => (G.danger = !G.danger)],
+      anhalten: [0.4, () => G.phase == "play" && (G.pause = !G.pause)],
+      vorspulen: [2, () => ((G.pause = false), G.skip(1 + int(2)))],
+      fertig: [1.6, () => G.end()],
+      uebergeben: [4, () => G.phase == "pass" && G.go()],
+      laden: [0.4, reload],
+    },
+    names = Object.keys(DO),
+    total = names.reduce((a, k) => a + DO[k][0], 0);
+  /** Alles, was Oberfläche und Karte nach jedem Griff wissen wollen. */
+  const check = () => {
+    const V = seen();
+    if (!V) return;
+    const m = G.marks(),
+      on = (c, r) => assert.ok(Rules.tile(V, c, r), `Feld ${c},${r} liegt nicht auf der Karte`);
+    for (const a of m.areas) for (const i of a.hex) assert.ok(V.G[i], a.kind + " " + i);
+    for (const l of m.lines) for (const [c, r] of l.path) on(c, r);
+    for (const g of m.ghosts) on(g.c, g.r);
+    if (G.hov) G.look(G.hov.c, G.hov.r);
+    G.look(...cell());
+    G.alerts();
+    if (!G.planning()) return;
+    assert.equal(Sim.check(G.S, G.p, G.l).length, G.l.length, "jeder Befehl der Planung gilt");
+    assert.ok(G.funds() >= 0, "mehr bestellt als bezahlbar");
+    const s = G.sel;
+    // so liest die Einheitentafel die Auswahl
+    if (s && s.u && s.u.p == G.p) assert.ok(s.go && s.tg && !s.foe, "eigene Einheit, aber nur zum Ansehen gewählt");
+    for (const u of G.idle()) assert.ok(!G.orderOf(u) && !G.holds(u));
+    for (const i of [0, 1, 2]) G.risk(i);
+  };
+  /** Aus dem Befehlsprotokoll entsteht dieselbe Partie. */
+  const proof = () => {
+    const S = Sim.clone(G.init);
+    for (const [a, b] of G.log) Sim.step(S, plain({ 1: a, 2: b }));
+    assert.deepEqual(essence(S), essence(G.S), "Protokoll und Stand");
+  };
+  try {
+    for (let k = 0; k < 2600 && G.phase != "over"; k++) {
+      let x = z() * total,
+        j = 0;
+      while ((x -= DO[names[j]][0]) > 0) j++;
+      trail.push(`${names[j]} (${G.phase} R${G.S ? G.S.rd : "-"})`);
+      DO[names[j]][1]();
+      o.griffe++;
+      if (G.encore || G.phase == "play") o.zusehen++;
+      check();
+      if (z() < 0.4) await tick();
+      if (boom) throw boom;
+    }
+    // Wer nicht fertig wurde, hört hier auf; der Stand muss trotzdem stimmen
+    proof();
+    ok(G.S, "am Ende");
+    o.runden = G.log.length;
+    if (G.phase == "over") {
+      o.partien = 1;
+      const S = essence(G.S);
+      G.replay({ init: Sim.clone(G.init), log: plain(G.log), info: G.info }).catch(() => {});
+      for (let i = 0; i < 400 && G.phase != "over"; i++) await tick(), i == 3 && G.finish(), check();
+      assert.deepEqual(essence(G.S), S, "Wiederholung");
+    }
+    G.quit();
+  } catch (e) {
+    e.message = `Spieler ${n}, ${mode}${G.info && G.info.mis ? " " + G.info.mis : ""}: ${e.message}\n   zuletzt: ${trail.slice(-14).join(" · ")}`;
+    e.stack = e.message + "\n" + (e.stack || "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 6).join("\n");
+    throw e;
+  }
+  return o;
+}

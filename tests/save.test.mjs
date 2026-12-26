@@ -5,7 +5,9 @@ import { readFileSync } from "node:fs";
 import { core, rng } from "./lib/core.mjs";
 
 const { Sim, Maps } = core();
-const KEY = { game: "tidewar-save3", prof: "tidewar-prof", net: "tidewar-net" };
+const KEY = { camp: "tidewar-save3-camp", ai: "tidewar-save3-ai", hot: "tidewar-save3-hot", prof: "tidewar-prof", net: "tidewar-net" },
+  OLD = "tidewar-save3", // bis zur Fassung mit einem Platz je Art lag hier die eine laufende Partie
+  KINDS = ["camp", "ai", "hot"];
 const copy = (x) => JSON.parse(JSON.stringify(x));
 
 /** Ersatz für den Speicher des Browsers. room: Platz in Zeichen, shut: verweigert alles (manche privaten Fenster). */
@@ -51,6 +53,7 @@ const state = (gid, at, rd = 1, more = {}) => ({
   at,
   ...more,
 });
+const of = (mode, gid, at, rd) => state(gid, at, rd, { mode });
 const mail = (id, at, rd) => state(id, at, rd, { mode: "net", net: { kind: "letter", id } });
 /** Lässt die Uhr für die Dauer von f um ms vorgehen. */
 function later(ms, f) {
@@ -199,12 +202,15 @@ test("Alles gelöscht: Kein anderes Fenster trägt den Fortschritt wieder ein", 
   A.prof.stat.games = 6;
   A.prof.best.k1 = { rounds: 9, lvl: 2 };
   A.store();
-  A.keep(state("a", 50));
+  for (const k of KINDS) A.keep(of(k, k, 50));
   A.keepNet("aaaaaa", mail("aaaaaa", 50));
   const B = win();
+  assert.deepEqual(KINDS.map((k) => B.game(k)?.gid), KINDS);
+  localStorage.setItem(OLD, JSON.stringify({ gid: "x", at: 5 })); // auch was noch von früher herumliegt
   B.reset();
-  assert.equal(B.game(), null);
+  assert.deepEqual([B.game(), B.last(), ...KINDS.map((k) => B.game(k))], [null, null, null, null, null], "kein Platz bleibt belegt");
   assert.deepEqual(B.nets(), []);
+  assert.deepEqual([...localStorage.M.keys()], [KEY.prof]);
   A.set("sfx", 0.2);
   for (const W of [A, win()]) {
     assert.deepEqual([W.prof.camp.done, W.prof.camp.flags, W.prof.best, W.prof.stat.games], [{}, {}, {}, 0]);
@@ -243,25 +249,25 @@ test("Beendete Partien kommen nicht wieder", () => {
   const A = win(),
     T = Date.now();
   A.keep(state("a", T - 50, 5));
-  A.end("a");
+  A.end("a", "ai");
   assert.equal(A.game(), null);
-  assert.equal(A.peek().gid, "a");
+  assert.equal(A.peek("ai").gid, "a");
   assert.equal(A.keep(state("a", T - 50, 5)), false, "das alte Fenster wird nur noch zugemacht");
   assert.equal(A.game(), null);
   assert.equal(A.keep(state("b", T - 70)), true, "eine andere Partie darf dort liegen, auch eine ältere");
-  A.end("a");
+  A.end("a", "ai");
   assert.equal(A.game().gid, "b", "das Ende einer Partie räumt keine andere weg");
   // Fernpartien
   A.keepNet("aaaaaa", mail("aaaaaa", T - 50, 5));
   A.keepNet("bbbbbb", mail("bbbbbb", T - 50, 6));
-  A.end("aaaaaa", true);
+  A.end("aaaaaa", "net");
   assert.deepEqual(A.nets().map((s) => s.net.id), ["bbbbbb"]);
   assert.equal(A.keepNet("aaaaaa", mail("aaaaaa", T - 50, 5)), false);
   assert.deepEqual(A.peek("aaaaaa").gid, "aaaaaa");
   // Grabsteine verfallen nach 60 Tagen, laufende Partien nie
-  later(59 * 864e5, () => A.end("cccccc", true));
+  later(59 * 864e5, () => A.end("cccccc", "net"));
   assert.deepEqual(Object.keys(raw("net")).sort(), ["aaaaaa", "bbbbbb", "cccccc"]);
-  later(61 * 864e5, () => A.end("dddddd", true));
+  later(61 * 864e5, () => A.end("dddddd", "net"));
   assert.deepEqual(Object.keys(raw("net")).sort(), ["bbbbbb", "cccccc", "dddddd"]);
   assert.equal(A.nets().length, 1);
 });
@@ -291,20 +297,31 @@ test("Beschädigte Spielstände gelten als nicht vorhanden", () => {
       "ohne Angaben": { ...good, info: undefined },
     };
   const A = win();
-  localStorage.setItem(KEY.game, JSON.stringify(good));
-  assert.ok(A.game(), "der heile Stand gilt");
+  localStorage.setItem(KEY.ai, JSON.stringify(good));
+  assert.ok(A.game("ai"), "der heile Stand gilt");
+  // Ein Stand im falschen Platz ist auch beschädigt: Weiter ginge es mit einer Partie anderer Art
+  localStorage.setItem(KEY.hot, JSON.stringify(good));
+  assert.equal(A.game("hot"), null);
+  assert.equal(A.keep(of("hot", "h", Date.now())), true);
+  assert.equal(A.game("hot").gid, "h");
+  A.end("h", "hot");
   for (const [n, v] of Object.entries(spoil)) {
     const s = typeof v == "string" ? v : JSON.stringify(v);
-    localStorage.setItem(KEY.game, s);
-    assert.equal(A.game(), null, n);
+    localStorage.removeItem(KEY.net);
+    localStorage.setItem(KEY.ai, s);
+    assert.deepEqual([A.game("ai"), A.game(), A.last()], [null, null, null], n);
     assert.equal(A.keep(state("neu", Date.now())), true, n + ": neu speichern geht");
+    // Dasselbe unter dem alten Schlüssel: Es stört niemanden und verdrängt keinen heilen Stand
+    localStorage.setItem(OLD, s);
+    assert.equal(A.game("ai").gid, "neu", n + " unter dem alten Schlüssel");
+    localStorage.removeItem(KEY.ai);
     // Dasselbe unter den Fernpartien: Die heile daneben bleibt erreichbar
     if (n == "abgeschnitten") localStorage.setItem(KEY.net, s);
     else localStorage.setItem(KEY.net, `{"xxxxxx":${s},"bbbbbb":${JSON.stringify(mail("bbbbbb", 10, 4))}}`);
     assert.deepEqual(A.nets().map((s) => s.net.id), n == "abgeschnitten" ? [] : ["bbbbbb"], n);
     A.keepNet("cccccc", mail("cccccc", 20));
     assert.ok(A.nets().some((s) => s.net.id == "cccccc"), n);
-    A.end("cccccc", true);
+    A.end("cccccc", "net");
   }
   // Ohne Angaben zur Verbindung ist eine Fernpartie keine
   localStorage.setItem(KEY.net, JSON.stringify({ a: { ...good, net: null }, b: { ...good, net: { kind: "letter" } }, c: 5 }));
@@ -434,9 +451,9 @@ test("Gesperrter, fehlender und voller Speicher: Das Spiel läuft weiter und wei
     assert.ok(A.prof.camp.done.light, "bis zum Schließen gemerkt");
     assert.equal(A.keep(state("a", 5)), false);
     assert.equal(A.keepNet("aaaaaa", mail("aaaaaa", 5)), false);
-    assert.deepEqual([A.game(), A.nets(), A.peek(), A.peek("aaaaaa")], [null, [], null, null]);
-    A.end("a");
-    A.end("aaaaaa", true);
+    assert.deepEqual([A.game(), A.game("ai"), A.last(), A.nets(), A.peek("ai"), A.peek("aaaaaa")], [null, null, null, [], null, null]);
+    A.end("a", "ai");
+    A.end("aaaaaa", "net");
     A.reset();
     assert.deepEqual(A.prof.camp.done, {});
     assert.equal(A.get("music"), 0.5);
@@ -467,5 +484,111 @@ test("Gesperrter, fehlender und voller Speicher: Das Spiel läuft weiter und wei
   D.room = Infinity;
   assert.equal(A.keep(fat), true);
   assert.equal(A.ok, true);
-  assert.deepEqual([...D.M.keys()].sort(), [KEY.prof, KEY.game].sort(), "sonst liegt nichts herum");
+  assert.deepEqual([...D.M.keys()].sort(), [KEY.prof, KEY.ai].sort(), "sonst liegt nichts herum");
+});
+
+test("Jede Art hat ihren Platz: Eine neue Partie verdrängt nur ihresgleichen", () => {
+  plug();
+  const A = win(),
+    T = Date.now(),
+    rounds = (W = A) => KINDS.map((k) => W.game(k)?.S.rd ?? null);
+  assert.equal(A.keep(of("camp", "c", T - 500, 14)), true);
+  assert.equal(A.keep(of("ai", "a", T - 400, 6)), true);
+  assert.equal(A.keep(of("hot", "h", T - 300, 3)), true);
+  assert.deepEqual(rounds(win()), [14, 6, 3], "alle drei liegen nebeneinander");
+  // Ein neues Gefecht: Die Mission bleibt, auch wenn sie viel älter ist
+  assert.equal(A.keep(of("ai", "b", T - 100, 1)), true);
+  assert.deepEqual(rounds(), [14, 1, 3]);
+  // In jedem Platz gewinnt der jüngere Stand, für sich
+  for (const [k, gid] of [["camp", "c"], ["ai", "b"], ["hot", "h"]]) {
+    assert.equal(A.keep(of(k, gid, T - 900, 99)), false, k + ": altes Fenster derselben Partie");
+    assert.equal(A.keep(of(k, "z", T - 900, 99)), false, k + ": altes Fenster mit einer anderen");
+  }
+  assert.deepEqual(rounds(), [14, 1, 3]);
+  // Das Ende einer Partie räumt nur ihren Platz, und sie kommt nicht wieder
+  A.end("c", "camp");
+  assert.deepEqual(rounds(), [null, 1, 3]);
+  assert.deepEqual([A.peek("camp").gid, A.peek("ai").gid], ["c", "b"]);
+  assert.equal(win().keep(of("camp", "c", T - 500, 14)), false, "Grabstein im Platz der Kampagne");
+  assert.equal(A.keep(of("camp", "d", T - 450, 2)), true, "eine andere Mission darf dorthin");
+  A.end("b", "hot"); // gleiche Kennung, falscher Platz: nichts verschwindet
+  assert.deepEqual(rounds(), [2, 1, 3]);
+  assert.equal(A.keep({ ...state("x", T), mode: "demo" }), false, "was keinen Platz hat, wird nicht gespeichert");
+});
+
+test("Die zuletzt gespielte Partie, auch eine Fernpartie", () => {
+  plug();
+  const A = win(),
+    T = Date.now(),
+    last = () => A.last()?.gid ?? null;
+  assert.equal(last(), null);
+  A.keep(of("camp", "c", T - 500, 4));
+  A.keepNet("aaaaaa", mail("aaaaaa", T - 400, 3));
+  assert.equal(last(), "aaaaaa");
+  A.keep(of("ai", "a", T - 300, 2));
+  assert.deepEqual([last(), A.game().gid], ["a", "a"]);
+  A.keepNet("bbbbbb", mail("bbbbbb", T - 200, 3));
+  assert.deepEqual([last(), A.game().gid], ["bbbbbb", "a"], "game() bleibt bei den Partien auf diesem Gerät");
+  // Mit dem Ende der einen ist die nächste dran, bis keine mehr da ist
+  A.end("bbbbbb", "net");
+  assert.equal(last(), "a");
+  A.end("a", "ai");
+  assert.equal(last(), "aaaaaa");
+  // Ein Zeitpunkt aus der Zukunft (Uhr verstellt) drängt sich nicht für immer vor
+  A.keep(of("hot", "h", T + 864e5, 9));
+  assert.equal(last(), "aaaaaa");
+  A.end("aaaaaa", "net");
+  A.end("c", "camp");
+  assert.equal(last(), "h", "aber sie ist noch da");
+  A.end("h", "hot");
+  assert.equal(last(), null);
+});
+
+test("Ein Stand unter dem alten Schlüssel zieht in den Platz seiner Art um", () => {
+  const T = Date.now(),
+    old = (s) => localStorage.setItem(OLD, JSON.stringify(s));
+  for (const k of KINDS) {
+    const D = plug();
+    old(of(k, "alt", T - 5000, 7));
+    const A = win();
+    assert.equal(A.last()?.gid, "alt", k + ": das Titelbild bietet sie an");
+    assert.deepEqual(KINDS.map((q) => A.game(q)?.S.rd ?? null), KINDS.map((q) => (q == k ? 7 : null)), k);
+    assert.deepEqual([...D.M.keys()], [KEY[k]], "umgezogen, nicht verdoppelt");
+    // Danach gelten die üblichen Regeln
+    assert.equal(A.keep(of(k, "alt", T - 6000, 6)), false);
+    assert.equal(A.keep(of(k, "alt", T - 4000, 8)), true);
+    assert.equal(win().game(k).S.rd, 8);
+  }
+  // Ein Fenster mit der alten Fassung ist noch offen und schreibt weiter dorthin
+  plug();
+  const A = win(),
+    rd = () => A.game("ai")?.S.rd ?? null;
+  A.keep(state("a", T - 3000, 5));
+  old(state("a", T - 2000, 6));
+  assert.equal(rd(), 6, "dort ging es weiter");
+  old(state("a", T - 9000, 2));
+  assert.equal(rd(), 6, "ein älterer Stand verdrängt nichts");
+  assert.equal(localStorage.getItem(OLD), null);
+  old(state("a", T - 1000, 7));
+  assert.equal(A.keep(state("a", T - 1500, 6)), false, "auch beim Speichern zählt er schon");
+  assert.equal(rd(), 7);
+  A.keep(of("camp", "c", T - 700, 3));
+  old({ gid: "a", at: T - 500 }); // sein Grabstein: Die Partie ist dort zu Ende gegangen
+  assert.equal(rd(), null);
+  assert.equal(A.keep(state("a", T - 600, 8)), false);
+  assert.equal(A.game("camp").S.rd, 3, "die Mission betrifft das nicht");
+  // Kein Platz für den Umzug: Dann bleibt er liegen, wo er ist, und ist nicht verloren
+  const D = plug();
+  old(state("a", T, 9));
+  const set = D.setItem;
+  D.setItem = (k, v) => {
+    if (k == KEY.ai) throw new DOMException("voll", "QuotaExceededError");
+    set(k, v);
+  };
+  const B = win();
+  assert.equal(B.game("ai"), null);
+  assert.equal(B.ok, false);
+  D.setItem = set;
+  assert.equal(B.game("ai").S.rd, 9);
+  assert.equal(B.ok, true);
 });

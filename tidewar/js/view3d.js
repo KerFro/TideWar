@@ -102,6 +102,7 @@ const Render = (() => {
   function sync(v, p, now) {
     V = v;
     who = p;
+    if (V.fog) Fx.whose(p);
     const ids = new Set();
     for (const u of V.U) {
       ids.add(u.id);

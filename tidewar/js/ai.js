@@ -28,10 +28,12 @@ const AI = (() => {
     kill: 0.22, // Anteil des Einheitenwerts, der erst mit dem Abschuss fällt
     heal: 0.8,
     fix: 0.6,
-    yard: 60, // eigene Fabrik blockieren
+    yard: 60, // eigene Fabrik blockieren …
+    slip: 400, // … und ab so viel Geld ist sie auch keine Zuflucht vor dem Wasser mehr
     block: 60, // gegnerische Fabrik blockieren
     wet: 0.4,
     sink: 1e5, // Felder, auf denen das Wasser die Einheit erwischt: nur, wenn sonst nichts frei ist
+    save: 0, // wem kein trockenes Feld bleibt, den holt ein Transporter: Anteil des Einheitenwerts
     spare: 1, // keine Opfergänge: Wer am Gegenschlag fiele, greift nur an, wenn das Ziel dadurch fällt
     care: 0.5, // Übermacht macht eigene Verluste billiger
     late: 0.1, // Mit jeder Runde zieht das gegnerische HQ stärker …
@@ -71,6 +73,10 @@ const AI = (() => {
     // … und zusätzlich auf Inseln: Über offenes Wasser anzugreifen kostet, Schiffe und weite Geschütze lohnen sich
     sea: { s: 0.5, r: 0.5, X: 0.6, D: 1.5, Y: 1.4, Q: 1.1, A: 1.5, W: 1.3, S: 1.3, F: 1.3 },
     bent: 0.1, // Zuschlag für Einheiten, die der eigene Kommandeur stärkt
+    mast: 1500, // Vorherrschaft: Wert einer Radarstation …
+    hold: 1, // … und welcher Anteil davon, eine eigene zu besetzen, wenn ein Eroberer in der Nähe ist
+    stay: 0, // … und von einer eigenen Fabrik, die sonst nächste Runde fällt
+    dom: { hq: 200, prog: 1 }, // Vorherrschaft: Punkte entscheiden, nicht das gegnerische HQ
     look: 0, // so viele Runden spielt die KI ihre Zugvarianten in Gedanken durch
     forms: [], // Varianten: abweichende Gewichte
   };
@@ -82,13 +88,15 @@ const AI = (() => {
       ...BASE,
       ...{ hq: 9000, prog: 2, starts: [1], cp: 90, loc: 0, mass: 0, swap: 0 },
       ...{ idle: 0.35, noise: 110, blind: 0.5, lapse: 0.5, whim: 0.9, spare: 0 },
+      ...{ mast: 700, hold: 0, dom: null }, // Stationen sind ihr nicht wichtiger als sonst
     },
     {
       ...BASE,
       ...{ hq: 60000, prog: 2, lam: 0.4, storm: 6, starts: [1], cp: 60, want: { V: 0.3, N: 0.5, r: 0.55, U: 1.5 } },
       ...{ noise: 15, blind: 0.08, lapse: 0.05, whim: 0.3 },
+      dom: { hq: 1000, prog: 1.5 },
     },
-    { ...BASE, hq: 4000, prog: 1.5, starts: [1], noise: 20, blind: 0.15, lapse: 0.08 },
+    { ...BASE, hq: 4000, prog: 1.5, starts: [1], noise: 20, blind: 0.08, lapse: 0.08 },
     { ...BASE, look: 4, forms: [{ hq: 4000, prog: 1.5, lam: 0.5 }, { lam: 0.35 }, { lam: 1.4 }] },
   ];
 
@@ -158,7 +166,7 @@ const AI = (() => {
     const g = geo(S.W, S.H),
       N = g.N,
       K = { ...S, fog: 0, U: [...S.U.filter((u) => u.p == p), ...Rules.foes(S, p)] },
-      X = { S, K, p, q: 3 - p, g, N, W, M: S.mp == p, lv: [], cost: {} };
+      X = { S, K, p, q: 3 - p, g, N, W, M: S.mp == p, lv: [], cost: {}, dom: !!S.opt && S.opt.mode == "domination" };
     for (let n = 0; n < 16; n++) X.lv.push(tideAt(S, S.rd + n));
     X.K1 = later(K, 1);
     X.td = [0, 1, 2].map((n) => layer(S, X.lv[n], (e) => TR[e].d));
@@ -733,8 +741,18 @@ const AI = (() => {
   function estate(X, t) {
     let v = (TR[t.t].inc || 0) * X.W.prop;
     if (YARD[t.t]) v += 60;
-    if (t.t == "L") v += X.S.opt && X.S.opt.mode == "domination" ? 700 : X.S.fog ? 80 : 0;
+    if (t.t == "L") v += X.dom ? X.W.mast : X.S.fog ? 80 : 0;
     return t.o == X.q ? v * 1.5 : v;
+  }
+  /** Wie dringend braucht die eigene Station i eine Besatzung? 1 = nächste Runde steht dort sonst ein gegnerischer Eroberer. */
+  function peril(X, i) {
+    let a = X.S.fog ? 0.15 : 0;
+    for (const e of X.en) {
+      if (e.p != X.q || !(e.d.cap || e.d.carry) || !e.d.mv) continue;
+      const n = far(X.g, e.i, i) / (e.d.mv + (e.d.carry ? 1 : 0));
+      a = Math.max(a, (n <= 1 ? 1 : n <= 2 ? 0.5 : n <= 3 ? 0.2 : 0) * (e.d.cap ? 1 : 0.6));
+    }
+    return a;
   }
   /** Verteilt eroberbare Gebäude: nacheinander immer die lohnendste Paarung, auch mehrere je Einheit. */
   function claims(X, caps) {
@@ -742,10 +760,15 @@ const AI = (() => {
       lg = -Math.log(W.gam),
       L = [];
     S.G.forEach((t, i) => {
-      if (!"cFAL".includes(t.t) || t.o == X.p) return;
+      if (!"cFAL".includes(t.t)) return;
+      // Eigene Stationen und, für den Stab, Fabriken: Wert der Besatzung, und wie eilig sie gebraucht wird
+      const mine = t.o == X.p,
+        rush = mine && ((X.dom && t.t == "L") || (W.stay && t.t == "F")) ? peril(X, i) : 0,
+        v = !mine ? estate(X, t) : t.t == "L" ? estate(X, t) * W.hold * rush : rush == 1 ? estate(X, t) * W.stay : 0;
+      if (!v) return;
       const val = new Float32Array(X.N);
       val[i] = 1;
-      L.push({ i, v: estate(X, t), F: flows(X, UN.T, 3, val, lg), own: -1, at: Infinity });
+      L.push({ i, v, F: flows(X, UN.T, 3, val, lg), own: -1, at: Infinity, mine, rush });
     });
     X.prize = L;
     if (X.hqF >= 0) {
@@ -1070,7 +1093,8 @@ const AI = (() => {
           }
           let a = Infinity;
           for (const f of z.F) a = Math.min(a, turns(X, f, h, u.m4));
-          let w = z.v * (z.hq && u.home ? u.home / X.zeal : 1) * Math.exp(-lg * a);
+          // In eine eigene Station kommt man nicht rechtzeitig zurück, wenn der Eroberer schon davorsteht
+          let w = z.v * (z.hq && u.home ? u.home / X.zeal : z.mine ? 1 - z.rush : 1) * Math.exp(-lg * a);
           if (z.own !== u.id) w -= z.at < 90 ? z.v * Math.exp(-lg * Math.max(0, z.at - 1)) : 0;
           if (w > b) b = w;
         }
@@ -1090,6 +1114,7 @@ const AI = (() => {
       // Eigene Bauplätze frei halten, gegnerische besetzen
       if (YARD[t.t] && t.o == p) s -= W.yard * (1 + Math.min(3, X.cash / 600));
       if (YARD[t.t] && t.o == q && !d.cap) s += W.block * X.zeal;
+      if (!d.cap && d.land && t.o == p) for (const z of prize) if (z.mine && z.i == h) s += z.v; // Besatzung: Wer dort steht, hält sie
       // Wasser: nie im auflaufenden Watt stehen
       if (u.wade && (X.wet[1][h] || X.wet[2][h])) {
         let dry = 9;
@@ -1105,6 +1130,7 @@ const AI = (() => {
     }
 
     // ---- Kandidaten ----
+    const mine = (i) => i >= 0 && YARD[S.G[i].t] && S.G[i].o == p; // eigene Werft
     let cnt = 0;
     for (const u of my) {
       const R = Rules.reach(K, u.u),
@@ -1143,9 +1169,11 @@ const AI = (() => {
       }
       u.cand = cand;
       u.tail = tail;
-      // Nie im falschen Wasser enden, solange es anders geht
-      u.trap = cand.map((h, c) => drown(X, u, h, tail[c]));
+      // Nie im falschen Wasser enden, solange es anders geht – und ebenso wenig auf der eigenen Werft, wenn dort gebaut werden könnte
+      u.trap = cand.map((h, c) => (X.cash >= W.slip && (mine(h) || mine(tail[c])) ? 2 : drown(X, u, h, tail[c])));
       const least = Math.min(...u.trap);
+      // Kein trockenes Feld frei: Dann rettet nur noch ein Transporter
+      u.sunk = W.save > 0 && u.wade && !cand.some((h, c) => !u.trap[c] && (!c || !grid[h]));
       if (least) u.trap = u.trap.map((t) => (t > least ? t : 0));
       u.stat = cand.map((h, c) => value(u, h) - (u.trap[c] * W.sink) / 2);
       u.lam = cand.map((h) => (W.loc ? Math.min(1.8, Math.max(0.15, odds(h) ** -W.loc)) : 1));
@@ -1736,12 +1764,12 @@ const AI = (() => {
           if (bj < 0) continue;
           // Wer sonst nie hinüberkommt, bleibt auch länger an Bord. Gleiche Einheiten haben gleiche Ziele
           let F = null;
-          if (u.cut) {
+          if (u.cut || u.sunk) {
             const key = v.k + u.k;
             if (!charts.has(key)) charts.set(key, course(v, u));
             F = charts.get(key);
           }
-          load.push({ u, walk: walk(u), path: [...Rules.way(K, u.R, bj), [bi % S.W, (bi / S.W) | 0]], from: u.i, F });
+          load.push({ u, walk: u.sunk ? Math.min(walk(u), at(u, u.i)) - X.W.save * u.c : walk(u), path: [...Rules.way(K, u.R, bj), [bi % S.W, (bi / S.W) | 0]], from: u.i, F });
         }
       if (!load.length) continue;
       let best = null,
@@ -1952,7 +1980,22 @@ const AI = (() => {
     // Wie viel vom Gegner erreicht eine Landeinheit vom Bauplatz aus selbst? Auf Inseln wenig: Dann lohnen sich Schiffe,
     // Flugzeuge und Transporter
     const part = {},
+      // Abstand jedes Feldes zu dem Wasser, das ein Schiff vom Hafen s aus bei Flut erreicht
+      shore = (s) => {
+        if (!part[s.i]) {
+          const val = new Float32Array(X.N);
+          val[s.i] = 1;
+          const { D } = flow(X, "sea", 5, 1, val, lg);
+          part[s.i] = spread(X, (i) => D[i] < FAR);
+        }
+        return part[s.i];
+      },
       share = (d, s) => {
+        // Ein Schiff, das von diesem Hafen aus niemanden erreicht, ist nichts wert. Im Nebel genügt gegnerisches Ufer
+        if (d.sea) {
+          const near = (i) => shore(s)[i] <= Math.max(1, d.r);
+          return en.some((e) => e.p && d.at[e.cl] && near(e.i)) || (S.fog && S.G.some((t, i) => t.o == q && near(i))) ? 1 : 0;
+        }
         if (!d.land || !d.mv || X.hqF < 0 || S.mis || !W.ferry) return 1;
         const key = d.mc + d.mv + "," + s.i;
         if (part[key] == null) {
@@ -1989,7 +2032,7 @@ const AI = (() => {
         have = some(k) + (got[k] || 0),
         t = Math.max(0, s.near - d.r - 1) / (d.mv * (d.mc == "wheel" || d.mc == "track" ? 1.4 : 1)),
         late = Math.exp(-lg * 0.8 * t);
-      let v = ((might[k] || 0) * taste[k] * late * (s.isle ? W.sea[k] ?? 1 : 1) * (0.2 + 0.8 * share(d, s))) / (1 + (4 * have) / army),
+      let v = ((might[k] || 0) * taste[k] * late * (s.isle ? W.sea[k] ?? 1 : 1) * (d.sea ? share(d, s) : 0.2 + 0.8 * share(d, s))) / (1 + (4 * have) / army),
         z = null;
       if (d.cap) {
         let b = 0;
@@ -2031,7 +2074,7 @@ const AI = (() => {
       }
       if (d.fix) v += (hurt * 0.5) / (1 + have / 60);
       if (d.spot) v += (guns * 0.12) / (1 + have / 40);
-      if (d.pio && wet.length) v += (400 * late) / (1 + have / 70);
+      if (d.pio && (d.sea ? wet.some((t) => shore(s)[t.r * S.W + t.c] <= 1) : wet.length)) v += (400 * late) / (1 + have / 70);
       if (k == "V") v += (wings * 0.15) / (1 + have / 300);
       return [v * bents[k], z];
     };
@@ -2248,6 +2291,7 @@ const AI = (() => {
     const { S, K, p, q } = X,
       Z = Sim.clone({ ...S, U: K.U, G: S.G, fog: 0, mis: null, hist: [], stat: S.stat });
     Z.rng = Hex.hash("gedanken", S.seed, S.rd);
+    if (S.rd < Z.opt.lev - 2) Z.opt.lev = 0; // Der Leviathan kündigt sich erst zwei Runden vorher an
     Z.fund[q] = 150 + (S.mp == q ? X.incF : 0);
     Z.cp[q] = 0;
     Z.co = [0, null, null];
@@ -2273,6 +2317,11 @@ const AI = (() => {
     }
     v += (Rules.income(S, p) - Rules.income(S, 3 - p)) * W.prop * 0.7;
     v += S.fund[p] * 0.7 - S.fund[3 - p] * 0.7;
+    if (S.opt.mode == "domination") {
+      let n = 0;
+      for (const t of S.G) if (t.t == "L" && t.o) n += t.o == p ? 1 : -1;
+      v += n * W.mast * 0.7 + ((S.vp[p] - S.vp[3 - p]) * W.mast) / 6;
+    }
     if (S.siege[3 - p]) v += 700;
     if (S.siege[p]) v -= 700;
     return v;
@@ -2317,7 +2366,8 @@ const AI = (() => {
     if (S.over) return [];
     // Ab hier zählt nur, was p kennt. Sonst verriete schon die Vorschau eines Überläufers, was nur er sehen kann.
     S = Rules.known(S, p);
-    const W = { ...(LV[lvl] || LV[3]), ...(o.w || {}) },
+    const V = LV[lvl] || LV[3],
+      W = { ...V, ...(S.opt.mode == "domination" ? V.dom : {}), ...(o.w || {}) },
       free = new Set(S.U.filter((u) => u.p == p && !(o.by && o.by.has(u.id))).map((u) => u.id)),
       // Lagebild mit eingeplantem Kommandeursbefehl q. Wer erst durch ihn dazukommt, nimmt noch keine Befehle an.
       ahead = (q, w = W) => {

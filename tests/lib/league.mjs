@@ -132,13 +132,14 @@ function worth(S, p, o, P) {
  * so vielten Plan ganz prüfen (gleiche Eingabe, Generator, verborgene Gegner). Liefert { rd, plans, bad: [Meldungen],
  * drown: Lebenspunkte, die eigene Landeinheiten im Wasser verloren, fleet: … und die, die alle zusammen hatten,
  * wet: [Meldungen] vermeidbar vom Wasser erwischt, saved: rechtzeitig weggezogen, stuck: ohne Ausweg,
- * vain: [Meldungen] Opfergänge ab Stufe 2, shots: Angriffe ab Stufe 2 }.
+ * vain: [Meldungen] Opfergänge ab Stufe 2, shots: Angriffe ab Stufe 2,
+ * rich: Zugrunden ab Stufe 2, in denen mindestens 400 übrig bleiben, jam: [Meldungen] … weil auf jeder Fabrik die Leute stehen }.
  */
 export function audit(j) {
-  const { AI, Sim, Rules, UN } = kern(),
+  const { AI, Plan, Sim, Rules, UN } = kern(),
     { M, opt } = board(j.map),
     S = Sim.create(M, { ...opt, seed: j.seed, fog: j.fog, wild: j.wild, co: j.co || [null, null], ...(j.opt || {}) }),
-    out = { rd: 0, plans: 0, bad: [], drown: 0, fleet: 0, wet: [], saved: 0, stuck: 0, vain: [], shots: 0 },
+    out = { rd: 0, plans: 0, bad: [], drown: 0, fleet: 0, wet: [], saved: 0, stuck: 0, vain: [], shots: 0, rich: 0, jam: [] },
     same = (a, b) => JSON.stringify(a) == JSON.stringify(b),
     fail = (p, t, l = out.bad) =>
       l.push(`${typeof j.map == "object" ? j.map.biome : j.map} Saat ${j.seed} Runde ${S.rd} Seite ${p} Stufe ${j.who[p - 1]}: ${t}`),
@@ -153,7 +154,8 @@ export function audit(j) {
       if (!same(Sim.check(S, p, O), O)) fail(p, "ungültige Befehle");
       const seen = new Set(Rules.foes(S, p).map((u) => u.id));
       for (const q of O) if (q.t == "a" && !seen.has(q.e)) fail(p, "greift an, was es nicht sieht");
-      const all = [...ends(S, p, O).end.values()].flat();
+      const { end } = ends(S, p, O),
+        all = [...end.values()].flat();
       if (new Set(all).size < all.length) fail(p, "zwei Einheiten auf demselben Feld");
       const W = caught(S, p, O),
         hit = new Set(W.map((x) => x.u.id));
@@ -163,6 +165,13 @@ export function audit(j) {
         else out.stuck++;
       }
       if (S.mp == p) out.saved += caught(S, p, []).filter((x) => !hit.has(x.u.id)).length;
+      if (lvl > 1 && S.mp == p && Plan.funds(S, p, O) >= 400) {
+        const yards = S.G.flatMap((t, i) => (t.t == "F" && t.o == p ? [i] : [])),
+          on = new Map([...end].flatMap(([u, l]) => l.map((i) => [i, u])));
+        out.rich++;
+        if (yards.length && yards.every((i) => on.has(i)) && !O.some((q) => q.t == "b" && yards.includes(q.r * S.W + q.c)))
+          fail(p, `${Plan.funds(S, p, O)} übrig, auf der Fabrik steht ${yards.map((i) => name(on.get(i)))}`, out.jam);
+      }
       if (lvl > 1) {
         out.shots += O.filter((q) => q.t == "a").length;
         for (const x of vain(S, p, O)) fail(p, `${name(x.a)} opfert sich an ${name(x.d)} für ${x.f.n}`, out.vain);
@@ -181,6 +190,28 @@ export function audit(j) {
     for (const e of Sim.step(S, o)) if (e.e == "hit" && e.why == "flood" && land.has(e.id)) out.drown += e.n;
   }
   out.rd = S.rd;
+  return out;
+}
+/**
+ * Weiß der Admiral, wann der Leviathan kommt, bevor das Spiel es sagt? Spielt bis kurz davor und plant dann zweimal: mit der
+ * wahren Runde und mit einer viel späteren. Liefert { n: Paare, bad: [Meldungen] }.
+ */
+export function lurk(j) {
+  const { AI, Sim } = kern(),
+    { M, opt } = board(j.map),
+    S = Sim.create(M, { ...opt, seed: j.seed, wild: 1, co: j.co }),
+    out = { n: 0, bad: [] };
+  if (!S.opt.lev) return out;
+  while (!S.over && S.rd < S.opt.lev - 2) {
+    if (S.rd >= S.opt.lev - 4)
+      for (const p of [1, 2]) {
+        const V = Sim.clone(S);
+        V.opt.lev += 12;
+        out.n++;
+        if (JSON.stringify(AI.plan(S, p, 4)) != JSON.stringify(AI.plan(V, p, 4))) out.bad.push(`${j.map} Saat ${j.seed} Runde ${S.rd} Seite ${p}`);
+      }
+    Sim.step(S, { 1: AI.plan(S, 1, 2), 2: AI.plan(S, 2, 2) });
+  }
   return out;
 }
 /** Was p nach dem Plan O erwartet: V = Vorschau samt eigenem Befehl, end = Einheit → Felder, auf denen sie dann steht. */
@@ -204,7 +235,7 @@ function ends(S, p, O) {
  * call: Ohne den eigenen Gezeitenbefehl bliebe u verschont oder käme noch weg.
  */
 export function caught(S, p, O) {
-  const { Rules, UN } = kern(),
+  const { Rules, UN, YARD } = kern(),
     { V, end } = ends(S, p, O),
     old = Rules.known(S, p),
     power = O.some((q) => q.t == "p"),
@@ -223,7 +254,8 @@ export function caught(S, p, O) {
     dry = (T, u) => {
       const R = Rules.reach(T, u);
       return T.G.findIndex((_, i) => {
-        if (R.P[i] < 0) return false;
+        // Die eigene Werft ist kein Ausweg, solange dort gebaut werden könnte
+        if (R.P[i] < 0 || (S.fund[p] >= 400 && YARD[S.G[i].t] && S.G[i].o == p)) return false;
         const l = Rules.tail(T, u, Rules.way(T, R, i));
         return l.every((j) => (!on.has(j) || on.get(j) === u.id) && Rules.stand(T, u, j)) && !wet(T, u, l);
       });
@@ -250,7 +282,7 @@ export function vain(S, p, O) {
 }
 /** Derselbe Stand, wie Seite p ihn sieht, aber mit anderem Verborgenen: Gegner im Nebel fort, Kasse und Zufall anders. */
 export function veil(S, p) {
-  const { Sim, Rules } = kern(),
+  const { Sim, Rules, UN } = kern(),
     q = 3 - p,
     seen = new Set(Rules.foes(S, p).map((u) => u.id)),
     V = Sim.clone(S);
@@ -259,6 +291,13 @@ export function veil(S, p) {
   V.cp[q] = 0;
   V.rng = (V.rng ^ 0x5a5a5a5a) >>> 0;
   V.nid += 1000;
+  // Volle Transporter des Gegners sind hier schon leer (ihre Ladung sieht niemand), leere bekommen welche
+  for (const v of [...V.U]) {
+    const c = v.p == q && v.in == null && UN[v.k].carry;
+    if (c && !S.U.some((u) => u.in === v.id)) for (let i = 0; i < c.n; i++) V.U.push(Sim.unit(V, { k: "T", p: q, c: -1, r: -1, in: v.id }));
+  }
+  // Wann der Leviathan kommt, sagt das Spiel erst zwei Runden vorher
+  if (V.opt.lev && V.rd < V.opt.lev - 2) V.opt.lev += 2;
   if (V.stat) V.stat[q] = Object.fromEntries(Object.keys(V.stat[q]).map((k) => [k, 0]));
   return V;
 }

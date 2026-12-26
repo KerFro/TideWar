@@ -129,7 +129,7 @@ const Sim = (() => {
     if (!q || !CO[S.co[p]]) return S;
     const V = {
         ...S,
-        U: Rules.known(S, p).U.map((u) => ({ ...u })),
+        U: Rules.known(S, p).U.filter((u) => u.in == null || u.p == p).map((u) => ({ ...u })), // fremde Fracht sieht p nicht
         fund: [...S.fund],
         cp: [...S.cp],
         rev: [...S.rev],
@@ -141,6 +141,7 @@ const Sim = (() => {
     power(X, p, q);
     bury(X);
     V.rev = S.rev;
+    V.fund = [...S.fund]; // Beute gibt es erst nach der Runde
     touch(V);
     return V;
   }

@@ -38,11 +38,13 @@ const both = (name, f) => {
 };
 
 /** Drückt alle 110 ms, bis die Partie in der Planung der Runde rd steht, und danach noch n-mal. Wartet nie auf die Seite:
-    Hängt sie kurz, kommen die Drücke trotzdem im Takt an, wie bei einer echten Hand. */
+    Hängt sie kurz, kommen die Drücke trotzdem im Takt an, wie bei einer echten Hand. Stockt dagegen dieser Test, weil der
+    Rechner voll ist, trägt der nächste Druck höchstens die Zeit 200 ms nach dem vorigen: Es bleibt eine schnelle Hand. */
 async function hurry(P, press, rd, n = 7) {
   const l = [];
-  for (let i = 0, more = 0; i < 200 && more < n; i++) {
-    l.push(press(), P.eval(`Game.phase == "plan" && Game.S.rd == ${rd}`).then((v) => v && more++));
+  for (let i = 0, more = 0, t = 1e12; i < 200 && more < n; i++) {
+    t = Math.min(Date.now() / 1000, t + 0.2);
+    l.push(press({ timestamp: t }), P.eval(`Game.phase == "plan" && Game.S.rd == ${rd}`).then((v) => v && more++));
     await sleep(110);
   }
   await Promise.all(l);
@@ -269,7 +271,7 @@ describe("Eingaben", { concurrency: 4 }, () => {
     for (let i = 0; i < 25; i++) await sleep(35), await space({ autoRepeat: true });
     await P.page.up(" ");
     assert.equal(await P.eval("skips_"), 1, "festgehalten überspringt sie ein Ereignis");
-    await hurry(P, () => P.page.key(" "), 2);
+    await hurry(P, (o) => P.page.key(" ", "", o), 2);
     assert.equal(await P.eval(NOW), "plan 2", "wer weitertippt, schließt die neue Runde nicht ab");
     await sleep(420);
     await Promise.all([P.page.key(" "), sleep(90).then(() => P.page.key(" "))]);
@@ -320,7 +322,7 @@ describe("Eingaben", { concurrency: 4 }, () => {
       await P.eval(`Game.advise(1); Game.end(); 0`);
       await P.until(`Game.phase == "play" && document.querySelector('[data-a="skipall"]')`, 8000);
       const at = await middle(P, '[data-a="skipall"]');
-      await hurry(P, () => hit(...at), 2);
+      await hurry(P, (o) => hit(...at, o), 2);
       assert.equal(await P.eval(`document.elementFromPoint(${at}).closest("button")?.dataset.a`), "end", "dort liegt jetzt Commit");
       assert.equal(await P.eval(NOW), "plan 2", "schnelle Klicks auf Skip schließen die neue Runde nicht ab");
       await sleep(420);
@@ -464,20 +466,21 @@ describe("Eingaben", { concurrency: 4 }, () => {
     const b = await P.eval(MID);
     assert.ok(b[0] > a[0] && b[1] < a[1], `Karte folgt dem Finger (Bildmitte ${a} → ${b})`);
 
-    // Wischen gibt Schwung, außer das System wünscht weniger Bewegung
+    // Wischen gibt Schwung, außer das System wünscht weniger Bewegung. Alle 16 ms ein Stück und nicht jedes Bild eines: Sonst
+    // wischte derselbe Finger am schnellen Bildschirm zweimal so schnell. Gemessen an einem Feld, das im Bild bleibt.
     const glide = async () => {
       await P.eval(`View.cam.to(14, 8, { ms: 0 }); 0`);
       await still(P);
       return P.eval(`(async () => {
-        const cv = document.querySelector("${more ? "#c2" : "#c"}"), next = () => new Promise(requestAnimationFrame),
+        const cv = document.querySelector("${more ? "#c2" : "#c"}"), next = (ms = 16) => new Promise((ok) => setTimeout(ok, ms)), at = () => View.project(17, 8),
           go = (t, i) => cv.dispatchEvent(new PointerEvent("pointer" + t, { pointerId: 21, pointerType: "touch", clientX: 290 - i * 15, clientY: 380, bubbles: true, button: 0 }));
         go("down", 0);
         for (let i = 1; i < 9; i++) await next(), go("move", i);
         go("up", 8);
         await next();
-        const a = View.project(14, 8);
-        await new Promise((ok) => setTimeout(ok, 350));
-        const b = View.project(14, 8);
+        const a = at();
+        await next(350);
+        const b = at();
         return Math.hypot(a[0] - b[0], a[1] - b[1]);
       })()`);
     };
@@ -524,20 +527,24 @@ describe("Eingaben", { concurrency: 4 }, () => {
     assert.equal(await P.eval(`!!Game.hov`), false, "nach dem Loslassen ist die Anzeige weg");
   });
 
-  scene("Gamepad: Cursor, Auswahl, Menü, Zoom, Runde beenden", {}, async (P) => {
+  /** Ein Gamepad, das der Test in der Hand hält: pad_.axes und push_(knopf, wert). Liefert hit(knopf), einmal drücken. */
+  async function gamepad(P) {
     await P.page.before(`(() => {
       const g = { connected: true, mapping: "standard", axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
       window.pad_ = g;
       navigator.getGamepads = () => [g];
       window.push_ = (i, v = 1) => { g.buttons[i] = { pressed: !!v, value: v } };
     })()`);
-    await start(P);
-    const hit = async (i) => {
+    return async (i) => {
       await P.eval(`push_(${i}); 0`);
       await frames(P);
       await P.eval(`push_(${i}, 0); 0`);
       await frames(P);
     };
+  }
+  scene("Gamepad: Cursor, Auswahl, Menü, Zoom, Runde beenden", {}, async (P) => {
+    const hit = await gamepad(P);
+    await start(P);
     const u = await P.eval(MOVER);
     await P.eval(`Game.hover(${u.c}, ${u.r}); 0`);
     await hit(0);
@@ -596,5 +603,46 @@ describe("Eingaben", { concurrency: 4 }, () => {
     await sleep(420);
     await hit(3);
     await P.until(`Game.phase != "plan"`, 3000);
+  });
+
+  scene("Gamepad: Auch bauen und die Leiste bedienen geht ohne Maus", {}, async (P) => {
+    const hit = await gamepad(P);
+    await start(P);
+    const at = () => P.eval(`(() => { const e = document.activeElement; return document.getElementById("hud").contains(e) ? e.dataset.a || e.tagName + "." + e.className : "" })()`),
+      built = () => P.eval(`Game.l.filter((q) => q.t == "b").map((q) => q.k).join()`),
+      yard = await P.eval(`(() => { const t = Plan.sites(Game.S, Game.p, Game.l)[0]; Game.hover(t.c, t.r); return [t.c, t.r] })()`);
+    // A auf der Werft öffnet die Bauliste, und das Steuerkreuz wandert gleich darin
+    await hit(0);
+    assert.ok(await P.eval(`!!Game.sel && !!Game.sel.site`), "A öffnet die Bauliste");
+    await P.until(`!!document.activeElement.dataset.a`, 3000);
+    assert.match(await at(), /^build:/, "der Fokus steht auf der ersten Einheit");
+    const first = await at();
+    await hit(13);
+    const k = await at();
+    assert.ok(/^build:/.test(k) && k != first, "das Steuerkreuz geht weiter: " + k);
+    await hit(0);
+    assert.equal(await built(), k.slice(6), "A bestellt genau diese Einheit");
+    await hit(1);
+    assert.deepEqual([await at(), await P.eval("!!Game.sel")], ["", false], "B verlässt die Liste");
+    assert.equal(await built(), k.slice(6), "und die Bestellung bleibt");
+    // Danach gehört das Steuerkreuz wieder der Karte
+    await P.eval(`Game.hover(9, 7); 0`);
+    await hit(15);
+    assert.deepEqual(await P.eval(`[Game.hov.c, Game.hov.r]`), [10, 7]);
+    // Der gedrückte rechte Stick führt in die Oberfläche: jeden Knopf der Leiste erreichen, einen davon drücken
+    await hit(11);
+    const seen = new Set([await at()]);
+    for (let i = 0; i < 24; i++) await hit(13), seen.add(await at());
+    assert.ok(!seen.has(""), "der Fokus bleibt in der Oberfläche: " + [...seen]);
+    for (const a of ["danger", "log", "menu"]) assert.ok([...seen].includes(a), `${a} ist zu erreichen: ` + [...seen]);
+    for (let i = 0; i < 40 && (await at()) != "danger"; i++) await hit(13);
+    await hit(0);
+    assert.equal(await P.eval("Game.danger"), true, "A drückt den Knopf mit dem Fokus");
+    await hit(1);
+    assert.equal(await at(), "");
+    await P.eval(`Game.hover(9, 7); 0`);
+    await hit(15);
+    assert.deepEqual(await P.eval(`[Game.hov.c, Game.hov.r]`), [10, 7], "B gibt das Steuerkreuz der Karte zurück");
+    assert.ok(yard);
   });
 });

@@ -23,6 +23,7 @@ können. Gewonnen hat, wer das Hauptquartier nimmt oder als Letzter steht.
 - **Zu zweit an einem Gerät**, auch mit Nebel des Krieges
 - **Fernpartie per Brief**: Jede Runde wird ein kurzer Text, den man sich per Messenger schickt. Dafür braucht es keinen
   Server, es läuft also auch auf GitHub Pages
+- Kampagne, Gefecht und Zweierpartie merken sich je einen eigenen Spielstand, Fernpartien laufen beliebig viele nebeneinander
 - Fünf Landschaften, Wetter, Tag und Nacht, Ruinen, Nachschubkisten und etwas, das unter der Bucht wohnt
 
 ## Bedienung
@@ -78,8 +79,8 @@ Kampagne von der ersten bis zur letzten Mission durch. Bildschirmfotos ohne Hand
 `node tests/shot.mjs bild.png --query "quick=k1"`.
 
 Zum Ausprobieren im Browser: `index.html?quick=k1` springt sofort ins Gefecht (`&lvl=4` gegen den stärksten Gegner,
-`&mode=hot` zu zweit), `?mission=light` in eine Mission, `?film` zeigt den Vorspann, `?view=2d` und `?gfx=low|mid|high` legen die Darstellung fest,
-`?mute` schaltet den Ton ab.
+`&mode=hot` zu zweit), `?mission=light` in eine Mission, `?film` zeigt den Vorspann, `?view=2d` und `?gfx=low|mid|high` legen
+die Darstellung fest, `?mute` schaltet den Ton ab.
 
 ## Zusammen entwickeln
 1. Pro Änderung ein eigener Branch: `git checkout -b neue-einheit`

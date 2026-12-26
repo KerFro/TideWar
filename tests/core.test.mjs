@@ -496,6 +496,25 @@ test("Transport: einsteigen, fahren und ausladen in einer Runde", () => {
   o = Plan.add(S2, 1, o, { t: "u", u: c2.id, id: k2.id, c: 8, r: 1 });
   assert.equal(Plan.drop(S2, 1, o, c2.id).some((q) => q.t == "u"), false);
 });
+test("Transport: Ein gestrandetes Schiff wartet auf Befehle, solange seine Ladung aussteigen kann", () => {
+  const S = board(["............", "....=.......", "............"], { tide: 1, tides: { intro: [], loop: [[-1, 2], [0, 2]] } }),
+    c = add(S, "C", 1, 4, 1),
+    k = add(S, "K", 1, -1, -1, { in: c.id });
+  add(S, "T", 2, 11, 2);
+  Rules.touch(S);
+  assert.ok(Rules.aground(S, get(S, c)));
+  const ids = (l) => Plan.idle(S, 1, l).map((u) => u.id);
+  assert.deepEqual(ids([]), [c.id]);
+  assert.deepEqual(ids([{ t: "u", u: c.id, id: k.id, c: 5, r: 1 }]), [], "ist die Ladung versorgt, wartet niemand mehr");
+  S.U.splice(S.U.findIndex((u) => u.id == k.id), 1);
+  Rules.touch(S);
+  assert.deepEqual(ids([]), [], "leer kann es ohnehin nichts tun");
+  // Ebenso an Land: Wer ausladen soll, hat seinen Befehl, auch ohne zu fahren
+  const g = add(S, "G", 1, 8, 1),
+    t = add(S, "T", 1, -1, -1, { in: g.id });
+  assert.deepEqual(ids([]), [g.id]);
+  assert.deepEqual(ids([{ t: "u", u: g.id, id: t.id, c: 9, r: 1 }]), []);
+});
 test("Transport: Ladung geht mit dem Transporter unter", () => {
   const S = board(["....~~~~....", "............"]);
   const c = add(S, "C", 1, 4, 0, { hp: 1 }),
@@ -992,6 +1011,38 @@ test("Was erst ein Überläufer sähe, verrät die Vorschau nicht", () => {
   // Wirklich gegeben, öffnet der Befehl uns seine Augen
   Sim.step(S, { 1: [DEFECT], 2: [] });
   assert.ok(Rules.foes(S, 1).some((u) => u.id === t.id));
+});
+test("Die Vorschau verrät weder, was ein Überläufer geladen hat, noch was in der Kasse des Gegners liegt", () => {
+  const S = quiet(1),
+    g = add(S, "G", 2, 5, 3, { hp: 4 }),
+    t = add(S, "T", 2, -1, -1, { in: g.id }),
+    a = add(S, "K", 1, 6, 3);
+  add(S, "K", 2, 0, 0);
+  const own = add(S, "G", 1, 9, 5),
+    r = add(S, "T", 1, -1, -1, { in: own.id });
+  Rules.touch(S);
+  const V = Sim.preview(S, 1, [DEFECT]);
+  assert.equal(V.U.find((u) => u.id === g.id).p, 1);
+  assert.equal(V.U.find((u) => u.id === t.id), undefined, "wer darin sitzt, weiß man erst hinterher");
+  assert.equal(V.U.find((u) => u.id === r.id).in, own.id, "die eigene Fracht bleibt bekannt");
+  assert.deepEqual(Sim.preview(S, 1, [DEFECT]).U.length, V.U.length);
+  Sim.step(S, { 1: [DEFECT], 2: [] });
+  assert.equal(get(S, t).p, 1, "wirklich gegeben, wechselt auch die Fracht die Seite");
+  assert.ok(get(S, a));
+  // Black Ledger: Ob dort etwas zu holen ist, darf die Planung nicht wissen
+  const B = quiet(1),
+    i = CO.nyx.pw.findIndex((w) => w.fx.some((f) => f.t == "steal"));
+  assert.ok(i >= 0);
+  add(B, "K", 1, 6, 3), add(B, "K", 2, 0, 0);
+  for (const foe of [0, 5000]) {
+    B.fund = [0, 700, foe];
+    Rules.touch(B);
+    const W = Sim.preview(B, 1, [{ t: "p", i }]);
+    assert.equal(W.fund[1], 700);
+    assert.equal(Plan.funds(B, 1, [{ t: "p", i }]), 700, "auch nicht über den Rest in der eigenen Kasse");
+  }
+  Sim.step(B, { 1: [{ t: "p", i }], 2: [] });
+  assert.ok(B.fund[1] > 700, "geholt wird trotzdem etwas");
 });
 test("Blackout: Wer deshalb nicht schießt, meldet auch das", () => {
   const S = quiet(1),

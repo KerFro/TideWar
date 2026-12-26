@@ -69,7 +69,8 @@ const UI = (() => {
       if (n) n.scrollTop = top;
     }
     if (a) {
-      const n = el.querySelector(`[data-a="${a}"]`);
+      // Gibt es den Knopf nicht mehr, bleibt der Fokus in der Tafel: Sonst schlösse die nächste Leertaste die Runde ab
+      const n = el.querySelector(`[data-a="${a}"]:not(:disabled)`) || (el != E.act && el.querySelector("button:not(:disabled)"));
       if (n) n.focus({ preventScroll: true });
     }
     return true;
@@ -397,7 +398,7 @@ const UI = (() => {
       const goal = num(S.opt.goal),
         bar = (q) => `<i class="h-b${q}" style="--v:${min(1, S.vp[q] / S.opt.goal)}"></i>`;
       s +=
-        `<div class="h-race slate" tabindex="0" data-tip="Domination|Radar stations score for their owner every round. First to ${goal} wins.">` +
+        `<div class="h-race slate" tabindex="0" data-tip="Domination|Radar stations score for their owner each time both sides have moved. First to ${goal} wins.">` +
         `<b class="num">${S.vp[p]}</b><span class="h-track">${bar(p)}</span><span class="num dim">${ic("signal")}${goal}</span>` +
         `<span class="h-track h-back">${bar(f)}</span><b class="num">${S.vp[f]}</b></div>`;
     }
@@ -677,11 +678,12 @@ const UI = (() => {
     return (
       `<div class="h-cargo">${l
         .map((x) => {
+          // Auch wer erst in dieser Runde einsteigt, kann am Ziel gleich wieder hinaus
           const q = plan && Game.l.find((q) => q.t == "u" && q.id === x.id),
             aboard = x.in === v.id;
           return (
-            `<div class="h-row">${pic(x.k, x.p, 40)}<span>${esc(called(x))}<small><span class="dim num">${x.hp}/${Rules.mhp(x)}</span>${q ? " going ashore" : ""}</small></span>` +
-            (q ? bt(`stay:${x.id}`, "bt", "Keep aboard") : aboard && M ? bt(`unload:${x.id}`, "bt", "Unload") : `<span class="dim">${aboard ? "aboard" : "boarding"}</span>`) +
+            `<div class="h-row">${pic(x.k, x.p, 40)}<span>${esc(called(x))}<small><span class="dim num">${x.hp}/${Rules.mhp(x)}</span>${q ? " going ashore" : aboard ? "" : " boarding"}</small></span>` +
+            (q ? bt(`stay:${x.id}`, "bt", "Keep aboard") : M ? bt(`unload:${x.id}`, "bt", "Unload") : `<span class="dim">aboard</span>`) +
             `</div>`
           );
         })
@@ -859,9 +861,10 @@ const UI = (() => {
     veil = null;
     if (Game.sel !== s || E.dos.hidden || !Game.planning()) return;
     const b = E.dos.getBoundingClientRect(),
-      m = 16 * U,
       up = lay == "tall", // Blatt unten: nach oben, sonst nach links
       me = View.project(s.c, s.r),
+      by = View.project(s.c + 1, s.r),
+      m = max(16 * U, me && by ? Math.hypot(by[0] - me[0], by[1] - me[1]) * 0.5 : 0), // ein halbes Feld
       l = [...s.go.keys(), ...s.on.keys()].map((i) => [i % S.W, floor(i / S.W)]).concat(s.tg.map((e) => [e.c, e.r]));
     let d = 0;
     for (const [c, r] of l) {
@@ -1052,7 +1055,7 @@ const UI = (() => {
     staff: ["chat", "Fill in the missing orders", "T", "Fill in orders", "Fill in"],
     danger: ["target", "Enemy reach", "G", "", "Reach"],
     orders: ["flag", "Orders", "O"],
-    log: ["book", "Battle log", "L", "", "Log"],
+    log: ["log", "Battle log", "L", "", "Log"],
     goals: ["star", "Objectives", ""],
     map: ["map", "Chart", ""],
     sound: ["sound", "Sound", ""],
@@ -1231,14 +1234,25 @@ const UI = (() => {
   }
 
   // ---------- Logbuch ----------
-  const LOG = []; // je Runde { rd, l: [{ i: Symbol, h: Text, c, r }] }
+  let LOG = [], // je Runde { rd, l: [{ i: Symbol, h: Text, c, r }] }
+    page = 0; // Runde, in die gerade geschrieben wird
+  const LOGS = {}; // Zwei an einem Gerät mit Nebel führen getrennt Buch, sonst gibt es nur eines (0)
+  const own = () => Game.mode == "hot" && Game.S.fog;
   function note(i, h, c, r) {
-    const rd = Game.V.rd;
     let b = LOG[LOG.length - 1];
-    if (!b || b.rd != rd) LOG.push((b = { rd, l: [] }));
+    if (!b || b.rd != page) LOG.push((b = { rd: page, l: [] }));
     if (LOG.length > 12) LOG.shift();
     b.l.push({ i, h, c, r });
     if (open == "log") need("panel");
+  }
+  /** Neue Partie, neues Buch. Eine geladene bekommt ihres aus dem Befehlsprotokoll zurück. held: Spieler 1 hat schon geplant. */
+  function books(held) {
+    for (const k in LOGS) delete LOGS[k];
+    for (const v of own() ? [2, 1] : [0]) {
+      LOG = LOGS[v] = [];
+      // Die letzte Runde bekommt im Nebel jeder vor seiner Planung noch vorgeführt, dann steht sie auch erst im Buch
+      if (Game.log.length && Game.mode != "replay") Game.recall(v || (Game.mode == "hot" ? 0 : Game.me), (e, o, S) => chronicle(e, o, S, v), own() && !(held && v == 1) ? 1 : 0);
+    }
   }
   const RUIN = {
       gold: (n) => `finds ${n} in the ruins`,
@@ -1267,9 +1281,9 @@ const UI = (() => {
       leviathan: () => "The Leviathan surfaces",
     };
   /** Schreibt ein Ereignis ins Logbuch. o.hA, o.hD, o.hide: Beteiligte, die diese Seite nicht sieht. */
-  function chronicle(e, o) {
-    const S = Game.V,
-      u = e.id != null ? Rules.byId(S, e.id) : null,
+  function chronicle(e, o, S = Game.V, p = me()) {
+    page = S.rd;
+    const u = e.id != null ? Rules.byId(S, e.id) : null,
       tn = (c, r, t = Rules.tile(S, c, r)) => Rules.called(S, t, t.t).toLowerCase();
     switch (e.e) {
       case "fight": {
@@ -1316,7 +1330,7 @@ const UI = (() => {
         return u && note("flag", `${tag(u)} changes sides.`, u.c, u.r);
       case "fizzle":
         if (e.k) return note("cross", `${UN[e.k].n} not built: ${NOYARD[e.why]}.`, e.c, e.r);
-        return u && u.p == me() && note("cross", `${tag(u)}: ${FIZZ[e.why] || "nothing happens"}.`, u.c, u.r);
+        return u && u.p == p && note("cross", `${tag(u)}: ${FIZZ[e.why] || "nothing happens"}.`, u.c, u.r);
       case "power":
         return note("cp", `${esc(CO[e.co].n)}: <b>${esc(CO[e.co].pw[e.i].n)}</b>.`, e.c, e.r);
       case "tide":
@@ -1349,7 +1363,11 @@ const UI = (() => {
               })
               .join("")}</ol>`,
         );
-      return ["Battle log", l.join("") || `<p class="dim">Nothing has happened yet. Enjoy it.</p>`];
+      return [
+        "Battle log",
+        (Game.planning() && Game.log.length ? bt("again", "bt h-again", `${ic("play")}<span>Watch round <span class="num">${Game.S.rd - 1}</span> again</span>`) : "") +
+          (l.join("") || `<p class="dim">${V().rd > 1 ? "Nothing worth writing down so far." : "Nothing has happened yet. Enjoy it."}</p>`),
+      ];
     },
     orders() {
       const S = Game.S,
@@ -1543,7 +1561,7 @@ const UI = (() => {
   }
   const words = (p, m) => (you() ? (p == me() ? "You " : "They ") + (m ? "move" : "attack") : `${side(p)} ${m ? "moves" : "attacks"}`);
   const CUE = {
-    say: (e) => (Game.mode == "replay" ? null : dialog(e)),
+    say: (e) => (Game.mode == "replay" || Game.encore ? null : dialog(e)),
     phase: (e) => banner({ p: e.p, i: SIGN[e.k == "move" ? "M" : "A"], t: words(e.p, e.k == "move"), hold: 800, wait: 420 }),
     round(e) {
       // Runde, Gezeiten, Nacht und Wetter kommen zusammen: ein Titel, das Wichtigste groß
@@ -1755,7 +1773,7 @@ const UI = (() => {
     // Nichts vom Vorgänger bleibt stehen: weder Auswahl noch Logbuch noch Befehle
     const p = Game.p,
       S = Game.S;
-    LOG.length = 0;
+    if (own()) LOG = LOGS[p];
     reset();
     for (const k of ["panel", "dos", "fore", "look", "alerts", "act", "note", "toast", "tip"]) put(E[k], "");
     speak("");
@@ -1885,6 +1903,12 @@ const UI = (() => {
     orders: () => show("orders"),
     map: () => show("map"),
     danger: () => toggle("danger"),
+    again() {
+      open = "";
+      snd("page");
+      need(ALL);
+      Game.rerun();
+    },
     undo: () => Game.undo() && snd("undo"),
     redo: () => Game.redo() && snd("undo"),
     next: () => goTo(Game.next()),
@@ -1991,6 +2015,7 @@ const UI = (() => {
       Game.danger = !Game.danger;
       snd("tab");
       need("tools look");
+      Game.emit("marks");
     } else if (name == "commit") end();
     else if (ACT[name] && !PANEL[name] && name != "map") ACT[name]();
     else show(name);
@@ -2022,8 +2047,10 @@ const UI = (() => {
     const n = /^[1-9]$/.test(e.key) ? +e.key : e.shiftKey && /^Digit[1-9]$/.test(e.code) ? +e.code[5] + 9 : 0;
     if (!n) return;
     if (!E.ask.hidden) choose(n - 1);
-    else if (Game.sel && Game.sel.site && Game.planning() && !modal()) Game.sel.list[n - 1] && Game.build(Game.sel.list[n - 1]);
-    else return;
+    else if (Game.sel && Game.sel.site && Game.planning() && !modal()) {
+      const k = Game.sel.list[n - 1];
+      if (k) (peekK = k), Game.build(k);
+    } else return;
     e.preventDefault();
     e.stopImmediatePropagation();
   }
@@ -2113,8 +2140,8 @@ const UI = (() => {
   }
   let toll = null; // sichtbare Verluste der Runde je Seite, für die Stimmung der Kommandeure
   function wire() {
-    Game.on("start", () => {
-      LOG.length = 0;
+    Game.on("start", (o) => {
+      books(o.held);
       lastMp = lastRd = 0;
       mood[1] = mood[2] = "calm";
       toll = [0, 0, 0];
@@ -2139,7 +2166,6 @@ const UI = (() => {
         sure = 0;
         if (open != "log") open = "";
         hush();
-        if (Game.mode == "hot" && Game.S.fog) LOG.length = 0;
       }
       if (k == "plan") {
         const p = me(),
@@ -2183,7 +2209,7 @@ const UI = (() => {
     Game.on("beat", (l) => l.some((e) => e.e != "say" && e.e != "look") && (mute = false));
     Game.on("ev", (e, o) => {
       if (!on || Game.mode == "demo") return;
-      chronicle(e, o);
+      if (!Game.encore) chronicle(e, o); // steht schon da
       return CUE[e.e] ? CUE[e.e](e, o) : null;
     });
     Game.on("after", (e) => {
@@ -2314,6 +2340,7 @@ const UI = (() => {
       if (++tick % 3 == 0) camera();
     },
     back,
+    enter,
     advance,
     toggle,
     end,

@@ -127,20 +127,15 @@ const Plan = (() => {
   const spent = (S, p, l) => l.reduce((s, q) => s + (q.t == "b" ? Rules.price(S, p, q.k) : 0), 0);
   const funds = (S, p, l) => S.fund[p] - spent(S, p, l);
 
+  /** Tritt der Befehl q an die Stelle von x? */
+  const replaces = (q, x) =>
+    q.t == "a" || q.t == "m"
+      ? (x.t == "a" || x.t == "m") && x.u === q.u
+      : x.t == q.t && (q.t == "u" ? x.id === q.id : q.t == "b" ? x.c == q.c && x.r == q.r : true);
   /** Nimmt einen Befehl auf. Ersetzt den alten Befehl der Einheit und räumt Folgefehler auf. */
-  function add(S, p, l, q) {
-    let o = l;
-    if (q.t == "a" || q.t == "m") o = drop(S, p, l, q.u, 1);
-    if (q.t == "u") o = l.filter((x) => x.t != "u" || x.id !== q.id);
-    if (q.t == "b") o = l.filter((x) => x.t != "b" || x.c != q.c || x.r != q.r);
-    if (q.t == "p") o = l.filter((x) => x.t != "p");
-    return fix(S, p, [...o, q]);
-  }
+  const add = (S, p, l, q) => fix(S, p, [...l.filter((x) => !replaces(q, x)), q]);
   /** Streicht die Befehle einer Einheit. */
-  function drop(S, p, l, id, raw) {
-    const o = l.filter((x) => !((x.t == "a" || x.t == "m") && x.u === id));
-    return raw ? o : fix(S, p, o);
-  }
+  const drop = (S, p, l, id) => fix(S, p, l.filter((x) => !((x.t == "a" || x.t == "m") && x.u === id)));
   const remove = (S, p, l, q) => fix(S, p, l.filter((x) => x !== q));
   /** Streicht Befehle, deren Voraussetzung weggefallen ist, bis alles zusammenpasst. */
   function fix(S, p, l) {
@@ -222,8 +217,10 @@ const Plan = (() => {
         u.p == p &&
         u.in == null &&
         !find(l, u) &&
+        !l.some((q) => q.t == "u" && q.u === u.id) && // er lädt aus, das ist ein Befehl
         !Rules.stunned(S, u) &&
-        (M ? Rules.mv(S, u) > 0 : targets(S, p, l, u).length > 0),
+        // Ein aufgelaufenes Schiff fährt nicht, seine Ladung kann aber aussteigen
+        (M ? Rules.mv(S, u) > 0 || Rules.cargo(S, u).some((x) => unloads(S, p, l, u, x.id).length) : targets(S, p, l, u).length > 0),
     );
   }
   const NONE = { sea: "You have no ships.", air: "You have no aircraft.", armor: "You have no tanks.", motor: "You have no vehicles.", ind: "You have no artillery.", foot: "You have no infantry." };
@@ -288,6 +285,7 @@ const Plan = (() => {
     sites,
     spent,
     funds,
+    replaces,
     add,
     drop,
     remove,

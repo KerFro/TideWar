@@ -59,7 +59,7 @@ function costs(S, k, a, l) {
 }
 /** Ausgleich: diese Karten geben einer Seite (Vorzeichen: Spieler) einen Trupp mehr, weil Gezeiten und Zugfolge der anderen
     helfen. Nachgemessen mit tests/balance.mjs. */
-const EVEN = { tea: [1, "T"], ford: [1, "T"], turn: [2, "A"], long: [2, "T"] };
+const EVEN = { tea: [1, "T"], ford: [1, "T"], turn: [2, "A"], long: [2, "T"], mile: [2, "T"] };
 /** Nimmt den Ausgleichstrupp heraus; liefert die Karte und was herausgenommen wurde. */
 function level(M, id) {
   const [p, k] = EVEN[id] || [],
@@ -303,10 +303,11 @@ if (isMainThread) {
       if (opt.mode) assert.equal(S.opt.mode, opt.mode);
       if (opt.limit) assert.equal(opt.limit % 2, 0, id + ": beide Seiten gleich viele Züge");
       if (opt.tides) {
-        const { intro, loop } = opt.tides,
-          l = [...intro, ...loop];
+        const { intro, loop } = opt.tides;
         assert.deepEqual([S.tide.intro, S.tide.loop], [intro, loop]);
-        assert.ok(l.every(([v, n]) => [-1, 0, 1].includes(v) && n > 0 && n % 2 == 0), id + ": Pegel immer eine gerade Zahl von Runden");
+        assert.ok([...intro, ...loop].every(([v, n]) => [-1, 0, 1].includes(v) && n > 0), id + ": Pegel");
+        // Der Vorlauf darf ungerade sein: Dann betritt Seite 2 das Watt bei jeder Ebbe zuerst
+        assert.ok(loop.every(([, n]) => n % 2 == 0), id + ": Bei jedem Pegel kommen beide Seiten gleich oft zum Zug");
         assert.deepEqual([...new Set(loop.map((x) => x[0]))].sort(), [-1, 0, 1]);
         // Fallen darf das Wasser auf einen Schlag, steigen nur stufenweise: Wer im Watt steht, wird gewarnt
         for (let rd = 1; rd < 60; rd++) assert.ok(Rules.tideAt(S, rd + 1) - Rules.tideAt(S, rd) <= 1, id + " Runde " + rd);

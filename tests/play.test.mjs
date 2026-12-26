@@ -166,6 +166,69 @@ test("Transport: einsteigen, ausladen", async () => {
   assert.equal(Rules.byId(G.S, u.a.id).in, u.g.id);
   assert.equal(Rules.byId(G.S, u.b.id).in, undefined);
 });
+test("Transport: Wer Leute an Bord hat, bleibt nach dem Fahrbefehl gewählt; fährt er anderswohin, sagt das Spiel, wer an Bord bleibt", async () => {
+  const { Game: G, u } = lab((S) => {
+    const g = add(S, "G", 1, 3, 3),
+      t = add(S, "T", 1, -1, -1, { in: g.id }),
+      h = add(S, "T", 1, 4, 3),
+      e = add(S, "G", 1, 0, 0);
+    add(S, "K", 2, 11, 7);
+    return { g, t, h, e };
+  });
+  const said = [];
+  G.on("toast", (x) => said.push(x));
+  await until(G, "plan");
+  const v = () => Rules.byId(G.S, u.g.id),
+    at = (c, r) => G.click(c, r);
+  // Fahren: Er bleibt gewählt, damit der nächste Griff „Unload“ sein kann
+  at(3, 3);
+  at(6, 4);
+  assert.equal(G.sel && G.sel.u.id, u.g.id);
+  G.unload(v(), u.t.id);
+  assert.ok(G.sel.at.length, "Ausladen am Ziel der Fahrt");
+  assert.ok(G.sel.at.every(([c, r]) => Hex.dist({ c, r }, { c: 6, r: 4 }) == 1), "die Felder liegen am Ziel, nicht am Start");
+  at(...G.sel.at[0]);
+  assert.equal(G.l.length, 2);
+  assert.deepEqual(said, []);
+  // Anderes Ziel: Das Ausladen fällt weg, und das bleibt nicht unbemerkt
+  at(5, 1);
+  assert.deepEqual(
+    G.l.map((q) => q.t),
+    ["m"],
+  );
+  assert.deepEqual(said, ["The trooper stays aboard. Choose again who goes ashore at the new place."]);
+  assert.equal(G.sel && G.sel.u.id, u.g.id);
+  // Zwei an Bord, einer davon steigt erst in dieser Runde ein: Beide lassen sich ausladen, beide werden gemeldet
+  G.cancel();
+  G.clear();
+  said.length = 0;
+  at(4, 3);
+  at(3, 3);
+  assert.equal(G.l[0].on, u.g.id);
+  at(3, 3);
+  at(6, 4);
+  for (const id of [u.t.id, u.h.id]) {
+    G.unload(v(), id);
+    at(...G.sel.at[0]);
+  }
+  assert.equal(G.l.filter((q) => q.t == "u").length, 2);
+  assert.deepEqual(said, []);
+  at(6, 2);
+  assert.deepEqual(said, ["They stay aboard. Choose again who goes ashore at the new place."]);
+  assert.equal(G.l.filter((q) => q.on != null).length, 1, "eingestiegen wird trotzdem");
+  // Dieselbe Einheit noch einmal ausladen ersetzt nur und braucht keine Meldung; ohne Ladung bleibt nichts gewählt
+  said.length = 0;
+  G.unload(v(), u.t.id);
+  at(...G.sel.at[0]);
+  G.unload(v(), u.t.id);
+  at(...G.sel.at.at(-1));
+  assert.deepEqual(said, []);
+  at(0, 0);
+  at(1, 1);
+  assert.equal(G.sel, null);
+  G.quit();
+});
+
 test("Kommandeursbefehle: sofort, mit Ziel, falsche Rolle, zurücknehmen", async () => {
   const { Game: G } = lab((S) => [add(S, "K", 1, 4, 3), add(S, "K", 2, 6, 3, { hp: 4 }), add(S, "K", 2, 11, 7)], { co: ["nyx", "stahl"] });
   await until(G, "plan");
@@ -183,6 +246,20 @@ test("Kommandeursbefehle: sofort, mit Ziel, falsche Rolle, zurücknehmen", async
   await until(G, "plan");
   assert.equal(Rules.at(G.S, 6, 3).p, 1, "übergelaufen");
 });
+test("Kommandeursbefehle: Wer keinen Kommandeur hat, bekommt auf jede Frage danach eine leere Antwort", async () => {
+  const { Game: G, Campaign } = load(),
+    { M, opt } = Campaign.get("light").make({});
+  G.start({ mode: "camp", M, opt, lvl: 1, mis: "light" });
+  await until(G, "plan");
+  assert.ok(!CO[G.S.co[1]], "die erste Mission beginnt ohne Kommandeur");
+  for (const i of [0, 1, 2]) {
+    assert.deepEqual(G.risk(i), { flood: 0, aground: 0 });
+    assert.equal(G.power(i), false);
+  }
+  assert.equal(G.l.length, 0);
+  G.quit();
+});
+
 test("Warnungen: Flut, Auflaufen, Belagerung", async () => {
   const { Game } = load(),
     b = board(["HH..bbbb....", "....~~~~....", "....dddd....", "............"].map((x) => x.replace("HH", "H.")), { tide: 1 }),
@@ -287,8 +364,8 @@ test("Ganze Partie gegen die KI: Anzeige und Stand bleiben gleich, nichts Verbor
         });
         return;
       }
-      // Beim Ausladen sitzt die Einheit noch im Transporter; zu sehen ist sie, wenn ihr Zielfeld im Blick liegt
-      if (e.e == "unload" ? !R.sees(G.V, 1, e.c, e.r) : R.hid(G.V, u, 1)) leaks++;
+      // Beim Ausladen sitzt die Einheit noch im Transporter; es gilt, ob sie auf ihrem Zielfeld zu sehen wäre
+      if (R.hid(G.V, e.e == "unload" ? { ...u, c: e.c, r: e.r, in: null } : u, 1)) leaks++;
     });
     G.on("ev", (e, o) => e.e == "fight" && (o.hA || o.hD) && hidden++);
     G.start({ mode: "ai", M, opt: { seed: 5, fog, co: ["holt", "stahl"] }, me: 1, lvl: 1 });
@@ -339,6 +416,293 @@ test("Hotseat mit Nebel: weitergeben, eigene Sicht, erst zuschauen, dann planen"
   assert.equal(G.S.rd, 3);
   assert.deepEqual(seen, ["p1/1", "p1/1", "p2/2", "p2/2", "p1/1", "p1/1", "p1/1", "p2/2", "p2/2", "p2/2", "p1/1"]);
   G.quit();
+});
+
+/** Alles, was die Seiten zu sehen bekommen, in der Reihenfolge der Vorführung: { "Runde/Seite": [Ereignisse] }, mit „+“ beim
+    zweiten Zusehen. */
+const watch = (G) => {
+  const o = {};
+  G.on("ev", (e, x) => {
+    const { n, of, ...y } = x,
+      k = G.log.length + "/" + G.viewer + (G.encore ? "+" : "");
+    (o[k] = o[k] || []).push(JSON.stringify([e, y]));
+  });
+  return o;
+};
+/** Dasselbe für die Seite v, aber aus dem Befehlsprotokoll nachgerechnet. */
+const book = (G, v, skip = 0, n = 12) => {
+  const o = {};
+  let k = Math.max(0, G.log.length - skip - n),
+    W = null;
+  G.recall(
+    v,
+    (e, x, V) => {
+      if (V !== W) (W = V), k++;
+      (o[k + "/" + v] = o[k + "/" + v] || []).push(JSON.stringify([e, x]));
+    },
+    skip,
+    n,
+  );
+  return o;
+};
+
+test("Hotseat mit Nebel: Wer nach dem Laden weiterspielt, bekommt die letzte Runde genauso vorgeführt wie ohne Laden", async () => {
+  const play = async (reload) => {
+    const { Game: G } = load(),
+      o = watch(G);
+    G.start({ mode: "hot", M: Maps.classic(1), opt: { seed: 9, fog: 1 } });
+    for (let i = 0; i < 5; i++)
+      for (const p of [1, 2]) {
+        await until(G, "pass");
+        if (reload && i == 4) {
+          // einmal vor Spieler 1, einmal vor Spieler 2, der noch nicht zugesehen hat
+          const s = JSON.parse(JSON.stringify(G.save()));
+          G.resume(s);
+          await until(G, "pass");
+          assert.equal(G.p, p);
+        }
+        G.go();
+        await until(G, "plan");
+        G.advise();
+        G.end();
+      }
+    await until(G, "pass");
+    const log = [1, 2].map((v) => book(G, v));
+    G.quit();
+    return { o, log };
+  };
+  const a = await play(false),
+    b = await play(true);
+  assert.deepEqual(Object.keys(a.o).sort(), ["1/1", "1/2", "2/1", "2/2", "3/1", "3/2", "4/1", "4/2"]);
+  assert.ok(a.o["4/1"].length > 5 && a.o["4/2"].length > 5);
+  assert.deepEqual(b.o, a.o);
+  // Das Protokoll beider Seiten ist genau das, was jede gesehen hat; die eben gespielte Runde kennt es schon
+  for (const v of [1, 2]) {
+    const { [`5/${v}`]: neu, ...l } = a.log[v - 1];
+    assert.ok(neu.length);
+    assert.deepEqual(l, Object.fromEntries(Object.entries(a.o).filter(([k]) => k.endsWith("/" + v))));
+  }
+});
+
+test("Protokoll nach dem Laden: genau das, was zu sehen war, auch gegen die KI im Nebel; ältere Runden fallen weg", async () => {
+  for (const fog of [0, 1]) {
+    const { Game: G } = load(),
+      o = watch(G);
+    G.start({ mode: "ai", M: Maps.classic(3), opt: { seed: 14, fog, co: ["okoro", "nyx"] }, lvl: 2 });
+    for (let i = 0; i < 6; i++) {
+      await until(G, "plan");
+      G.advise();
+      G.end();
+    }
+    await until(G, "plan");
+    const s = JSON.parse(JSON.stringify(G.save()));
+    G.quit();
+    G.resume(s);
+    await until(G, "plan");
+    assert.deepEqual(book(G, 1), o, "Nebel " + fog);
+    assert.deepEqual(Object.keys(book(G, 1, 0, 2)), ["5/1", "6/1"]);
+    assert.deepEqual(Object.keys(book(G, 1, 1, 2)), ["4/1", "5/1"]);
+    assert.equal(G.log.length, 6);
+    assert.deepEqual(essence(G.V), essence(G.S));
+    G.quit();
+  }
+});
+
+test("Letzte Runde noch einmal: zeigt dasselbe, kostet keinen Befehl und kein Rückgängig", async () => {
+  const { Game: G } = load(),
+    o = watch(G),
+    f = [];
+  G.on("phase", (k) => f.push(k));
+  G.start({ mode: "ai", M: Maps.classic(1), opt: { seed: 4, fog: 1 }, lvl: 2 });
+  await until(G, "plan");
+  assert.equal(await G.rerun(), false, "vor der ersten Runde gibt es nichts zu sehen");
+  for (let i = 0; i < 3; i++) {
+    G.advise();
+    G.end();
+    for (let k = 0; k < 4000 && G.S.rd < i + 2; k++) await tick();
+    await until(G, "plan");
+  }
+  G.advise();
+  const [q] = G.l,
+    l = [...G.l.slice(1)];
+  G.remove(q);
+  // Einer wartet mit Absicht
+  const idle = G.idle();
+  if (idle.length) G.hold(idle[0]);
+  const calm = G.idle().length,
+    want = JSON.stringify(G.save()),
+    V = essence(G.V);
+  f.length = 0;
+  const r = G.rerun();
+  assert.equal(G.phase, "play");
+  assert.ok(G.encore);
+  assert.equal(JSON.stringify(G.save()), want, "Speichern mitten in der Vorführung verliert keinen Befehl");
+  assert.equal(await G.rerun(), false, "nicht zweimal zugleich");
+  G.end();
+  assert.equal(await r, true);
+  assert.ok(!G.encore);
+  assert.deepEqual(f, ["play", "plan"]);
+  assert.ok(o["3/1"].length > 5);
+  assert.deepEqual(o["3/1+"], o["3/1"], "dieselbe Runde aus derselben Sicht");
+  assert.deepEqual([G.l, G.idle().length, G.viewer, G.S.rd, G.log.length], [l, calm, 1, 4, 3]);
+  assert.deepEqual(essence(G.V), V);
+  assert.equal(JSON.stringify(G.save()), want);
+  if (idle.length) G.undo();
+  G.undo();
+  assert.equal(G.l.length, l.length + 1, "Rückgängig reicht noch hinter die Vorführung zurück");
+  // Nach dem Laden wird sie nachgerechnet und ist dieselbe
+  G.resume(JSON.parse(want));
+  await until(G, "plan");
+  delete o["3/1+"];
+  await G.rerun();
+  assert.deepEqual(o["3/1+"], o["3/1"]);
+  // Und die Partie läuft danach weiter
+  G.end();
+  for (let k = 0; k < 4000 && G.S.rd < 5; k++) await tick();
+  await until(G, "plan");
+  assert.equal(G.log.length, 4);
+  // Wer mittendrin geht, hört nichts mehr
+  const n = f.length;
+  G.on("beat", () => G.S && G.encore && G.quit());
+  assert.equal(await G.rerun(), false);
+  assert.deepEqual(f.slice(n), ["play"]);
+  assert.equal(G.S, null);
+});
+
+test("Beim Zusehen angeklickt: Die Auswahl ist nur zum Ansehen da und reicht nicht in die nächste Planung", async () => {
+  for (const mode of ["ai", "hot"]) {
+    const { Game: G } = load(),
+      roles = new Set();
+    let seen = 0;
+    // Bei jedem Takt schaut sich jemand eine eigene Einheit an, wie mit Klick und Zeiger auf der Karte
+    G.on("beat", () => {
+      const u = G.V.U.find((u) => u.p == 1 && u.in == null);
+      G.click(u.c, u.r);
+      G.hover(u.c + 1, u.r);
+      if (G.sel && G.sel.u) seen++;
+      G.marks();
+    });
+    G.start({ mode, M: Maps.classic(1), opt: { seed: 4 }, lvl: 1 });
+    for (let rd = 1; rd <= 4; rd++) {
+      for (const p of mode == "hot" ? [1, 2] : [1]) {
+        if (mode == "hot") await until(G, "pass"), G.go();
+        await until(G, "plan");
+        for (const again of rd > 1 ? [0, 1] : [0]) {
+          if (again) assert.equal(await G.rerun(), true);
+          const at = `${mode}, Runde ${rd}, Spieler ${p}${again ? ", noch einmal angesehen" : ""}`;
+          assert.equal(G.sel, null, at);
+          G.marks();
+          for (let i = 0; i < G.S.G.length; i++) G.look(i % G.S.W, (i / G.S.W) | 0);
+          roles.add(G.role() + again);
+        }
+        G.advise();
+        G.end();
+      }
+      for (let k = 0; k < 4000 && G.S.rd == rd; k++) await tick();
+    }
+    G.quit();
+    assert.ok(seen > 20, mode + ": oft genug angeklickt");
+    assert.deepEqual([...roles].sort(), ["A0", "A1", "M0", "M1"]);
+  }
+});
+
+test("Letzte Runde noch einmal, zu zweit: ohne Nebel aus beider Sicht, mit Nebel nur aus der eigenen", async () => {
+  for (const fog of [0, 1]) {
+    const { Game: G } = load(),
+      o = watch(G);
+    G.start({ mode: "hot", M: Maps.classic(1), opt: { seed: 4, fog } });
+    for (const p of [1, 2, 1, 2]) {
+      await until(G, "pass");
+      G.go();
+      await until(G, "plan");
+      if (p == 2 && G.S.rd == 2) {
+        const held = JSON.stringify(G.held);
+        await G.rerun();
+        assert.equal(G.p, 2);
+        assert.equal(G.viewer, 2);
+        assert.equal(JSON.stringify(G.held), held);
+      }
+      G.advise();
+      G.end();
+    }
+    const v = fog ? 2 : 0;
+    assert.ok(o["1/" + v].length > 3);
+    assert.deepEqual(o[`1/${v}+`], o["1/" + v]);
+    assert.deepEqual(
+      Object.keys(o).filter((k) => k.endsWith("+")),
+      [`1/${v}+`],
+    );
+    G.quit();
+  }
+});
+
+test("Wer während der entscheidenden Runde das Fenster schließt, spielt sie noch einmal und gewinnt wieder", async () => {
+  // Spieler 1 vernichtet die letzte Einheit der Gegenseite, die keine Basis mehr hat
+  const near = (S) => [add(S, "A", 1, 3, 3), add(S, "T", 2, 5, 3, { hp: 1 })],
+    copy = (G) => JSON.parse(JSON.stringify(G.save()));
+  for (const mode of ["ai", "hot", "net"]) {
+    const { Game: G } = load(),
+      b = board(meadow()),
+      S = Sim.create(b.M, b.opt),
+      [a, t] = near(S),
+      shot = [{ t: "a", u: a.id, e: t.id }],
+      over = [],
+      saved = {};
+    S.mp = S.rd = 2;
+    S.fund = [0, 0, 0];
+    Rules.touch(S);
+    G.on("over", (x) => over.push([x.over, x.rd]));
+    G.on("phase", (k) => (saved[k + G.S.over] = copy(G)));
+    G.on("after", (e) => e.e == "win" && (saved.win = copy(G)));
+    const link = () => {
+      const l = { net: {}, swap: async () => [], save: (back) => ({ back }) };
+      return l;
+    };
+    const go = async () => {
+      if (mode == "hot") {
+        for (const p of [1, 2]) {
+          await until(G, "pass");
+          assert.equal(G.p, p);
+          G.go();
+          await until(G, "plan");
+          if (p == 1 && !G.l.length) G.put(shot[0]);
+          G.end();
+        }
+      } else {
+        await until(G, "plan");
+        if (!G.l.length) G.put(shot[0]);
+        G.end();
+      }
+      await until(G, "over");
+    };
+    G.start({ mode, S, me: 1, lvl: 1, link: mode == "net" ? link() : null });
+    await go();
+    assert.deepEqual(over, [[1, 2]], mode);
+    // Beim Abspielen und danach, bis jemand das Ergebnis verbucht: immer der Stand davor, mit allen Befehlen
+    for (const k of ["play1", "win", "over1"]) {
+      const s = saved[k];
+      assert.ok(s, mode + " " + k);
+      assert.deepEqual([s.S.over, s.S.rd, s.S.U.length, s.log.length, s.l], [0, 2, 2, 0, mode == "hot" ? [] : shot], mode + " " + k);
+      assert.deepEqual(s.held, mode == "hot" ? shot : null);
+      if (mode == "net") assert.equal(s.net.back, true, "der Brief der Gegenseite kommt zurück in den Spielstand");
+      assert.deepEqual(essence(s.S), essence(s.init));
+    }
+    over.length = 0;
+    const s = saved.play1;
+    G.resume(s, mode == "net" ? link() : null);
+    if (mode == "hot") {
+      // Spieler 1 war schon fertig
+      await until(G, "pass");
+      assert.equal(G.p, 2);
+      G.go();
+      await until(G, "plan");
+      G.end();
+      await until(G, "over");
+    } else await go();
+    assert.deepEqual(over, [[1, 2]], mode + " nach dem Laden");
+    assert.equal(G.log.length, 1);
+    G.quit();
+  }
 });
 
 test("Online: zwei Geräte bleiben gleich", async () => {
@@ -402,6 +766,46 @@ test("Speichern mitten in der Planung und Wiederholung", async () => {
   delete got.over;
   delete want.over;
   assert.deepEqual(got, want, "Wiederholung landet beim selben Stand");
+});
+
+test("Wiederholung abbrechen: springt ohne Vorführung zum Ende", async () => {
+  const { Game: G } = load(),
+    n = { ev: 0, over: 0, shown: 0 };
+  G.start({ mode: "ai", M: Maps.classic(1), opt: { seed: 21, co: ["reyes", "brandt"] }, lvl: 1 });
+  G.finish();
+  assert.ok(!G.hurry, "nur in der Wiederholung");
+  for (let i = 0; i < 5; i++) {
+    await until(G, "plan");
+    G.advise();
+    G.end();
+    for (let k = 0; k < 4000 && G.S.rd < i + 2; k++) await tick();
+  }
+  await until(G, "plan");
+  const s = JSON.parse(JSON.stringify(G.save())),
+    want = essence(G.S);
+  G.quit();
+  // Mitten in der zweiten Runde reicht es; ein Zuhörer, der sich Zeit lässt, hält danach nichts mehr auf
+  let slow = 0;
+  G.on("ev", () => {
+    n.ev++;
+    if (G.hurry) slow++;
+    if (n.ev == 1) return new Promise((r) => setTimeout(r, 5));
+  });
+  G.on("beat", () => G.mode == "replay" && G.V.rd == 2 && !G.hurry && G.finish());
+  G.on("over", () => n.over++);
+  G.on("shown", (V) => (n.shown = V.rd));
+  const run = G.replay(s);
+  await run;
+  assert.deepEqual([G.phase, n.over, G.S.rd], ["over", 1, 6]);
+  assert.equal(n.shown, 6, "die Karte zeigt den Endstand");
+  const got = essence(G.V);
+  delete got.over;
+  delete want.over;
+  assert.deepEqual(got, want);
+  assert.ok(slow > 0, "die angefangene Runde läuft zu Ende");
+  const all = book(G, 0);
+  assert.ok(n.ev < Object.values(all).flat().length, "die übrigen Runden nicht mehr");
+  G.quit();
 });
 
 test("Abbrechen während des Abspielens hinterlässt nichts", async () => {
@@ -819,6 +1223,37 @@ test("Nebel: Ruinen und Kisten sind öffentlich, wer dort war, nicht", async () 
   assert.ok(!o.some((x) => x[0] == "move"), "der Zug selbst bleibt verborgen");
   Game.quit();
 });
+test("Nebel: Wer im Wald aussteigt oder in der Stadt zu den Waffen greift, bleibt verborgen, bis jemand daneben steht", async () => {
+  // In Sichtweite des Spähers, aber nicht neben ihm: ein Wald, eine Stadt der Gegenseite und freies Feld
+  const see = async (near) => {
+    const { Game } = load(),
+      b = board(["..............", "......f.c.....", "..............", ".............."], { fog: 1 }),
+      S = Sim.create(b.M, { ...b.opt, fog: 1, co: ["holt", "okoro"], cp: [0, 12] }),
+      o = [];
+    for (const t of S.G) if (t.t == "c") t.o = 2;
+    add(S, "R", 1, 6, 3);
+    if (near) add(S, "T", 1, 5, 1), add(S, "T", 1, 9, 1);
+    const g = add(S, "G", 2, 6, 0),
+      a = add(S, "T", 2, -1, -1, { in: g.id }),
+      c = add(S, "T", 2, -1, -1, { in: g.id });
+    S.mp = S.rd = 2;
+    Rules.touch(S);
+    assert.ok(Rules.sees(S, 1, 6, 1) && Rules.sees(S, 1, 8, 1), "beide Felder liegen im Blick");
+    Game.on("ev", (e) => (e.e == "unload" ? o.push(`aus ${e.c},${e.r}`) : e.e == "spawn" && o.push(`${e.u.k} ${e.u.c},${e.u.r}`)));
+    const i = CO.okoro.pw.findIndex((w) => w.fx.some((f) => f.t == "rise")),
+      l = [{ t: "p", i }, { t: "u", u: g.id, id: a.id, c: 6, r: 1 }, { t: "u", u: g.id, id: c.id, c: 7, r: 0 }];
+    Game.start({ mode: "net", S, me: 1, link: { swap: async () => l } });
+    await until(Game, "plan");
+    Game.end();
+    for (let k = 0; k < 4000 && Game.S.rd < 3; k++) await tick();
+    await until(Game, "plan");
+    assert.deepEqual([Rules.at(Game.S, 6, 1)?.id, Rules.at(Game.S, 7, 0)?.id, Rules.at(Game.S, 8, 1)?.k], [a.id, c.id, "m"], "geschehen ist es trotzdem");
+    Game.quit();
+    return o.sort();
+  };
+  assert.deepEqual(await see(false), ["aus 7,0"], "nur wer auf freiem Feld aussteigt, ist zu sehen");
+  assert.deepEqual(await see(true), ["aus 6,1", "aus 7,0", "m 8,1"], "von nebenan alles");
+});
 test("Speichern, während die KI rechnet oder Spieler 2 plant: Kein Befehl geht verloren", async () => {
   const { Game: G } = load(),
     copy = () => JSON.parse(JSON.stringify(G.save()));
@@ -944,6 +1379,22 @@ test("Knapp daneben: Schiffe, gestrandet, gestört, Gegner im Weg", async () => 
   assert.equal(G.why(by(1), 6, 0), "Aground. The water is back in 2 rounds.");
   assert.equal(G.why(by(2), 1, 4), "Blacked out until round 3.");
   assert.equal(G.why(by(3), 7, 4), "The enemy bars the way.");
+  G.quit();
+});
+
+test("Knapp daneben: Für ein U-Boot ist Wasser nicht gleich Wasser", async () => {
+  // Pegel der nächsten Runden: 0 0 1 1 −1; tief genug wird das flache Wasser erst bei Flut
+  const { Game: G, u } = await shore(["ddd~~=bb.", "ddd~~=bb.", "ddd~~=bb.", "........."], { intro: [], loop: [[0, 2], [1, 2], [-1, 2]] }, (S) => [
+      add(S, "Q", 1, 1, 1),
+      add(S, "P", 1, 1, 2),
+    ]),
+    by = (i) => G.S.U.find((x) => x.id == u[i].id);
+  assert.equal(G.why(by(0), 3, 1), "Too shallow for a submarine. High tide in 2 rounds.");
+  assert.equal(G.why(by(1), 6, 2), "Too dry for a ship. It floods in 2 rounds.");
+  // An den Strand kommt es auch bei Flut nicht; ein Boot, das gleich nebenan liegt, dagegen schon jetzt ins Flache
+  assert.equal(G.why(by(0), 6, 1), "The hunter sub cannot enter beach.");
+  G.click(1, 2);
+  assert.ok(G.sel.go.has(2 * G.S.W + 3));
   G.quit();
 });
 

@@ -383,6 +383,10 @@ const Campaign = (() => {
           ["finch", "Pick a target and read the numbers. What they say is what happens. There's no luck in it."],
         ],
         close: [["finch", "Our turn to move again. Get right up next to them, then we can shoot next round."]],
+        clear: [
+          ["finch", "That's the beach. Our turn to move again."],
+          ["holt", "Down to the water's edge, then. The bar comes up in two rounds."],
+        ],
         ebb: [
           ["holt", "There she goes. Sand's as good as a road until round eleven."],
           ["finch", "That was sea a minute ago."],
@@ -528,7 +532,7 @@ const Campaign = (() => {
         round(S, X, st) {
           const mine = units(S, 1);
           if (S.rd == 2) talk(S, X, "swap");
-          if (S.rd == 3) talk(S, X, "close");
+          if (S.rd == 3) talk(S, X, goal(S, "beach").st == "done" ? "clear" : "close");
           if (S.rd == 5) {
             S.mis.clock = { n: "Water returns", at: 11 };
             S.mis.zones.push({
@@ -1056,7 +1060,9 @@ const Campaign = (() => {
           }
           if (r.st == "done" && f.in != null) talk(S, X, "aboard");
           const boat = f.in != null ? byId(S, f.in) : f;
-          S.mis.goal[2] = [[boat.c, boat.r]];
+          // Gesucht wird, wo der Alarm losging, und dann dort, wo Finch zuletzt jemand gesehen hat
+          if (r.st == "done" && !S.mis.goal[2]) S.mis.goal[2] = [[11, 1]];
+          if (!Rules.hid(S, boat, 2)) S.mis.goal[2] = [[boat.c, boat.r]];
         },
         round(S, X, st) {
           if (S.rd == 4) talk(S, X, "leave");
@@ -1717,7 +1723,7 @@ const Campaign = (() => {
           if (st.noise && !st.hunt) st.hunt = S.rd;
           const at = st.crate ? byId(S, st.reyes) : null;
           const known = st.names || st.box || !st.crate;
-          S.mis.goal[2] = !known ? [] : at && at.in == null ? [[at.c, at.r]] : st.noise ? [st.noise.slice(0, 2)] : [];
+          S.mis.goal[2] = !known ? [] : at && at.in == null && !Rules.hid(S, at, 2) ? [[at.c, at.r]] : st.noise ? [st.noise.slice(0, 2)] : [];
         },
         round(S, X, st) {
           const near = (c, r, n) => units(S, 1).some((u) => Hex.dist(u, { c, r }) <= n),

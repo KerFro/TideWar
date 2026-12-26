@@ -820,21 +820,22 @@ vec3 hexes(vec3 col, vec2 p) {
         else if (vM == 7) { ro = .9; float s = max(0., dot(-n, sun.xyz)); e = c * sunC.rgb * s * .18; c *= .82 + .36 * nz(vP.xz * .21).r; }
         else if (vM == 8) { c = vT.rgb * mix(.6, 1.2, vC.r); ro = .85; }
         else if (vM == 9) { c = mix(c, vec3(.75), .25); ro = .22; }
+        bool own = vM == 1;
         // Schmutz und Brandspuren
         if (vF.x > 0.) { float d = nz(vL.xz * .7 + vL.y * .5).g; c *= mix(1., .22, smoothstep(1. - vF.x, 1.25 - vF.x, d + .15)); }
         // Wetter: Nässe dunkelt ab und glänzt, Schnee und Staub liegen oben auf
         float up = smoothstep(.45, .85, n.y);
         if (vM < 5 || vM == 7) {
           c *= 1. - .28 * gndC.w; ro = mix(ro, ro * .45, gndC.w * up);
-          float k = nz(vP.xz * .4).g;
-          // Auf der Seitenfarbe bleibt weniger liegen, damit Freund und Feind unterscheidbar bleiben
-          float cov = vM == 1 ? .4 : 1.;
-          c = mix(c, vec3(.86, .90, .95), wea.x * cov * up * smoothstep(.25, .6, k + up * .35));
-          c = mix(c, vec3(.55, .40, .24), wea.y * .45 * cov * up);
+          // Die Seitenfarbe bleibt frei bis auf ein paar Flecken: Freund und Feind muss man auch im Schneetreiben unterscheiden
+          float k = nz(vL.xz * .4 + vL.y * .3).g, on = own ? .85 * smoothstep(.56, .66, k) : smoothstep(.25, .6, k + up * .35);
+          c = mix(c, vec3(.86, .90, .95), wea.x * up * on);
+          c = mix(c, vec3(.55, .40, .24), wea.y * up * (own ? .06 : .45));
         }
         vec3 l = lit(c, n, vP, ro, me, ao) + e;
-        l = mix(l, vec3(2.4), vT.a);
-        o = vec4(haze(fow(l, vP.xz), vP), 1.);
+        l = fow(mix(l, vec3(2.4), vT.a), vP.xz);
+        vec3 h = haze(l, vP);
+        o = vec4(own ? mix(h, l, .6 * wea.y) : h, 1.); // auch der Sandsturm verschluckt die Seitenfarbe nur halb
       }`,
     ),
     pCast = prog(

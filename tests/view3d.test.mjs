@@ -417,6 +417,48 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     assert.deepEqual(r, { start: 0, end: true, top: 1, up: true, down: true, after: [0, false], title: 1, closed: [0, false] });
   });
 
+  scene("Bei jedem Wetter trägt jedes Fahrzeug sichtbar die Farbe seiner Seite, auch im Schneetreiben und im Sandsturm", "map=k1", async (page) => {
+    const r = await page.eval(`(async () => {
+      const v = document.querySelector("#c"), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }), out = [];
+      c.width = innerWidth;
+      c.height = innerHeight;
+      const S = Sim.create(Situ.chart(Array(7).fill(".".repeat(14)), "arctic"), { fog: 0, wx: 0, tide: 0 }), L = [..."KLMGWAF"];
+      L.forEach((k, i) => [1, 2].forEach((p) => S.U.push({ id: S.nid++, k, p, c: 1 + i * 2 - (i > 5 ? 1 : 0), r: p * 2, hp: UN[k].hp, x: 0, dig: 0, f: p == 2 ? 3 : 0 })));
+      Rules.touch(S);
+      S.hour = 5;
+      const shot = (wx) => {
+        S.wx = { k: wx };
+        View.load(S, 0);
+        View.cut();
+        return S.U.map((u) => {
+          View.cam.to(u.c, u.r, { ms: 0, zoom: 3 });
+          for (let i = 0; i < 3; i++) tick_(0.2);
+          g.drawImage(v, 0, 0, c.width, c.height);
+          const [x, y] = View.project(u.c, u.r), d = g.getImageData(x - 70, y - 60, 140, 90).data;
+          let n = 0;
+          // Schatten im Schnee sind bläulich, die Seitenfarbe ist viel satter; im Sand ist nichts anderes blau
+          for (let j = 0; j < d.length; j += 4) if (u.p == 1 ? d[j + 2] > 40 && d[j + 2] > d[j] * (wx == "dust" ? 1.2 : 2) : d[j] > 40 && d[j] > d[j + 1] * 1.8) n++;
+          return n;
+        });
+      };
+      for (const lvl of ["low", "high"]) {
+        GL.setLevel(lvl);
+        View.resize(innerWidth, innerHeight, 1);
+        const base = shot("clear");
+        for (const wx of ["snow", "dust", "fog", "rain", "storm"]) shot(wx).forEach((n, i) => out.push({ wx, id: [lvl, wx, UN[S.U[i].k].n, S.U[i].p].join(" "), base: base[i], part: n / base[i] }));
+      }
+      return out;
+    })()`);
+    const low = (k) => ((Math.min(...r.filter((e) => e.wx == k).map((e) => e.part)) * 100) | 0) + " %";
+    console.log(`  Seitenfarbe gegenüber klarem Wetter mindestens: Schnee ${low("snow")}, Sand ${low("dust")}, Nebel ${low("fog")}, Regen ${low("rain")}, Sturm ${low("storm")}`);
+    assert.equal(r.length, 140);
+    for (const e of r) {
+      assert.ok(e.base > 300, "bei klarem Wetter kaum Farbe: " + JSON.stringify(e));
+      // Nebelbänke ziehen darüber hinweg, und Gewitterlicht ist blau: Beide dürfen mehr schlucken
+      assert.ok(e.part > (/fog|storm/.test(e.wx) ? 0.2 : 0.55), "Seitenfarbe verschwunden: " + JSON.stringify(e));
+    }
+  });
+
   scene("Offene See: in jeder Güte, bei jedem Licht und Wetter heil, und am Rand der Karte ist keine Kante", "map=k1", async (page) => {
     const r = await page.eval(`(async () => {
       const bad = [], v = document.querySelector("#c"), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });

@@ -13,7 +13,7 @@ import { run, enemy, BOOK } from "./lib/missions.mjs";
 const { pool } = isMainThread ? await import("./lib/pool.mjs") : {};
 
 const C = core([], ["CAST", "LOOK", "PROP"]),
-  { Campaign, Sim, Hex, Rules, UN, AT, CO, CAST, LOOK, PROP } = C,
+  { AI, Campaign, Sim, Hex, Rules, UN, AT, CO, CAST, LOOK, PROP } = C,
   FULL = !!process.env.FULL,
   THREADS = 8,
   WIDTH = 110, // Zeichen je Dialogzeile
@@ -671,6 +671,47 @@ if (isMainThread) {
     out.length = 0;
     Campaign.hook(S, "moved", X);
     assert.equal(out.filter((e) => e.e == "heal").length, 0, "der Kasten ist danach leer");
+  });
+  test("Night Landing, Kestrel: Die Verfolger wissen nur, wo Finch oder Reyes zuletzt zu sehen war", () => {
+    // Zwei Stände, die sich allein darin unterscheiden, wo die Gesuchte im Dunkeln steckt: gleiches Ziel, gleicher Plan
+    const none = () => {};
+    for (const [id, who, on] of [
+      ["landing", "finch", (S) => S.mis.st.alarm],
+      ["kestrel", "reyes", (S) => S.mis.st.names || S.mis.st.box],
+    ]) {
+      let pairs = 0;
+      for (const seed of [201, 202, 203])
+        run(C, id, {
+          seed,
+          noise: 0.2,
+          lvl: 3,
+          each(was, o, ev, S) {
+            const f = !S.over && on(S) && Rules.byId(S, S.mis.st[who]),
+              b = f && f.in != null ? Rules.byId(S, f.in) : f;
+            if (!b || !Rules.hid(S, b, 2) || Rules.revealed(S, 2)) return;
+            const sight = (S) => JSON.stringify(Rules.known(S, 2).U.filter((u) => u.p != 1 || !Rules.hid(S, u, 2)).map((u) => [u.id, u.c, u.r])),
+              plan = JSON.stringify(AI.plan(S, 2, 3)),
+              seen = sight(S);
+            let n = 0;
+            for (const t of S.G) {
+              const i = t.r * S.W + t.c,
+                d = Hex.dist(t, b);
+              if (n > 1 || d < 3 || d > 8 || Rules.at(S, t.c, t.r) || Rules.step(S, b.k, i, i, 0) >= 90) continue;
+              const V = Sim.clone(S);
+              Object.assign(Rules.byId(V, b.id), { c: t.c, r: t.r });
+              Rules.touch(V);
+              if (!Rules.hid(V, Rules.byId(V, b.id), 2) || sight(V) != seen) continue;
+              // Das Ziel schreibt die Mission am Ende jeder Runde selbst
+              get(id).on.end(V, { S: V, ev: [], ord: { 1: [], 2: [] }, ...Object.fromEntries("add mis say look win weather tide gone spawn hurt turn own pay terrain".split(" ").map((k) => [k, none])) }, V.mis.st);
+              assert.deepEqual(V.mis.goal[2], S.mis.goal[2], `${id}, Saat ${seed}, Runde ${S.rd}: Ziel`);
+              assert.equal(JSON.stringify(AI.plan(V, 2, 3)), plan, `${id}, Saat ${seed}, Runde ${S.rd}: Plan`);
+              n++;
+              pairs++;
+            }
+          },
+        });
+      assert.ok(pairs > 5, `${id}: ${pairs} Paare`);
+    }
   });
   test("Reaktionen: jede kommt auf ihren Anlass hin, und nur einmal", () => {
     for (const m of list) {

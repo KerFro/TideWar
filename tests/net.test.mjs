@@ -101,7 +101,8 @@ test("Beschädigte und fremde Codes geben eine verständliche Meldung", async ()
 async function pair(kind = "letter", opt = {}) {
   const A = load(),
     B = load();
-  const { code, url } = await A.Net.host({ map: "k1", opt: { fog: 1, co: ["holt", "stahl"], ...opt }, me: 1, name: "Letter" }, kind);
+  // Feste Saat: Ohne sie würfelt host() eine, und jeder Lauf prüfte eine andere Partie
+  const { code, url } = await A.Net.host({ map: "k1", opt: { fog: 1, co: ["holt", "stahl"], seed: 1000, ...opt }, me: 1, name: "Letter" }, kind);
   assert.ok(url || kind == "direct");
   const s = await B.Net.join(kind == "direct" ? "" : "Come and play: " + code);
   const begin = (K, set) => {
@@ -534,7 +535,11 @@ test("Zufällige Briefe mit gültiger Prüfsumme: kein Absturz, kein Regelbruch"
 });
 
 test("Ein Gegner, der nur Unfug schickt, hält die Partie nicht auf", async () => {
-  const { A, B } = await pair("letter", { fund: [3000, 3000] }),
+  // Saat 1012 endet vorher: Wer nur Unfug schickt, verliert sein HQ
+  for (const seed of [1000, 1012]) await junk(seed);
+});
+async function junk(seed) {
+  const { A, B } = await pair("letter", { fund: [3000, 3000], seed }),
     z = rng(9),
     ok = sane(A);
   B.Game.quit();
@@ -555,11 +560,12 @@ test("Ein Gegner, der nur Unfug schickt, hält die Partie nicht auf", async () =
       }
       await rest(3);
     }
-    assert.equal(A.Game.S.rd, rd + 1);
+    assert.ok(A.Game.S.over || A.Game.S.rd == rd + 1, `Saat ${seed}: Runde ${rd} geht nicht weiter`);
     ok(A.Game.S, "Runde " + rd);
   }
+  assert.ok(A.Game.S.over == 1 || A.Game.S.rd == 17, `Saat ${seed}: Ende in Runde ${A.Game.S.rd}`);
   A.Game.quit();
-});
+}
 
 test("Direkter Weg über eine gemeinsame Datenbank", async () => {
   const D = new Map(),
@@ -576,8 +582,7 @@ test("Direkter Weg über eine gemeinsame Datenbank", async () => {
         return () => ears.set(n, (ears.get(n) || []).filter((x) => x !== f));
       },
     });
-  globalThis.window = { claude: { use: () => null } };
-  globalThis.claude = { use: async () => ({ doc }) };
+  globalThis.window = { claude: { use: async () => ({ doc }) } };
   try {
     const { A, B } = await pair("direct");
     assert.ok(A.Net.kinds().find((k) => k.id == "direct").ok);
@@ -601,6 +606,39 @@ test("Direkter Weg über eine gemeinsame Datenbank", async () => {
     assert.equal([...ears.values()].flat().length, 0);
   } finally {
     delete globalThis.window;
-    delete globalThis.claude;
+  }
+});
+
+test("Einladung: Link, wo ihn jemand öffnen kann, sonst nur der Code", async () => {
+  const invite = async (K) => {
+      const { code, url } = await K.Net.host({ map: "k1", opt: {}, me: 1, name: "Letter" });
+      assert.equal(K.Net.read(url).kind, "invite");
+      return url == code ? "Code" : url.split("#")[0];
+    },
+    direct = (K) => K.Net.kinds().find((k) => k.id == "direct").ok;
+  const K = load();
+  assert.equal(await invite(K), "Code"); // ohne Adresse (Node, file://)
+  assert.ok(Number.isInteger(K.Net.last.setup.opt.seed), "ohne Saat wird eine gewürfelt");
+  globalThis.location = { protocol: "https:", href: "https://example.test/tidewar/?mute#alt" };
+  try {
+    assert.equal(await invite(load()), "https://example.test/tidewar/");
+    // Als Artefakt: Die Adresse gehört dem Rahmen. Den direkten Weg gibt es nur mit Datenbank.
+    for (const [use, ok] of [
+      [async () => null, false],
+      [async () => Promise.reject(new Error("nein")), false],
+      [undefined, false],
+      [async () => ({ doc: () => ({}) }), true],
+    ]) {
+      globalThis.window = { claude: { use } };
+      const K = load();
+      assert.equal(await invite(K), "Code");
+      assert.equal(direct(K), false, "vor der Antwort");
+      await rest();
+      assert.equal(direct(K), ok, "nach der Antwort");
+      if (!ok) await assert.rejects(K.Net.host({ map: "k1", opt: {}, me: 1 }, "direct"), /shared version/);
+    }
+  } finally {
+    delete globalThis.location;
+    delete globalThis.window;
   }
 });

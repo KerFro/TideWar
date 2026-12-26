@@ -168,9 +168,9 @@ const App = (() => {
     if (opt.seed == null) opt.seed = Hex.hash(id);
     begin({ mode: "camp", M, opt, me, lvl: o.lvl || 2, mis: id, name: m.n }, { mode: "camp", mission: id, ...o });
   }
-  /** Gespeicherte Partie fortsetzen; id = Kennung einer Fernpartie. */
+  /** Gespeicherte Partie fortsetzen. id: ihre Art (camp, ai, hot) oder die Kennung einer Fernpartie, sonst die zuletzt gespielte. */
   function resume(id) {
-    const s = id ? Save.nets().find((x) => x.net.id == id) : Save.game();
+    const s = id ? Save.game(id) || Save.nets().find((x) => x.net.id == id) : Save.last();
     if (!s) return false;
     setup = s.setup || null;
     done = null;
@@ -211,7 +211,7 @@ const App = (() => {
     title();
   }
   const can = () => ({
-    resume: !!Save.game(),
+    resume: !!Save.last(),
     restart: !!setup && setup.mode != "net",
     replay: !!(done && done.log.length),
   });
@@ -280,7 +280,7 @@ const App = (() => {
     if (document.hidden || !document.hasFocus()) return;
     Save.sync();
     if (!Game.S || !/^(ai|hot|net|camp)$/.test(Game.mode) || ended()) return;
-    const id = Game.mode == "net" ? mark.gid : "",
+    const id = Game.mode == "net" ? mark.gid : Game.mode,
       s = Save.peek(id);
     if (!s || s.gid != mark.gid || !(s.at > mark.at)) return;
     clearTimeout(keepT);
@@ -303,7 +303,7 @@ const App = (() => {
       rounds = S.last || S.rd,
       net = Game.save()?.net;
     clearTimeout(keepT);
-    Save.end(mark.gid, !!net);
+    Save.end(mark.gid, mode);
     const res = mode == "camp" ? Campaign.result(S) : null;
     if (mode != "hot") {
       const s = S.stat[me],
@@ -367,30 +367,39 @@ const App = (() => {
       }
     return { ...s, x: s.x + best[0], z: s.z + best[1] };
   }
+  let own = 0; // wer gerade plant und die Kamera führt
   const calm = (f) => (...a) => (Game.rush > 1 ? null : f(...a));
   function hook() {
     Game.on("start", () => {
       View.load(Game.V, Game.viewer);
       fresh = true;
+      own = 0;
     });
     Game.on("phase", (k) => {
       const V = k == "plan" ? Game.S : Game.V,
         p = Game.viewer;
       View.sync(V, p);
       fresh = true;
-      if (k == "play") {
-        // Beim Abspielen führt die Kamera; danach geht es zurück an die eigene Stelle
-        if (p && Game.log.length) cams[p] = { ...View.cam.state(), rect: View.rect() };
-        else if (p) descend(p); // Auftaktgespräch, noch hat niemand geplant
+      if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect() }; // Blick dessen, der eben geplant hat
+      if (k == "pass") {
+        // Das Gerät wechselt: Keiner sieht, wohin der andere zuletzt geschaut hat
+        cams[p] ? View.cam.restore(cams[p], 0) : View.cam.home(p, 0);
         View.phase && View.phase();
       }
+      if (k == "play") {
+        // Beim Abspielen führt die Kamera; danach geht es zurück an die eigene Stelle
+        if (p && !own) descend(p); // Auftaktgespräch, noch hat niemand geplant
+        View.phase && View.phase();
+      }
+      if (k != "wait") own = k == "plan" ? p : 0;
       if (k == "plan") {
         // Nach dem Auftaktgespräch schaut die Kamera noch dorthin, wovon zuletzt die Rede war
         if (!cams[p]) met[p] ? View.free || View.cam.home(p, 1100) : descend(p);
         else if (!View.free) View.cam.restore(follow(cams[p]), 700);
         View.phase && View.phase();
       }
-      if (Game.mode != "demo") keep();
+      // Wer gleich nach dem Versiegeln schließt, soll nicht noch einmal versiegeln müssen
+      if (Game.mode != "demo") keep(Game.mode == "net" && k == "wait");
     });
     Game.on("shown", (V) => {
       View.sync(V, Game.viewer);
@@ -400,7 +409,7 @@ const App = (() => {
     Game.on("beat", calm((l, _, n, O) => View.beat(l, Game.V, O)));
     Game.on("ev", calm((e, o) => View.play(e, Game.V, o)));
     Game.on("start", () => (grace = 2));
-    Game.on("sel hover orders", () => (fresh = true));
+    Game.on("sel hover orders marks", () => (fresh = true));
     Game.on("orders", () => keep());
     Game.on("over", over);
     // Fehler in Darstellung oder Oberfläche: melden und weiterspielen, die nächste Phase gleicht das Bild ab
@@ -695,6 +704,7 @@ const App = (() => {
     addEventListener("orientationchange", () => setTimeout(size, 250));
     addEventListener("hashchange", arrive);
     addEventListener("popstate", popped);
+    Net.kinds(); // fragt schon einmal nach dem direkten Weg, die Antwort braucht einen Moment
     if (!direct() && !arrive()) title();
     bar(1);
     requestAnimationFrame((t) => {

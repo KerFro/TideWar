@@ -5,7 +5,7 @@
 //           schickt. Braucht keinen Server und verträgt Pausen von Tagen.
 //   direct  gemeinsame Datenbank des veröffentlichten Artefakts (claude.use("db")), wie im ursprünglichen Spiel
 //
-//   Net.kinds()               → [{ id, n, d, ok }]
+//   Net.kinds()               → [{ id, n, d, ok }]           ok des direkten Wegs steht fest, sobald die Datenbank geantwortet hat
 //   Net.host(setup, kind)     → Promise<{ id, code, url }>   Einladung; setup wie bei App.play, me = eigene Seite
 //   Net.join(code)            → Promise<setup>               fertig für App.play, mode "net"
 //   Net.link(net)             → { net, swap, save, sent, close }  Verbindung für Game.start
@@ -161,8 +161,11 @@ const Net = (() => {
     return { map: o.map, opt, name: typeof o.name == "string" ? o.name.replace(/\s+/g, " ").trim().slice(0, 60) : "", host: o.host };
   }
   const letter = (id, S, p, l) => seal("O", id, [N(S.rd), p, N(print(S)), pack(S, l)].join("|"));
-  /** Link, der das Spiel gleich mit dem Code öffnet; ohne Webadresse (file://) nur der Code. */
-  const url = (code) => (typeof location != "undefined" && /^https?:/.test(location.protocol) ? location.href.split(/[?#]/)[0] + "#" + code : code);
+  /** Läuft das Spiel als Artefakt? Dann steckt es in einem Rahmen, dessen Adresse niemand sonst öffnen kann. */
+  const framed = () => typeof window != "undefined" && !!window.claude;
+  /** Link, der das Spiel gleich mit dem Code öffnet; ohne brauchbare Webadresse (file://, Artefakt) nur der Code. */
+  const url = (code) =>
+    typeof location != "undefined" && /^https?:/.test(location.protocol) && !framed() ? location.href.split(/[?#]/)[0] + "#" + code : code;
   const newId = () => {
     const a = new Uint8Array(6);
     crypto.getRandomValues(a);
@@ -170,11 +173,21 @@ const Net = (() => {
   };
 
   // ---------- Datenbank des Artefakts ----------
-  let DB = null;
-  const db = () => DB || (DB = typeof window != "undefined" && window.claude && claude.use ? claude.use("db") : Promise.resolve(null));
+  let DB = null,
+    live = false; // Nicht jedes Artefakt hat eine Datenbank: Erst fragen, dann anbieten
+  const db = () =>
+    DB ||
+    (DB = (async () => {
+      let d = null;
+      try {
+        if (framed()) d = await window.claude.use("db");
+      } catch {}
+      live = !!d;
+      return d;
+    })());
 
   // ---------- Eröffnen und beitreten ----------
-  const kinds = () => [
+  const kinds = () => (db(), [
     {
       id: "letter",
       n: "By letter",
@@ -185,9 +198,9 @@ const Net = (() => {
       id: "direct",
       n: "Direct",
       d: "Orders travel by themselves. Works when you both open the shared version of the game inside Claude.",
-      ok: !!(typeof window != "undefined" && window.claude && window.claude.use),
+      ok: live,
     },
-  ];
+  ]);
   const pure = (s) => ({ map: s.map, opt: Sim.tame(s.opt), name: s.name || "", host: s.me || 1 });
   async function host(setup, kind = "letter") {
     const id = newId(),
@@ -236,10 +249,12 @@ const Net = (() => {
     if (!net) fail("No online game is open.");
     const me = (cur = { kind: net.kind, id: net.id, code: net.code || "", sent: net.sent || null, got: net.got || "" });
     let stop = null,
-      over = false;
+      over = false,
+      had = ""; // Brief der Gegenseite zur letzten gespielten Runde
     return {
       net: me,
-      save: () => ({ ...me }),
+      /** Für den Spielstand. back: Stand vor der letzten Runde, ihr Brief liegt dann wieder bereit. */
+      save: (back) => ({ ...me, ...(back && had && { got: had }) }),
       /** Schon abgeschickte Befehle dieser Runde (nach dem Wiederöffnen), sonst null. */
       sent: (rd) => (me.sent && me.sent.rd == rd ? me.sent.l : null),
       close() {
@@ -257,6 +272,7 @@ const Net = (() => {
         me.sent = { rd: S.rd, l, code: letter(me.id, S, p, l), out: old && old.rd == S.rd && old.out ? 1 : 0 };
         set({ kind: me.kind, step: "waiting" });
         const o = me.kind == "direct" ? await viaDb(S, p, l) : await viaLetter(S, p);
+        had = me.got;
         me.got = "";
         set({ step: "here" });
         return o;

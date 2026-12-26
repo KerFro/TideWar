@@ -2266,6 +2266,15 @@ const Fx = (() => {
     let n = 0;
     for (let i = marks.length; i--; ) if (marks[i].form == form && ++n > MARK[kind][1] && !marks[i].old) marks[i].old = 1e-3;
   }
+  let shelf = {}, // Bodenspuren der Seiten, die gerade nicht zuschauen
+    owner = 0;
+  /** Zwei an einem Gerät mit Nebel: Jede Seite hat ihre eigenen Bodenspuren, sonst sähe der eine, wo der andere fuhr. */
+  function whose(p) {
+    if (p == owner) return;
+    shelf[owner] = marks;
+    marks = shelf[p] || [];
+    owner = p;
+  }
   /** Wer über ein Wrack fährt, drückt es platt; sonst steckte er mitten darin. */
   function crush(x, z) {
     for (const m of marks) if (m.form == K.wreck && !m.low && Math.hypot(m.x - x, m.z - z) < 0.7) m.low = 1e-3;
@@ -2473,7 +2482,7 @@ const Fx = (() => {
           q.y += (nz(q * vec2(.018, .05)).r - .5) * 2.;
           n = nz(q * vec2(.016, .058) + vL * .37).r * .6 + nz(q * vec2(.05, .16) - vL * .19).r * .4;
           m = nz((q + .35) * vec2(.016, .058) + vL * .37).r * .6 + nz((q + .35) * vec2(.05, .16) - vL * .19).r * .4;
-          a = flow.z < 1.5 ? smoothstep(.42, .78, n) * .18 + .01 : smoothstep(.48, .78, n) * .09;
+          a = flow.z < 1.5 ? smoothstep(.42, .78, n) * .11 + .008 : smoothstep(.48, .78, n) * .09;
         }
         a *= smoothstep(0., .22, h) * lay.w * edge * mix(1., .55, sunC.w); // nachts dünner, sonst verschwinden die Figuren
         // Kanten zur nahen Kamera weich
@@ -2575,7 +2584,7 @@ const Fx = (() => {
   function clear(keep, drop) {
     np = ni = 0;
     flats = [];
-    if (!keep) marks = [];
+    if (!keep) (marks = []), (shelf = {});
     bodies = [];
     lights = [];
     plan = [];
@@ -2627,6 +2636,7 @@ const Fx = (() => {
     weather,
     mark,
     crush,
+    whose,
     bolt,
     /** Farbe von Staub und Erde (linear). */
     soil: [0.24, 0.18, 0.12],

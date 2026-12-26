@@ -201,15 +201,24 @@ Einzige Ausnahme für `"hold"`: Käme das Wasser, weicht der Posten auf das näc
 - **Übers Meer:** `u.cut` heißt, zu Fuß führt auch bei Ebbe kein Weg zum gegnerischen HQ. Solche Einheiten gehen ans Ufer,
   steigen ein und landen, wo sie drüben eine Aussicht haben (`ferries`, `haul`, `foothold`). In Missionen gibt es das nicht,
   dort steht im Drehbuch, wer landet.
-- **Was sie nicht weiß:** Was in fremden Transportern sitzt, sieht ein Mensch nicht und die KI auch nicht; sie rechnet mit
-  Infanterie.
+- **Vorherrschaft** (`opt.mode: "domination"`): Dort gelten zusätzlich die Gewichte `dom` der Stufe. Das gegnerische HQ zieht
+  weniger, eine Radarstation zählt `mast`, und eine eigene bleibt besetzt, solange ein sichtbarer Eroberer oder Transporter sie
+  bald erreicht (`peril`, `hold`). Cadet spielt auf jeder Karte gleich.
+- **Bauplätze:** Wer auf der eigenen Fabrik steht, verhindert das Bauen. Ab `slip` Geld in der Kasse gilt so ein Feld deshalb wie
+  steigendes Wasser (`u.trap`), beim Riesenpanzer auch für das Heck.
+- **Schiffe** baut sie nur in Häfen, von denen aus sie einen Gegner erreichen, im Nebel gegnerisches Ufer (`share`). Am Binnensee
+  also keine.
+- **Was sie nicht weiß:** Alles, was ein Mensch an ihrer Stelle nicht sieht: was in fremden Transportern sitzt (sie rechnet mit
+  Infanterie), wie voll die gegnerische Kasse ist, wer sich im Nebel versteckt, und wann der Leviathan kommt, bis er sich zwei
+  Runden vorher ankündigt (`guess`). Der Test dazu ändert genau das und verlangt denselben Plan.
 - **Admiral** spielt vier Pläne in Gedanken vier Runden weiter (`foresee`) und sechs, wenn dann eine Belagerung läuft.
 
-**Der Stab** (Taste T, `Game.advise`) ist dieselbe KI für den Menschen: `AI.plan(T, p, 3, { w, by, hurt })` auf dem Stand
-`T` aus `Plan.after(S, p, Befehle)` – alles schon Befohlene ist dort ausgeführt. `by`: Einheiten, die nichts mehr brauchen,
-`hurt`: schon verplanter Schaden je Gegner, `w`: abweichende Gewichte (`pow: 0`: keine Kommandeursbefehle, die gibt nur der
-Mensch). `S.open = p` heißt: p sieht in diesem gedachten Stand alles, was darin steht; mehr als p weiß, steht nicht darin
-(`Rules.known`). Dasselbe gilt für `Sim.preview`.
+**Der Stab** (Taste T, `Game.advise`) ist dieselbe KI für den Menschen: `AI.plan(T, p, 3, { w, by, hurt })` auf dem Stand `T` aus
+`Plan.after(S, p, Befehle)` – alles schon Befohlene ist dort ausgeführt. `by`: Einheiten, die nichts mehr brauchen, `hurt`: schon
+verplanter Schaden je Gegner, `w`: abweichende Gewichte (`pow: 0`: keine Kommandeursbefehle, die gibt nur der Mensch; `slip`: Vor
+dem Wasser darf man auf die eigene Fabrik; `save`: Wem kein trockenes Feld bleibt, der steigt in einen Transporter daneben;
+`stay`: Eine Fabrik, die sonst nächste Runde fällt, bleibt besetzt). `S.open = p` heißt: p sieht in diesem gedachten Stand alles,
+was darin steht; mehr als p weiß, steht nicht darin (`Rules.known`). Dasselbe gilt für `Sim.preview`.
 
 ## 6. Karten
 
@@ -223,7 +232,8 @@ Karte; `Gen.parse(code)` liefert die Angaben dazu, `Gen.code(Angaben)` den Code.
 **Gleiche Bedingungen:** Handgebaute und Zufallskarten sind punktsymmetrisch. Das geht nur mit gerader Zeilenzahl, sonst
 verrutscht die Spiegelung um eine halbe Spalte. Die klassischen haben eine ungerade; dort dreht `even` in `map.js` die Hälfte
 von Spieler 1 genau auf die von Spieler 2. Bleibt gemessen ein Vorteil, bekommt die schwächere Seite eine Einheit mehr
-(`plus` in `map.js`, `"1:T5,6"` in der Aufstellung in `mapgen.js`).
+(`plus` in `map.js`, `"1:T5,6"` in der Aufstellung in `mapgen.js`). Hängt alles daran, wer zuerst über das Watt kommt,
+hilft ein Vorlauf mit ungerader Rundenzahl: Dann betritt Seite 2 es bei jeder Ebbe zuerst (Borrowed Road).
 
 **Ein Ende für jede Karte:** Wo sich die Fronten festfahren, gibt `opt` ein Rundenlimit oder Domination vor. Dort zählt jede
 Radarstation `SIGNAL` Punkte, aber erst, wenn beide Seiten gezogen haben; sonst gewänne bei gleich vielen Stationen immer,
@@ -270,8 +280,12 @@ Namen: siehe Kopf von `sfx.js`.
   nach Verlust der Grafikkarte. Schlägt ein Szenario fehl, nennt die Meldung ein Bild davon.
 - `tests/net.test.mjs` und `tests/save.test.mjs` schicken Briefe, Einladungen und Spielstände, wie sie kein Spiel erzeugt:
   verstümmelt, falsch adressiert, mit gültiger Prüfsumme und unsinnigem Inhalt, dazu mehrere Fenster und gesperrten Speicher.
+- `tests/resume.test.mjs` schließt das Fenster in ungünstigen Augenblicken (mitten in der entscheidenden Runde, zu zweit im Nebel,
+  nach versiegeltem Brief) und prüft, dass danach jede Seite genau das weiß und sieht, was sie vorher wusste und sah.
 - `tests/fuzz.test.mjs` spielt Zufallspartien und prüft nach jeder Runde, was immer gelten muss (`sane` in
-  `tests/lib/fuzz.mjs`); mehr kleine Bretter mit `BRETTER=5000`.
+  `tests/lib/fuzz.mjs`); mehr kleine Bretter mit `BRETTER=5000`. Darin auch `clickGame`: Jemand bedient `Game` in jedem Augenblick
+  irgendwie, beim Planen, beim Zusehen, beim Laden. Danach müssen Planung, Karte und Befehlsprotokoll stimmen; mehr davon mit
+  `KLICKS=500`.
 - `tests/ai.test.mjs` stellt die KI vor Lagen, in denen die richtige Antwort feststeht (HQ schützen, übers Meer landen, vor der
   Flut weichen), lässt die Stufen gegeneinander antreten und gegen Gegner mit nur einer Idee (`SCRIPTS` in
   `tests/lib/league.mjs`: lauter Panzer, Flotte, Flugzeuge, Eingraben, Handstreich per Transporter) und misst ihre Rechenzeit.
@@ -288,11 +302,12 @@ Namen: siehe Kopf von `sfx.js`.
 - `node tests/feldzug.mjs` spielt die ganze Kampagne im Browser durch, vom ersten Vorspann bis zum Epilog, und meldet Fehler,
   hängende Phasen und wachsenden Speicher; `--bilder ordner` legt von jeder Station ein Bild ab, `--handy` spielt mit Fingern auf
   390×844, `--ab ironclad` beginnt später. Dauert knapp drei Minuten.
-- `tests/input.test.mjs` bedient das Spiel mit echten Ereignissen: Tastatur, Maus, Finger, Gamepad. `tests/view3d.test.mjs`
-  prüft Kamera, freie Sicht der Kampfszenen, die offene See in jeder Güte und bei jedem Licht, die Küste am Kartenrand und ganze
-  Partien in 3D: Nach jeder Runde muss zu jeder Einheit genau eine Figur am richtigen Ort stehen. `tests/classic.test.mjs` leistet
-  das für die 2D-Karte und zeichnet alle Einheiten, Gelände und Pegel. Fertige Lagen für beide (jede Einheit, jedes Gelände, jedes
-  Ereignis einmal) stehen in `tests/dev/situ.js`. `tests/audio.test.mjs` misst Pegel, Stille und Knackser am Ausgang.
+- `tests/input.test.mjs` bedient das Spiel mit echten Ereignissen: Tastatur, Maus, Finger, Gamepad. `tests/view3d.test.mjs` prüft
+  Kamera, freie Sicht der Kampfszenen, die offene See in jeder Güte und bei jedem Licht, die Küste am Kartenrand, ob die
+  Seitenfarbe jeder Einheit bei jedem Wetter zu erkennen bleibt, und ganze Partien in 3D: Nach jeder Runde muss zu jeder Einheit
+  genau eine Figur am richtigen Ort stehen. `tests/classic.test.mjs` leistet das für die 2D-Karte und zeichnet alle Einheiten,
+  Gelände und Pegel. Fertige Lagen für beide (jede Einheit, jedes Gelände, jedes Ereignis einmal) stehen in `tests/dev/situ.js`.
+  `tests/audio.test.mjs` misst Pegel, Stille und Knackser am Ausgang.
 - `tests/lib/player.mjs`: `scene(name, opt, f)` startet Server und Browser für ein Szenario, `MOVER` rechnet im Browser gute
   Befehle aus. Auf Bilder warten, nicht auf Zeit: Unter Last vergehen zwischen zwei Bildern leicht 100 ms.
 - `tests/dev/play3d.html?map=k1&…` zeigt die 3D-Darstellung ohne Oberfläche. Mit `hand=1` läuft keine eigene Uhr: `tick_(dt)`
@@ -556,7 +571,8 @@ Zuhörer ein Versprechen, wartet das Abspielen darauf (Dialoge, Banner, Animatio
 `phase` `plan pass wait play over` · `l` Befehle · `sel` Auswahl · `hov` Feld unter dem Zeiger · `danger` Gefahrenkarte an ·
 `info` `{ name, mis, map, lvl }` · `log init` für Wiederholungen · `held` versiegelte Befehle von Spieler 1, während Spieler 2
 plant (`hot`) · `fresh` die Partie hat gerade begonnen, wurde also nicht fortgesetzt · `pause rate rush` · `tempo` (1 … 1,7:
-volle Runden laufen von selbst schneller).
+volle Runden laufen von selbst schneller) · `encore` die letzte Runde läuft noch einmal, geplant wird danach weiter · `hurry` eine
+Wiederholung rechnet nur noch zu Ende, ohne etwas zu zeigen.
 **Anzeigestand immer als `Game.phase == "plan" ? Game.S : Game.V` lesen.** Für alles Gegnerische gilt §3 (verdeckte Informationen);
 `Game.veiled(u)` sagt, ob der Zuschauer eine Einheit nicht sehen darf (in Wiederholung und Vorführung sieht er alle).
 
@@ -566,6 +582,7 @@ volle Runden laufen von selbst schneller).
 | `error (e)` | ein Zuhörer hat einen Fehler geworfen; die Partie läuft weiter. Hört niemand darauf, fliegt der Fehler durch (Tests) |
 | `phase (k)` | `pass` Gerät weitergeben (Hotseat; weiter mit `Game.go()`) · `plan` · `wait` Gegner überlegt · `play` · `over` |
 | `sel` · `hover (h)` · `orders` · `order (q)` | Auswahl, Zeiger, Befehlsliste geändert, ein Befehl angenommen |
+| `marks` | dieselbe Auswahl, aber andere Markierungen auf der Karte (Reichweite eines Gegners, Gefahrenkarte) |
 | `beat (l, i, n, O)` | nächster Takt des Abspielens: gleichzeitige sichtbare Ereignisse `l`, Takt `i` von `n`, `O[k]` = Angaben zu `l[k]` (siehe unten). Bis zu drei benachbarte Gefechte ohne gemeinsame Beteiligte bilden eine Salve |
 | `ev (e, o)` · `after (e, o)` | einzelnes sichtbares Ereignis, bevor es in `V` gilt · nachdem es gilt |
 | `round (rd)` · `shown (V)` | Runde fertig abgespielt · Anzeigestand hat sich geändert |
@@ -593,6 +610,10 @@ nur mit `all` aus, das brauchen Tests und Vorführung) · `next(back)` nächste 
 `hold` ist kein Befehl für den Spielkern: Er steht nicht in `Game.l`, reist in keinem Brief mit und gilt nur für die laufende Planung.
 Er sorgt nur dafür, dass `idle()` und `next()` die Einheit nicht mehr als vergessen behandeln.
 
+**Befehle, die einander ausschließen:** `put` lässt Unvereinbares fallen und sagt es. Bekommt ein Transporter ein neues Ziel, gilt das
+Ausladen am alten nicht mehr; er bleibt dann gewählt, damit man gleich neu bestimmt, wer wo aussteigt. Wer ausladen soll, gilt nicht
+mehr als Einheit ohne Befehl.
+
 **Knapp daneben:** Ein Klick auf ein Feld, das die gewählte Einheit nicht erreicht, hebt die Auswahl nicht auf, sondern nennt den Grund
 (`why(u, c, r)`: zu weit, unter Wasser und wann es trockenfällt, versperrt …). Das gilt bis zwei Felder über die Reichweite hinaus und in
 markierten Zielgebieten; der zweite Klick auf dasselbe Feld und jeder weiter entfernte zeigen das Gelände. `why` rechnet mit dem, was die
@@ -606,9 +627,16 @@ Befehlen `l` stehen (Vorgabe: die eigene Planung), samt geplantem Gezeitenbefehl
 Einheiten der Kommandeursbefehl i zusätzlich in Not brächte · `why(u, c, r)` siehe oben · `look(c, r)` → alles über ein Feld `{ t, eff, name,
 def, inc, dries, floods, dark, u, box, zone, move, fore, danger }` · `unitAt(c, r)` · `marks()`.
 
+**Noch einmal ansehen:** `rerun()` zeigt während der Planung die letzte Runde ein zweites Mal, Befehle und Auswahl der Planung bleiben
+liegen. `recall(v, f, skip, n)` ruft `f(e, o, V)` für jedes Ereignis der letzten `n` Runden auf, das Seite `v` gesehen hat, in der
+Reihenfolge des Abspielens; damit baut die Oberfläche ihr Protokoll nach dem Laden wieder auf. Beides rechnet aus `init` und `log`, es
+wird nichts zusätzlich gespeichert, und wegen des Kerns ohne Zufall kommt dasselbe heraus.
+
 **Spielstand:** `save()` → reines JSON `{ v, mode, me, lvl, info, S, l, held, log, init, net }` oder null (Vorführung,
 Wiederholung) · `resume(s, link)` · `fold(o)` neue Partie als Spielstand, ohne sie zu beginnen (Einladung zu einer Fernpartie) ·
-`replay(s)` spielt `init` und `log` nach.
+`replay(s)` spielt `init` und `log` nach, `finish()` bricht das Zusehen ab und springt zum Ende. Läuft gerade die Runde, die alles
+entscheidet, liefert `save()` den Stand **davor** samt allen Befehlen: Wer das Fenster dabei schließt, sieht sie noch einmal, und das
+Ergebnis zählt genau einmal.
 
 ## 17. Darstellung (`View`)
 
@@ -691,7 +719,8 @@ Bewegung“; von Hand gestartet zeigt er dort Standbilder.
 
 ```js
 App.play({ mode: "ai"|"hot"|"net", map: id | code, opt, me, lvl, name, net })   // Gefecht; opt siehe unten
-App.mission(id, { co, lvl }) · App.resume(id) · App.restart() · App.leave() · App.replay()   // id nur bei Fernpartien
+App.mission(id, { co, lvl }) · App.restart() · App.leave() · App.replay()
+App.resume(id)              // "camp" "ai" "hot" oder Kennung einer Fernpartie; ohne Angabe die zuletzt gespielte
 App.stash(setup) → id       // gerade eröffnete Fernpartie (Net.last) sofort sichern; App.resume(id) beginnt sie
 App.deliver(text)           // Brief zu seiner Partie legen und sie dafür öffnen; wirft, wenn sie nicht auf diesem Gerät ist
 App.film()                  // Vorspann der Kampagne (§17)
@@ -701,8 +730,9 @@ App.mapOf(id | code) → M
 Save.get(k) · Save.set(k, v) · Save.on(f) · Save.SET                        // Einstellungen und ihre Vorgaben (Kopf von save.js)
 Save.lend(k, v)                                                             // gilt nur in diesem Fenster, z. B. ?gfx=
 Save.prof · Save.store() · Save.sync() · Save.win(id, res, runden) · Save.reset() · Save.ok   // Fortschritt; ok = false: gesperrt
-Save.game() · Save.keep(s) · Save.nets() · Save.keepNet(id, s)              // laufende Partie · Fernpartien nach Kennung
-Save.end(gid, net) · Save.peek(id)                                          // Partie ist vorbei · was dort gerade liegt
+Save.game("camp"|"ai"|"hot") · Save.keep(s) · Save.nets() · Save.keepNet(id, s)   // laufende Partie je Art · Fernpartien nach Kennung
+Save.last()                                                                 // die zuletzt gespielte von allen
+Save.end(gid, art) · Save.peek(art | id)                                    // Partie ist vorbei · was dort gerade liegt
 Mini.draw(canvas, S | Mini.of(M), { viewer, frame, hi, lvl, units }) · Mini.pick(canvas, S, x, y) → { c, r }
 Input.KEYS → [[Taste, Bedeutung], …] · Input.bind(canvas) · Input.back()    // back: wie Escape
 ```
@@ -716,14 +746,19 @@ aus `[Pegel, Runden]` · `wx: 0` Wetter aus · `wx0` Wetter zu Beginn · `fund: 
 Mission (dazu `lvl`), `?film` zeigt den Vorspann; `?view=2d|3d`, `?gfx=low|mid|high`, `?mute` gelten nur für dieses Fenster. Regeln
 daraus gehen durch `Sim.tame`, Unsinn führt mit einer Meldung zum Titel. `#TW3…` ist eine Einladung oder ein Brief (§21).
 
-**Mehrere Fenster:** Das Spiel darf mehrfach offen sein, jeder Brief einer Fernpartie öffnet ein weiteres Fenster. Deshalb trägt jeder
-Spielstand `gid` (welche Partie) und `at` (letzte echte Änderung: Runde, Befehle, Briefe; bloßes Öffnen zählt nicht). `Save.keep` und
-`Save.keepNet` lassen einen jüngeren Stand liegen und liefern dann false. Eine beendete Partie hinterlässt den Grabstein `{ gid, at }`,
-damit kein altes Fenster sie wieder einträgt (Fernpartien 60 Tage lang). Vom Profil schreibt jedes Fenster nur, was es selbst geändert
-hat, Zähler (`stat`) werden addiert. Kehrt man in ein Fenster zurück, holt `main.js` den jüngeren Stand oder geht zum Titel, wenn die
-Partie anderswo endete. Beschädigte Stände gelten als nicht vorhanden, unsinnige Einstellungen als nicht gesetzt (`FIT` in
-`save.js`: **neue Auswahlwerte dort eintragen**). Schlüssel im `localStorage`: `tidewar-save3 tidewar-net tidewar-prof`, dazu
-`tidewar-sound` (Lautstärken, `audio.js`).
+**Spielstände:** Kampagne, Gefecht, zwei an einem Gerät haben je einen eigenen Platz, Fernpartien liegen einzeln nach Kennung. Nur im
+eigenen Platz verdrängt eine neue Partie eine angefangene, und davor fragt das Menü (`spare`). *Continue* auf dem Titelbild setzt die
+zuletzt gespielte fort, jede Seite dazu die ihrer Art.
+
+**Mehrere Fenster:** Das Spiel darf mehrfach offen sein, jeder Brief einer Fernpartie öffnet ein weiteres Fenster. Deshalb trägt
+jeder Spielstand `gid` (welche Partie) und `at` (letzte echte Änderung: Runde, Befehle, Briefe; bloßes Öffnen zählt nicht).
+`Save.keep` und `Save.keepNet` lassen einen jüngeren Stand liegen und liefern dann false. Eine beendete Partie hinterlässt den
+Grabstein `{ gid, at }`, damit kein altes Fenster sie wieder einträgt (Fernpartien 60 Tage lang). Vom Profil schreibt jedes
+Fenster nur, was es selbst geändert hat, Zähler (`stat`) werden addiert. Kehrt man in ein Fenster zurück, holt `main.js` den
+jüngeren Stand oder geht zum Titel, wenn die Partie anderswo endete. Beschädigte Stände gelten als nicht vorhanden, unsinnige
+Einstellungen als nicht gesetzt (`FIT` in `save.js`: **neue Auswahlwerte dort eintragen**). Schlüssel im `localStorage`:
+`tidewar-save3-camp -ai -hot`, `tidewar-net tidewar-prof`, dazu `tidewar-sound` (Lautstärken, `audio.js`); ein Stand unter dem
+früheren `tidewar-save3` zieht von selbst um.
 
 **Ein Druck gilt dem, was zu sehen war.** Wer schnell weiterdrückt, meint noch die Seite von eben: Sonst würde aus der letzten
 Leertaste beim Vorspulen der Abschluss der nächsten Planung. `input.js` fängt `keydown` und `click` deshalb vor allen anderen ab und
@@ -786,6 +821,9 @@ Texte und Zahlen aus `S.opt` und `S.mis` können aus einer Einladung stammen und
 `innerHTML` kommen. Bilder der Einheiten bleiben leer, solange die Grafikkarte weg ist; beim Fensterereignis `pictures` holen `ui.js`
 und `menu.js` sie nach.
 
+**Protokoll:** Jede Seite hat ihr eigenes, aus dem, was sie gesehen hat (`chronicle`); am gemeinsamen Gerät wechselt es mit der
+Übergabe. Nach dem Laden entsteht es aus `Game.recall` neu. *Watch round N again* im Protokoll ruft `Game.rerun`.
+
 Dialoge: `ev`-Zuhörer für `say` liefert ein Versprechen und erfüllt es beim Weiterklicken. Bei `Game.mode == "demo"` zeigt `UI` nichts.
 
 ## 20. Menüs (`menu.js`, `menu.css`)
@@ -803,7 +841,8 @@ Menu.step              // zählt jeden Wechsel des Blatts (Eingaben: gilt ein Do
 
 `result` bekommt `{ S, mode, mis, won, draw, res, me, net }` (`res` = `Campaign.result(S)`). Nach einer Mission kommt zuerst das
 Schlussgespräch, die Karte bleibt dabei frei (`solid` = false, `body.in-tale`), dann der Bericht. `online` mit `{ code, guest: 1 }`
-zeigt eine Einladung aus der Adresse: erst ansehen, dann annehmen. Im laufenden Spiel öffnet `pause`. Was hinter einer Seite
+zeigt eine Einladung aus der Adresse: erst ansehen, dann annehmen. Im laufenden Spiel öffnet `pause`; läuft gerade eine Runde, nennt
+sie den gezeigten Stand, nicht den schon errechneten, und aus einer Wiederholung führt sie zurück zum Bericht. Was hinter einer Seite
 liegt (Karte und Oberfläche), ist `inert`. Eine Seite ist ein Eintrag in `PAGES`; ihre Bedienelemente tragen `data-do="aktion"`.
 
 ## 21. Partien auf zwei Geräten (`net.js`)
@@ -828,10 +867,12 @@ Net.on(f) · Net.state · Net.last        // Meldungen, Stand der Verbindung, zu
 **Code:** `TW3`, `I` (Einladung) oder `O` (Befehle), sechs Zeichen Kennung, Punkt, dann Prüfsumme und Text in Base64. Der Text ist
 verschleiert, damit man die Befehle des Gegners nicht aus Versehen mitliest; gegen Absicht schützt das nicht.
 
-**Ablauf per Brief:** Der Zustand `{ kind, id, code, sent: { rd, l, code, out }, got }` liegt im Spielstand. `sent` sind die zuletzt
-versiegelten Befehle, `out` wird 1, sobald ihr Brief kopiert oder geteilt ist. `got` ist der Brief der Gegenseite: Er darf früher kommen,
-bleibt liegen und übersteht Speichern und Neuladen. Sind beide da, beginnt die Runde. Ist der eigene aber noch nicht hinaus, bleibt
-der Briefbogen offen, bis jemand *Play round* drückt; sonst säße die andere Seite in dieser Runde fest.
+**Ablauf per Brief:** Der Zustand `{ kind, id, code, sent: { rd, l, code, out }, got }` liegt im Spielstand. `sent` sind die
+zuletzt versiegelten Befehle, `out` wird 1, sobald ihr Brief kopiert oder geteilt ist. Versiegelt heißt gesichert: `main.js`
+speichert im selben Augenblick, damit niemand nach dem Schließen des Fensters anders plant, als in seinem Brief steht. `got` ist
+der Brief der Gegenseite: Er darf früher kommen, bleibt liegen und übersteht Speichern und Neuladen. Sind beide da, beginnt die
+Runde. Ist der eigene aber noch nicht hinaus, bleibt der Briefbogen offen, bis jemand *Play round* drückt; sonst säße die andere
+Seite in dieser Runde fest.
 
 **Fremder Text:** `Net.read` prüft Prüfsumme, Aufbau, Karte und Regeln. Eine Einladung mit unbekannten oder unmöglichen Regeln wird
 abgelehnt statt still geändert, denn sonst liefen die beiden Partien von der ersten Runde an auseinander. `Net.arrive` prüft Partie,

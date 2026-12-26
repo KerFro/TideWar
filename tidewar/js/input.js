@@ -430,7 +430,7 @@ const Input = (() => {
       },
       ax = (i) => (abs(g.axes[i] || 0) > 0.18 ? g.axes[i] : 0),
       on = (i) => g.buttons[i] && g.buttons[i].value;
-    const [a0, b, x, y0, lb, rb, , , sel, start, ls] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(hit),
+    const [a0, b, x, y0, lb, rb, , , sel, start, ls, rs] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(hit),
       a = a0 && !echo("pad A"),
       y = y0 && !echo("pad Y"),
       dx = ax(0) + (on(15) || 0) - (on(14) || 0),
@@ -438,9 +438,11 @@ const Input = (() => {
     if (a0 || b || x || y0 || ls || start) Snd.on();
     if (a0 || b || x || y0 || ls || dx || dy || ax(2) || ax(3)) UI.stay();
     if (start) return Menu.page ? Menu.back() : back();
-    if (b) return back(1);
-    // Menüs und Dialoge: Fokus wandert durch die Bedienelemente
-    const root = Menu.page ? document.getElementById("menu") : letter() || (UI.modal ? document.getElementById("hud") : null);
+    // Menüs, Dialoge und, solange der Fokus dort ist (Bauliste, rechter Stick gedrückt), die Oberfläche: Er wandert durch die Knöpfe
+    const hud = document.getElementById("hud"),
+      inner = !Menu.page && !UI.modal && hud.contains(document.activeElement),
+      root = Menu.page ? document.getElementById("menu") : letter() || (UI.modal || inner ? hud : null);
+    if (b) return inner && document.activeElement.blur(), back(1);
     pad.t -= rt;
     const go = hypot(dx, dy) > 0.5 && pad.t <= 0;
     if (hypot(dx, dy) < 0.3) pad.t = 0;
@@ -458,6 +460,7 @@ const Input = (() => {
     if (!Game.S || Game.mode == "demo") return;
     if (go) step(atan2(dy, dx));
     if (a) scene() ? Cinema.skip() : Game.phase == "plan" ? Game.hov && act(Game.hov.c, Game.hov.r) : advance();
+    if (rs || (a && Game.planning() && Game.sel && Game.sel.site)) requestAnimationFrame(() => UI.enter());
     if (x) show(Game.next());
     if (y) advance();
     if (lb) View.cam.turn(-PI / 12);

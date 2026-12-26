@@ -14,6 +14,9 @@ const SIZES = [
 ];
 /** Enge Fälle: kleine Handys, große Schrift, Tablets (Breite, Höhe, Schriftgröße) */
 const TIGHT = [
+  [800, 304, 1],
+  [800, 304, 1.3],
+  [844, 340, 1],
   [320, 480, 1],
   [320, 568, 1],
   [360, 640, 1.3],
@@ -68,6 +71,49 @@ function mends() {
     "aircraft in the open": run([["H", 1, 5, 4]]),
   };
 }
+/** Übersetzen nach den Regeln, für das Handbuch: Was passt wo hinein, und wie läuft eine Runde mit Transporter ab? */
+function ferry() {
+  const { UN, Maps, Sim, Rules, Plan } = core(),
+    // U: [Kürzel, Seite, Spalte, Zeile, Kennung des Transporters]
+    set = (U, mp = 1) => {
+      const S = Sim.create(Maps.parse({ n: "Test", rows: Array(7).fill(".".repeat(20)), flats: false }), { wx: 0, drops: 0, tide: 0 });
+      S.U = [...U, ["T", 2, 19, 0], ["T", 1, 0, 6]].map(([k, p, c, r, v], i) => ({ id: i + 1, k, p, c: v ? -1 : c, r: v ? -1 : r, hp: UN[k].hp, x: 0, dig: 0, f: 0, ...(v ? { in: v } : {}) }));
+      S.nid = S.U.length + 1;
+      S.mp = mp;
+      Rules.touch(S);
+      return S;
+    },
+    fits = {},
+    give = (S, l, q) => Plan.add(S, 1, l, q),
+    drive = (S, l) => [...Plan.moves(S, 1, l, S.U[1]).go.values()].reduce((a, b) => (b.at(-1)[0] > a.at(-1)[0] ? b : a)), // so weit wie möglich nach Osten
+    off = (S, l) => Plan.unloads(S, 1, l, S.U[1], 1).reduce((a, b) => (b[0] > a[0] ? b : a));
+  for (const v in UN) {
+    if (!UN[v].carry) continue;
+    const l = Object.keys(UN).filter((k) => { const S = set([[k, 1, 2, 3], [v, 1, 4, 3]]); return Rules.boards(S, S.U[0], S.U[1]); }),
+      all = (f) => String(l) == Object.keys(UN).filter((k) => f(UN[k]) && !UN[k].big && !UN[k].carry);
+    fits[UN[v].n] = [UN[v].carry.n, all((d) => d.foot) ? "foot" : all((d) => d.land) ? "land" : l];
+  }
+  // Einsteigen, fahren, aussteigen in einer Runde: Am Ende steht der Trupp weit jenseits der eigenen Reichweite
+  let S = set([["T", 1, 2, 3], ["G", 1, 4, 3]]),
+    l = [];
+  const [b] = Plan.moves(S, 1, l, S.U[0]).on.values();
+  l = give(S, l, { t: "m", u: 1, path: b.path, on: 2 });
+  l = give(S, l, { t: "m", u: 2, path: drive(S, l) });
+  let [c, r] = off(S, l);
+  l = give(S, l, { t: "u", u: 2, id: 1, c, r });
+  Sim.step(S, { 1: l, 2: [] });
+  const crossed = l.length == 3 && S.U[0].in == null && S.U[0].c == c && S.U[0].r == r && c - 2 > UN.T.mv + 2;
+  // Umgekehrt befohlen: Der Fahrbefehl streicht das Aussteigen am alten Ort
+  S = set([["T", 1, 0, 0, 2], ["G", 1, 4, 3]]);
+  [c, r] = off(S, []);
+  l = give(S, [], { t: "u", u: 2, id: 1, c, r });
+  const early = l.length == 1 && String(give(S, l, { t: "m", u: 2, path: drive(S, l) }).map((q) => q.t)) == "m";
+  // Wird der Transporter zerstört, ist die Ladung mit ihm fort
+  S = set([["T", 1, 0, 0, 2], ["G", 1, 4, 3], ["M", 2, 5, 3]]);
+  S.U[1].hp = 1;
+  Sim.step(S, { 1: [], 2: [{ t: "a", u: 3, e: 2 }] });
+  return { fits, crossed, early, lost: !S.U.some((u) => u.id < 3) && S.stat[1].lost == 2 };
+}
 /** Fehler der Seite, ohne Dateien, die noch entstehen. */
 const faults = (P) => P.errors.filter((e) => !/404|Failed to load resource/.test(e));
 
@@ -79,12 +125,36 @@ const KIT = `window.Kit = {
     for (const a of document.getAnimations()) if (a.effect.getComputedTiming().endTime < 1e6) a.finish();
   },
   shown: (e) => e.offsetParent && !e.closest("[inert],[hidden]") && getComputedStyle(e).visibility != "hidden",
+  /** Rollt e zur Mitte hin, aber nur in Kästen, die auch ein Mensch rollen kann: scrollIntoView verschiebt selbst solche mit
+      overflow: hidden, und ein unerreichbarer Knopf fiele nicht auf. */
+  bring(e) {
+    for (let p = e.parentElement; p; p = p.parentElement) {
+      const s = getComputedStyle(p), b = e.getBoundingClientRect(), q = p.getBoundingClientRect();
+      if (/auto|scroll/.test(s.overflowY)) p.scrollTop += b.top + b.height / 2 - q.top - q.height / 2;
+      if (/auto|scroll/.test(s.overflowX)) p.scrollLeft += b.left + b.width / 2 - q.left - q.width / 2;
+    }
+  },
+  /** Die Seite selbst rollt nie, und niemand könnte sie zurückrollen. Ist sie größer als der Schirm, etwa durch einen unsichtbaren
+      Vorlesetext, schiebt der nächste Fokus sie mitsamt dem Zurück-Knopf aus dem Bild. */
+  loose() {
+    const M = document.getElementById("menu"), bad = [];
+    if (M.scrollHeight > M.clientHeight + 1) bad.push("die Seite ist höher als der Schirm: " + M.scrollHeight);
+    if (M.scrollWidth > M.clientWidth + 1) bad.push("die Seite ist breiter als der Schirm: " + M.scrollWidth);
+    // Auf dem Titelbild liegt das Verzeichnis frei neben oder unter dem Schriftzug
+    const a = Kit.root().querySelector(".m-logo"), t = Kit.root().querySelector(".m-toc ul");
+    if (a && t) {
+      const p = a.getBoundingClientRect(), q = t.getBoundingClientRect();
+      if (p.left < q.right && q.left < p.right && p.bottom > q.top + 2) bad.push("das Verzeichnis liegt über dem Schriftzug: " + Math.round(p.bottom - q.top));
+    }
+    return bad;
+  },
   /** Bedienelemente, die man nicht erreicht, die verdeckt oder für Finger zu klein sind. */
   reach(finger) {
-    const bad = [];
+    const bad = [], M = document.getElementById("menu");
+    bad.push(...Kit.loose());
     for (const e of Kit.root().querySelectorAll("button, input, textarea, a[href], [role=spinbutton]")) {
       if (!Kit.shown(e) || e.getAttribute("aria-hidden") == "true" && !finger) continue;
-      e.scrollIntoView({ block: "nearest", inline: "nearest" });
+      Kit.bring(e);
       const b = e.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2,
         t = document.elementFromPoint(x, y), n = (e.dataset.do || e.id) + " " + (e.textContent || "").trim().slice(0, 24);
       if (b.left < -1 || b.right > innerWidth + 1 || b.top < -1 || b.bottom > innerHeight + 1) bad.push("außerhalb: " + n);
@@ -96,7 +166,7 @@ const KIT = `window.Kit = {
   /** Texte, die seitlich aus dem Bild oder aus ihrem Blatt ragen. */
   spill() {
     const bad = [];
-    for (const e of Kit.root().querySelectorAll("h1,h2,h3,p,b,span,li,dt,dd,td,th,label,button,figcaption")) {
+    for (const e of Kit.root().querySelectorAll("h1,h2,h3,p,b,i,em,span,li,dt,dd,td,th,label,button,figcaption")) {
       if (!Kit.shown(e) || !e.textContent.trim() || e.closest(".sr, [aria-hidden=true]")) continue;
       const b = e.getBoundingClientRect(), side = e.closest(".m-chart, .m-index, .m-tabs, .m-wide-table");
       if (b.width && !side && (b.left < -1 || b.right > innerWidth + 1)) bad.push(e.className + " " + e.textContent.trim().slice(0, 30));
@@ -352,15 +422,113 @@ describe("Menüs", { concurrency: 2 }, () => {
       });
       await t.test("kleine Handys, Tablets und große Schrift: nichts ragt heraus, alles lässt sich treffen", async () => {
         const bad = [];
+        // Jeder Platz ist belegt: Überall stehen „Continue“ und die Hinweise auf dem Titelbild
+        await P.eval(`for (const [mode, map, n, name] of [["hot", "lamp", 11, "Six Lamps"], ["camp", "k1", 12, "The Long Way Round"]])
+          Save.keep(Lab.save(Lab.fight(map, n), { mode, info: { name, mis: mode == "camp" ? "light" : "" } })); 0`);
         for (const [w, h, u] of TIGHT) {
           await size(w, h, u, 1);
           for (const p of PAGES) {
             await show(p);
             const l = [...(await P.eval("Kit.spill()")), ...(await P.eval("Kit.reach(true)"))];
             bad.push(...l.map((x) => `${p} ${w}×${h} ×${u}: ${x}`));
+            if (/^(campaign|skirmish|hotseat)$/.test(p) && !(await P.eval(`!!document.querySelector("${LIVE}[data-do=resume]")`))) bad.push(p + ": kein „Continue“");
           }
         }
         assert.deepEqual(bad, []);
+      });
+      await t.test("Kampagne quer auf dem Handy: „Open the orders“ steht bei jeder Mission im Bild, ohne zu rollen", async () => {
+        const bad = [];
+        await P.eval(`Lab.prof("all"); 0`);
+        const l = await P.eval("Campaign.list.map((m) => m.id)");
+        for (const [w, h, u] of [[800, 304, 1], [844, 340, 1], [844, 390, 1.3], [800, 304, 1.3], [568, 320, 1]]) {
+          await size(w, h, u, 1);
+          for (const id of l) {
+            await open("campaign", JSON.stringify(id));
+            const r = await P.eval(`(Kit.still(), (() => { const b = document.querySelector("${LIVE}[data-do=orders]"), r = b.getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && b.contains(t) ? "" : [r.top, r.bottom].map(Math.round) + " von " + innerHeight })())`);
+            if (r) bad.push(`${id} ${w}×${h} ×${u}: ${r}`);
+          }
+          // Das Gespräch vor der Auswertung: Weiter und Überspringen bleiben im Bild
+          await open("result", 'Lab.result("light")');
+          bad.push(...(await P.eval(`(Kit.still(), !document.querySelector("${LIVE}[data-do=skip]") ? ["kein Gespräch"] : Kit.reach(true))`)).map((x) => `Gespräch ${w}×${h} ×${u}: ${x}`));
+        }
+        assert.deepEqual(bad, []);
+        await P.eval(`Lab.prof("mid"); 0`);
+        await size(1280, 800);
+      });
+      await t.test("Titel: „Continue“ bietet die zuletzt gespielte Partie an, die übrigen stehen an ihrem Punkt", async () => {
+        const see = async () => {
+            await open("title");
+            return P.eval(`Object.fromEntries([...document.querySelectorAll("${LIVE}.m-item")].map((b) => [b.dataset.k, b.querySelector("i")?.textContent ?? ""]))`);
+          },
+          put = (mode, map, n, name, at) => P.eval(`Save.keep(Lab.save(Lab.fight("${map}", ${n}), { mode: "${mode}", at: ${at}, info: { name: "${name}", mis: "" } })); 0`),
+          none = { campaign: "", skirmish: "", hotseat: "", online: "" },
+          T = Date.now() - 1e6;
+        await P.eval(`Lab.prof("fresh"); 0`);
+        assert.deepEqual(await see(), none, "nichts gespeichert: kein Continue, keine Hinweise");
+        await put("camp", "k1", 5, "Low Light", T);
+        assert.deepEqual(await see(), { resume: "Low Light, round 6.", ...none });
+        await put("ai", "k2", 3, "Twin Lakes", T + 1e3);
+        await put("hot", "tea", 1, "Tea Break", T + 2e3);
+        assert.deepEqual(await see(), { resume: "Tea Break, round 2.", ...none, campaign: "Round 6 waiting", skirmish: "Round 4 waiting" });
+        // Fernpartien: Auch sie kann die letzte gewesen sein. Gesagt wird, wessen Befehle fehlen
+        const mail = (id, name, at, sent) =>
+          P.eval(`(() => { const S = Lab.fight("k1", 2); Save.keepNet("${id}", Lab.save(S, { mode: "net", at: ${at}, info: { name: "${name}" }, net: { kind: "letter", id: "${id}", sent: ${sent} && { rd: S.rd - ${sent == 2 ? 1 : 0}, l: [], code: "x", out: ${sent == 3 ? 0 : 1} } } })) })(); 0`);
+        await mail("aaaaaa", "Six Lamps", T + 3e3, 1);
+        assert.deepEqual(await see(), { resume: "Six Lamps, round 3. Waiting for their orders.", campaign: "Round 6 waiting", skirmish: "Round 4 waiting", hotseat: "Round 2 waiting", online: "" });
+        await mail("bbbbbb", "Green Valley", T + 500, 0);
+        assert.equal((await see()).online, "Your orders are due", "in einer anderen Fernpartie ist man dran");
+        await mail("bbbbbb", "Green Valley", T + 4e3, 2);
+        assert.deepEqual([(await see()).resume, (await see()).online], ["Green Valley, round 3. Your orders are due.", ""], "die versiegelten Befehle gehören zur Runde davor");
+        await mail("bbbbbb", "Green Valley", T + 5e3, 3);
+        assert.equal((await see()).resume, "Green Valley, round 3. Your letter is due.", "versiegelt, aber noch nicht abgeschickt");
+        await P.eval("App.calls.length = 0; 0");
+        await P.clickOn(LIVE + "[data-k=resume]");
+        assert.deepEqual(await P.eval("App.calls.filter((c) => c[0] == 'resume')"), [["resume", "bbbbbb"]]);
+        await P.eval(`Lab.prof("mid"); 0`);
+      });
+      await t.test("Neu beginnen: Gefragt wird nur, wenn genau dieser Platz belegt ist, und erst ab Runde 2. „Continue“ steht daneben", async () => {
+        const PUT = { camp: ["k1", "Low Light"], ai: ["k2", "Twin Lakes"], hot: ["tea", "Tea Break"] },
+          put = (k, n) => P.eval(`Save.keep(Lab.save(Lab.fight("${PUT[k][0]}", ${n}), { mode: "${k}", gid: "${k}", info: { name: "${PUT[k][1]}", mis: "" } })); 0`),
+          asked = () => P.eval(`document.querySelector(".m-ask:not([inert]) p")?.textContent ?? ""`),
+          begun = () => P.eval(`App.calls.filter((c) => /^(play|mission)$/.test(c[0])).length`),
+          start = async (page) => {
+            await show(page);
+            await P.eval("App.calls.length = 0; 0");
+            await P.clickOn(LIVE + "[data-k=start]");
+            return [await asked(), await begun()];
+          };
+        for (const [page, kind, what, at] of [["skirmish", "ai", "skirmish", "skirmish"], ["hotseat", "hot", "two-player battle", "hotseat"], ["mission", "camp", "mission", "campaign"]]) {
+          const more = () => P.eval(`(() => { const b = document.querySelector("${LIVE}[data-do=resume]"); return b && [b.getAttribute("aria-label"), b.matches(".bt.main")] })()`);
+          await P.eval(`Lab.prof("fresh"); 0`);
+          for (const k in PUT) if (k != kind) await put(k, 5);
+          assert.deepEqual(await start(page), ["", 1], page + ": Was in den anderen Plätzen liegt, bleibt ja da");
+          await open(at);
+          assert.equal(await more(), null, at + ": keine Partie dieser Art, kein „Continue“");
+          await put(kind, 0);
+          assert.deepEqual(await start(page), ["", 1], page + ": In Runde 1 ist noch nichts verloren");
+          await put(kind, 3);
+          assert.deepEqual(await start(page), [`${PUT[kind][1]} is waiting in round 4. One ${what} is kept at a time, and the new one takes its place.`, 0]);
+          await P.clickOn(".m-ask:not([inert]) [data-do=no]");
+          await P.waitFor(`!document.querySelector(".m-ask:not([inert])")`);
+          assert.equal(await begun(), 0, page + ": „Keep it“ behält sie");
+          await P.clickOn(LIVE + "[data-k=start]");
+          await P.clickOn(".m-ask:not([inert]) [data-do=yes]");
+          await P.waitFor(`App.calls.some((c) => /^(play|mission)$/.test(c[0]))`);
+          await open(at);
+          assert.deepEqual(await more(), [`Continue ${PUT[kind][1]}, round 4`, true], at);
+          await P.clickOn(LIVE + "[data-do=resume]");
+          assert.deepEqual(await P.eval("App.calls.filter((c) => c[0] == 'resume')"), [["resume", kind]]);
+        }
+        // Alles löschen nennt jede Partie, die dabei verloren geht
+        await P.eval(`Lab.prof("mid"); 0`);
+        await put("camp", 5);
+        await put("hot", 1);
+        await open("settings");
+        await P.clickOn(LIVE + "[data-do=wipe]");
+        assert.equal(await asked(), "This removes 3 finished missions, all medals and records, your mission in round 6, your skirmish in round 7, your two-player battle in round 2 and 2 online games. Settings stay. There is no way back.");
+        await P.clickOn(".m-ask:not([inert]) [data-do=yes]");
+        await P.waitFor("!Save.last()");
+        await load("page=title&prof=mid"); // die Meldung danach steht sonst noch über den nächsten Seiten
       });
       await t.test("Einsatzbefehl: In jeder Breite liegt jede Stufe des Gegners frei neben dem Startknopf", async () => {
         await size(1280, 800);
@@ -369,7 +537,7 @@ describe("Menüs", { concurrency: 2 }, () => {
         for (const [h, u] of [[800, 1], [620, 1.15], [400, 1]])
           for (let w = h < 500 ? 560 : 480; w <= 1420; w += 47) {
             await size(w, h, u);
-            await sleep(20);
+            await sleep(110); // so lange wartet die Seite, bis sie die Karte in neuer Größe zeichnet
             bad.push(...(await P.eval("Kit.reach(false)")).map((x) => `${w}×${h} ×${u}: ${x}`));
           }
         assert.deepEqual(bad, []);
@@ -385,7 +553,9 @@ describe("Menüs", { concurrency: 2 }, () => {
         assert.ok(on && y == 0 && max > 60, `Tab erreicht das Blatt, es läuft über: ${[on, y, max]}`);
         for (let i = 0; i < 60 && y < max - 1; i++) {
           await P.key("ArrowDown");
+          // Der Browser rollt weich: erst weiterdrücken, wenn das Blatt steht. Sonst ist es beim nächsten Druck schon am Ende
           await sleep(40);
+          await P.eval(`(async () => { const e = ${leaf}; for (let i = 0, n = 0, p = -1; i < 90 && n < 4; i++) { await new Promise(requestAnimationFrame); n = e.scrollTop == p ? n + 1 : 0; p = e.scrollTop; } })()`);
           [on, y] = await at();
           assert.ok(on, "Fokus bleibt beim Rollen auf dem Blatt");
         }
@@ -486,6 +656,11 @@ describe("Menüs", { concurrency: 2 }, () => {
           await see('.m-tabs [aria-selected="true"]', `${w}×${h} Handbuch `);
           await P.eval(`document.querySelector("${LIVE}[data-k=tab-tides]").click(); 0`);
           await see('.m-tabs [aria-selected="true"]', `${w}×${h} Handbuch gewählt `);
+          for (const k of await P.eval(`[...document.querySelectorAll("${LIVE}.m-tabs button")].map((b) => b.dataset.k.slice(4))`)) {
+            await open("manual", JSON.stringify(k));
+            await see('.m-tabs [aria-selected="true"]', `${w}×${h} Handbuch ${k} `);
+            bad.push(...(await P.eval("Kit.loose()")).map((x) => `${w}×${h} Handbuch ${k}: ${x}`));
+          }
         }
         assert.deepEqual(bad, []);
         await P.eval(`Lab.prof("mid"); 0`);
@@ -564,6 +739,7 @@ describe("Menüs", { concurrency: 2 }, () => {
         await size(1280, 800);
       });
       await t.test("Gefecht: jede Regel in jeder Stellung ergibt eine spielbare Partie", async () => {
+        await P.eval(`Lab.prof("fresh"); 0`); // nichts gespeichert: Der Start fragt nicht nach
         await open("skirmish");
         const n = await P.eval(`(async () => {
           const L = [], start = document.querySelector("[data-k=start]");
@@ -608,6 +784,7 @@ describe("Menüs", { concurrency: 2 }, () => {
         await P.clickOn("[data-do=take][data-v=stahl]");
         const co = await P.eval("(App.calls.length = 0, document.querySelector('[data-k=start]').click(), App.calls.find((x) => x[0] == 'play')[1].opt.co)");
         assert.deepEqual(co, ["stahl", "holt"]);
+        await P.eval(`Lab.prof("mid"); 0`);
       });
       await t.test("Handbuch: jede Einheit mit den Werten aus den Daten, Suche findet", async () => {
         await open("manual", '"units"');
@@ -631,7 +808,7 @@ describe("Menüs", { concurrency: 2 }, () => {
           return [T, { foot: Rules.digMax(S, I1), tank: Rules.digMax(S, T1), hover: Rules.digMax(S, { ...T1, k: Object.keys(UN).find((k) => UN[k].mc == "hover") }), star: [4, 5, 24, 25].map((x) => Rules.stars({ x })) }];
         })()`);
         const W = "no one two three four five".split(" ");
-        assert.deepEqual(Object.keys(T), ["Victory", "Healing and repairs", "Digging in", "Experience", "Zones of control", "What both sides know", "Rescue"]);
+        assert.deepEqual(Object.keys(T), ["Victory", "Healing and repairs", "Digging in", "Experience", "Transports", "Zones of control", "What both sides know", "Rescue"]);
         assert.match(T["Digging in"], new RegExp(`up to ${W[R.foot]} on foot and ${W[R.tank]} on wheels`));
         assert.equal(R.hover, 0, "Luftkissen gräbt sich nicht ein");
         assert.deepEqual(R.star, [0, 1, 4, 5], "ein Stern je fünf Punkte, höchstens fünf");
@@ -659,6 +836,13 @@ describe("Menüs", { concurrency: 2 }, () => {
           "aircraft in the open": 0,
         });
         assert.match(T["Healing and repairs"], /held still and held fire gets 2 HP back in your headquarters or on your airfield, 1 in your city, factory or radar station\. .*: 2 HP for land units next to an engineer, for ships in your harbor or next to an oil rig, for aircraft on your airfield, on an oil rig or next to a carrier\. Only the best .* a land unit in the water recovers nothing/);
+        // Übersetzen: wer hineinpasst, in welcher Folge es geschieht, was mit der Ladung wird
+        const F = ferry();
+        assert.deepEqual(F.fits, { APC: [2, "foot"], Skylifter: [2, "foot"], "Landing ship": [2, "land"] });
+        assert.match(T.Transports, /^An APC or a Skylifter takes two infantry units, a landing ship any two land units except a Behemoth or another transport\./);
+        assert.deepEqual([F.crossed, F.early, F.lost], [true, true, true]);
+        assert.match(T.Transports, /everybody boards, then the transport moves, then passengers get off\. So give the transport its move first, .* Lose the transport, and you lose everyone aboard\.$/);
+        assert.match(await P.eval(`[...document.querySelectorAll("${LIVE}.m-plates p")].map((e) => e.textContent).join("\\n")`), /Only an order from their commander can still change it\. In fog, so can somebody you can’t see\./);
         // Die Suche findet sie
         const find = (w) =>
           P.eval(`(() => { const f = document.getElementById("m-find"); f.value = ${JSON.stringify(w)}; f.dispatchEvent(new Event("input", { bubbles: true })); return [...document.querySelectorAll("${LIVE}.m-fine dt")].filter((e) => e.offsetParent).map((e) => e.textContent) })()`);
@@ -667,6 +851,7 @@ describe("Menüs", { concurrency: 2 }, () => {
           ["Healing and repairs", "heal healing repair repairs mend engineer recover"],
           ["Digging in", "dig digs"],
           ["Experience", "star veteran"],
+          ["Transports", "transport transports load unload unloading board boarding aboard embark ferry carry cargo passengers apc skylifter ashore"],
           ["Zones of control", "zones"],
           ["What both sides know", "crates fog"],
           ["Rescue", "rescue drown"],
@@ -800,8 +985,16 @@ describe("Menüs", { concurrency: 2 }, () => {
         assert.deepEqual(await P.eval("App.calls.filter((c) => c[0] == 'play').map((c) => [c[1].mode, c[1].me])"), [["net", 2]]);
         const n = await P.eval("Save.nets().length");
         assert.equal(n, 2);
-        await P.clickOn("[data-do=resume]");
-        assert.ok(await P.eval("App.calls.some((c) => c[0] == 'resume' && c[1])"));
+        // „Continue“ ist der Hauptknopf jeder Zeile, „Delete“ steht daneben. Bei den Six Lamps ist der Brief schon unterwegs
+        await P.eval(`(() => { const s = Save.nets().find((s) => s.net.id == "a7"); s.net.sent.out = 1; s.at = Date.now(); Save.keepNet("a7", s) })(); 0`);
+        await open("online");
+        const rows = await P.eval(`[...document.querySelectorAll("${LIVE}.m-running li")].map((l) => [l.querySelector("h3").textContent, ...[...l.querySelectorAll("button")].map((b) => (b.matches(".main") ? "*" : "") + b.textContent.trim())])`);
+        assert.deepEqual(rows, [["Green Valley", "*Continue", "Delete"], ["Six Lamps", "*Continue", "Copy the letter for round 4", "Delete"]], "wo man selbst dran ist, zuerst");
+        for (const id of ["a7", "c2"]) {
+          await P.eval("App.calls.length = 0; 0");
+          await P.clickOn(`${LIVE}.m-running [data-k=net-${id}]`);
+          assert.deepEqual(await P.eval("App.calls.filter((c) => c[0] == 'resume')"), [["resume", id]]);
+        }
         await P.clickOn("[data-do=scrap]");
         await P.clickOn("[data-do=no]");
         assert.equal(await P.eval("Save.nets().length"), 2);
@@ -843,7 +1036,7 @@ describe("Menüs", { concurrency: 2 }, () => {
           seen[p] = await P.eval(`[document.querySelectorAll("[src]:not(script)").length, document.querySelector("${LIVE}").textContent.includes("<img")]`);
         }
         await sleep(60);
-        assert.deepEqual(seen, { title: [0, true], skirmish: [0, false], online: [0, true] }, "kein Element daraus, der Name steht als Text da");
+        assert.deepEqual(seen, { title: [0, true], skirmish: [0, true], online: [0, true] }, "kein Element daraus, der Name steht als Text da");
         assert.equal(await P.eval("window.hit_ || 0"), 0);
         await P.eval("Net.read = read_; Lab.prof('mid'); 0");
       });

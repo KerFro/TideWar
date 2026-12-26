@@ -197,11 +197,11 @@ if (on("bau")) {
 }
 if (on("gegner")) {
   head(`Stufe ${LV} gegen einfache Spielweisen`);
-  const WHAT = { tanks: "Panzersturm", navy: "Flotte zuerst", air: "Luftwaffe zuerst", turtle: "Einigeln", idle: "tut nichts" };
+  const WHAT = { tanks: "Panzersturm", navy: "Flotte zuerst", air: "Luftwaffe zuerst", turtle: "Einigeln", raid: "Handstreich im Transporter", idle: "tut nichts" };
   SCRIPTS.forEach((s, i) => {
     const l = G.gegner[i](),
       t = tally(l, (k) => 1 + (k & 1));
-    row(WHAT[s].padEnd(20), `${pct(t.q)} ±${(100 * t.e).toFixed(0).padStart(2)}`, `${t.win}:${t.loss} offen ${t.open + t.draw}`.padEnd(16), `Runden ${long(l)}`);
+    row((WHAT[s] || s).padEnd(27), `${pct(t.q)} ±${(100 * t.e).toFixed(0).padStart(2)}`, `${t.win}:${t.loss} offen ${t.open + t.draw}`.padEnd(16), `Runden ${long(l)}`);
   });
 }
 if (on("zeit")) {

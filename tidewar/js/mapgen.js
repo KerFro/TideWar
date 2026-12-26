@@ -171,7 +171,15 @@ m m f . . . b = ~ d d d d d ~ ~ = b L . f f . . . .
 . . . . . . . . = = ~ ~ ~ L = = = = . . . 6 . . . .`,
       roads: "!7,7 12,7 13,6; 1,5 7,7; 1,5 5,2 3,1; 1,5 1,9; 7,7 4,7; 7,7 7,12; 1,9 6,10",
       army: "T6,6 T6,8 Z5,6 L6,7 K5,7 A4,6 R7,6 G7,7+TT H3,6 P7,2 P8,3 N6,3",
-      opt: { fund: [500, 500], mode: "domination", goal: 60, limit: 64 },
+      // Ausgleich hier über das Wasser: Es geht eine Runde früher als sonst, so betritt Seite 2 die Straße zuerst.
+      // Mit dem üblichen Fahrplan nimmt Seite 1 beide Stationen in der Mitte, bevor Seite 2 einen Zug hat.
+      opt: {
+        fund: [500, 500],
+        mode: "domination",
+        goal: 60,
+        limit: 64,
+        tides: { intro: [[0, 1]], loop: [[-1, 4], [0, 2], [1, 4], [0, 2]] },
+      },
     },
     {
       id: "wreck",
@@ -242,7 +250,7 @@ d ~ ~ m . . c . b ~ ~ d d d b c ~ d ~ b . . . m m ~ ~ d
  . 9 . . . b = = = b . b = = b . . . . = = = = b . . = = b . . 6 . .
 . . . . . . = = = b . b = = = = . L . . = = = . . b = = = . . 2 . .`,
       roads: "1,5 3,4; 1,5 2,7 7,10 13,3 16,7 17,6; 13,3 11,1; 3,4 2,2; 7,10 6,10; 2,7 1,10",
-      army: "R4,6 R5,9 L4,5 L4,7 K3,6 G3,7+TT S2,6 A3,8 W1,8 T4,8 T5,6 H1,7",
+      army: "R4,6 R5,9 L4,5 L4,7 K3,6 G3,7+TT S2,6 A3,8 W1,8 T4,8 T5,6 H1,7 2:T4,9",
       opt: { fund: [600, 600], limit: 64 },
     },
     {
@@ -324,7 +332,7 @@ f f . . . . f . ~ d d d d ~ . . . f . ~ d ~ . . . m m f
       roads: "2,9 5,9 10,10; 5,9 4,7 2,6 4,4 14,4 19,5 22,5 28,3; 4,4 2,1; 2,9 3,12 1,15 5,16 6,15; 5,16 10,21",
       army:
         "T8,9 T8,7 T7,12 T6,14 Z7,9 E6,10 r9,11 R8,6 L7,8 K8,8 K7,10 A6,8 W5,10 F6,9 G6,11+TT H4,8 I3,7 " +
-        "P12,9 P12,10 D13,9 N11,10 C11,9+TT Y14,10/13,10 2:T3,8",
+        "P12,9 P12,10 D13,9 N11,10 C11,9+TT Y14,10/13,10 S3,8 2:T3,10", // ohne Flugabwehr am HQ gewinnt der erste Hubschrauber
       opt: { fund: [900, 900], limit: 64 },
     },
   ];

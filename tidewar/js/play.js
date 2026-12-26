@@ -6,7 +6,7 @@
 //
 // Meldungen:
 //   start          neue Partie · phase (phase) plan · pass · wait · play · over
-//   sel            Auswahl geändert · hover · orders Befehlsliste geändert
+//   sel            Auswahl geändert · hover · orders Befehlsliste geändert · marks andere Markierungen auf der Karte
 //   beat (l, i, n, O) nächster Takt des Abspielens (gleichzeitige Ereignisse, O: was davon verborgen ist) · ev (e, o) einzelnes sichtbares
 //                  Ereignis, bevor es gilt · after (e, o) nachdem es gilt
 //   round (rd) · ask (ask) Frage der Mission · toast (text, art) · over (S) · quit
@@ -36,6 +36,8 @@ const Game = (() => {
     info: null, // Angaben zur Partie: { map, mis, name, opt … }
     held: null, // hot: versiegelte Befehle von Spieler 1, während Spieler 2 plant
     pause: false,
+    encore: false, // die letzte Runde läuft mitten in der Planung noch einmal, siehe rerun()
+    hurry: false, // Wiederholung ohne Vorführung zu Ende bringen, siehe finish()
   };
   let undoL = [],
     redoL = [],
@@ -43,7 +45,7 @@ const Game = (() => {
     done = null, // beendet die laufende Planung
     ready = null, // beendet das Weitergeben
     link = null, // Online-Verbindung
-    last = null, // letzte Runde { V, ev } für Hotseat mit Nebel
+    last = null, // letzte Runde { V: Stand davor, ev }; nach dem Laden erst auf Nachfrage, siehe past()
     kept = null, // geladene Befehle, bis ihre Planung beginnt
     brain = null; // laufende KI-Rechnung
 
@@ -100,6 +102,8 @@ const Game = (() => {
       log: o.log ? o.log.map((x) => x) : [],
       info: about(o),
       pause: false,
+      encore: false,
+      hurry: false,
     });
     X.init = o.init ? o.init : Sim.clone(X.S);
     link = o.link || null;
@@ -121,6 +125,30 @@ const Game = (() => {
       throw e;
     });
     return X.run;
+  }
+  /** Die letzte Runde { V: Stand davor, ev }, nach dem Laden aus dem Befehlsprotokoll nachgerechnet; null vor der ersten. */
+  function past() {
+    if (last || !X.log.length) return last;
+    const S = Sim.clone(X.init);
+    for (const [a, b] of X.log) last = { V: Sim.clone(S), ev: Sim.step(S, { 1: a, 2: b }) };
+    return last;
+  }
+  /** Geht die bisherigen Runden aus dem Befehlsprotokoll durch, ohne sie vorzuführen: f(e, o, V) für jedes Ereignis, das Seite v
+      gesehen hat, in der Reihenfolge der Vorführung; V ist der Stand davor, o wie bei „ev“. Nur die letzten n Runden, und auch
+      von denen die letzten skip nicht. */
+  function recall(v, f, skip = 0, n = 12) {
+    const S = Sim.clone(X.init),
+      L = skip ? X.log.slice(0, -skip) : X.log;
+    L.forEach(([a, b], i) => {
+      const V = i >= L.length - n && Sim.clone(S),
+        ev = Sim.step(S, { 1: a, 2: b });
+      if (V)
+        for (const l of beats(ev)) {
+          const o = l.map((e) => (e.e == "win" ? {} : seen(V, e, v)));
+          l.forEach((e, k) => o[k] && f(e, o[k], V));
+          l.forEach((e) => Sim.apply(V, e));
+        }
+    });
   }
   /** Beendet die laufende Partie, ohne zu speichern. */
   function quit(quiet) {
@@ -153,13 +181,14 @@ const Game = (() => {
         rd = X.S.rd;
       X.log.push([o[1], o[2]]);
       const ev = Sim.step(X.S, { 1: o[1], 2: o[2] });
-      if (X.mode == "hot" && X.S.fog && !X.S.over) {
+      last = { V: V0, ev };
+      if ((X.mode == "hot" && X.S.fog && !X.S.over) || X.hurry) {
         // Mit Nebel sieht jede Seite die Runde aus eigener Sicht, kurz bevor sie plant
-        last = { V: V0, ev };
         X.V = Sim.clone(X.S);
+        if (X.hurry) emit("shown", X.V);
       } else {
         const v = X.mode == "hot" || X.mode == "demo" || X.mode == "replay" ? 0 : X.me;
-        await show(live, V0, ev, v);
+        await show(live, Sim.clone(V0), ev, v);
       }
       if (!live()) return;
       emit("round", rd);
@@ -197,14 +226,13 @@ const Game = (() => {
         await phase("pass");
         await new Promise((r) => (ready = r));
         if (!live()) return o;
-        if (last) await show(live, Sim.clone(last.V), last.ev, p);
+        if (S.fog && past()) await show(live, Sim.clone(last.V), last.ev, p);
         if (!live()) return o;
         o[p] = await human(p);
         if (!live()) return o;
         if (p == 1) X.held = o[1];
       }
       X.held = null;
-      last = null;
       X.viewer = 0;
       return o;
     }
@@ -245,9 +273,13 @@ const Game = (() => {
     const w = new Promise((r) => (done = r));
     phase("plan");
     emit("orders");
+    query(p);
+    return w;
+  }
+  /** Stellt die offene Frage der Mission. */
+  function query(p) {
     const a = X.S.mis && X.S.mis.ask;
     if (a && a.p == p && !X.l.some((q) => q.t == "x")) emit("ask", a);
-    return w;
   }
   /** KI rechnen lassen, in kurzen Stücken neben der Darstellung. */
   function think(p, live) {
@@ -426,9 +458,10 @@ const Game = (() => {
       case "contact":
         return u && (u.p == v || !veiled(V, u, v)) ? { vis } : null;
       case "unload":
-        return see(e.c, e.r) ? { vis } : null;
+        // Wer im Wald oder in der Stadt aussteigt oder dort zu den Waffen greift, ist dort schon in Deckung
+        return u && (u.p == v || !veiled(V, { ...u, c: e.c, r: e.r }, v)) ? { vis } : null;
       case "spawn":
-        return e.u.p == v || !v || (see(e.u.c, e.u.r) && UN[e.u.k].cl != "u") ? { vis } : null;
+        return e.u.p == v || !veiled(V, e.u, v) ? { vis } : null;
       case "cap":
       case "siege":
       case "ruin":
@@ -472,6 +505,32 @@ const Game = (() => {
     X.rush = 0;
     X.V = Sim.clone(X.S);
     emit("shown", X.V);
+  }
+  /** Zeigt mitten in der Planung noch einmal, was in der letzten Runde geschah. Befehle, Rückgängig und bewusst Wartende bleiben. */
+  async function rerun() {
+    const o = planning() && past(),
+      { id, p, l } = X;
+    if (!o) return false;
+    const live = () => X.id == id;
+    X.encore = true;
+    kept = l; // damit save() die Befehle auch währenddessen sichert
+    await show(live, Sim.clone(o.V), o.ev, X.mode == "hot" && !X.S.fog ? 0 : p);
+    if (!live()) return false;
+    X.encore = false;
+    kept = null;
+    X.viewer = p;
+    X.sel = null; // beim Zusehen Angeklicktes taugt nur zum Ansehen
+    phase("plan");
+    emit("orders");
+    query(p);
+    return true;
+  }
+  /** Bringt eine Wiederholung ohne weitere Vorführung zu Ende; danach meldet sich „over“ wie sonst. */
+  function finish() {
+    if (X.mode != "replay" || !X.S) return;
+    X.hurry = true;
+    X.rush = 2;
+    emit("skip", 2);
   }
 
   // ---------- Auswahl ----------
@@ -562,14 +621,12 @@ const Game = (() => {
         // Zweiter Klick: Bauplatz unter der Einheit oder Auswahl aufheben
         return yard(t) && role() == "M" && Plan.leaving(l, u) ? pickSite(t) : select(null);
       }
-      const b = s.on.get(i);
-      if (b) {
-        put({ t: "m", u: s.u.id, path: b.path, on: b.v });
-        return select(null);
-      }
-      if (s.go.has(i)) {
-        put({ t: "m", u: s.u.id, path: s.go.get(i) });
-        return select(null);
+      const b = s.on.get(i),
+        w = b ? b.path : s.go.get(i);
+      if (w) {
+        put(b ? { t: "m", u: s.u.id, path: w, on: b.v } : { t: "m", u: s.u.id, path: w });
+        // Erst fahren, dann aussteigen: Wer Leute an Bord hat, bleibt gewählt, bis klar ist, wer am Ziel von Bord geht
+        return Plan.riders(S, X.l, s.u).length ? pickUnit(s.u) : select(null);
       }
       if (u && s.tg.some((e) => e.id === u.id)) {
         if (o.touch && s.aim !== u.id) return select({ ...s, aim: u.id });
@@ -601,6 +658,8 @@ const Game = (() => {
   const close = (u, c, r) =>
     Hex.dist(u, { c, r }) <= Math.max(1, UN[u.k].mv) + 2 || !!zoneAt(X.S, c, r);
   const zoneAt = (S, c, r) => ((S.mis && S.mis.zones) || []).find((z) => z.hex.some((h) => h[0] == c && h[1] == r)) || null;
+  /** Die Einheit am Satzanfang: ihr Name oder ihre Gattung. */
+  const who = (u) => u.nm || "The " + (u.as || UN[u.k].n).toLowerCase();
   /** Warum u in dieser Runde nicht auf das Feld kommt, in einem Satz. */
   function why(u, c, r) {
     const { S, p, l } = X,
@@ -611,8 +670,7 @@ const Game = (() => {
       fits = (lv, j = i, k = i, dir = 0) => Rules.step(V, u.k, j, k, dir, lv) < 90,
       // In wie vielen Runden der Pegel f erfüllt; der Fahrplan steht fest
       when = (f) => Array.from({ length: 12 }, (_, n) => n + 1).find((n) => f(Rules.tideAt(V, S.rd + n))),
-      soon = (n) => (n == 1 ? "next round" : `in ${n} rounds`),
-      who = u.nm || "The " + (u.as || UN[u.k].n).toLowerCase();
+      soon = (n) => (n == 1 ? "next round" : `in ${n} rounds`);
     if (Rules.stunned(V, v)) return `Blacked out until round ${v.st}.`;
     if (Rules.aground(V, v)) {
       const n = when((lv) => lv >= 0);
@@ -621,8 +679,9 @@ const Game = (() => {
     if (!fits(Rules.lvl(V))) {
       const n = when((lv) => fits(lv)),
         wet = Rules.eff(V, t) == "~";
-      if (n) return wet ? `Under water. It falls dry ${soon(n)}.` : `Too dry for a ship. It floods ${soon(n)}.`;
-      return `${who} cannot enter ${Rules.called(V, t).toLowerCase()}.`;
+      if (n && UN[u.k].sea) return wet ? `Too shallow for a submarine. High tide ${soon(n)}.` : `Too dry for a ship. It floods ${soon(n)}.`;
+      if (n) return `Under water. It falls dry ${soon(n)}.`;
+      return `${who(u)} cannot enter ${Rules.called(V, t).toLowerCase()}.`;
     }
     if (Plan.taken(S, p, l, u).has(i)) return "Another unit is heading there.";
     // Ohne den Gegner gerechnet: Sperrt er den Weg, oder ist es einfach zu weit?
@@ -659,14 +718,21 @@ const Game = (() => {
   /** Nimmt einen Befehl auf. */
   function put(q) {
     if (!planning()) return false;
-    const n = X.l.length,
-      l = Plan.add(X.S, X.p, X.l, q),
-      ok = l.some((x) => x.t == q.t && x.u === q.u && x.k == q.k && x.i === q.i && x.id === q.id);
+    const l = Plan.add(X.S, X.p, X.l, q),
+      ok = l.some((x) => x.t == q.t && x.u === q.u && x.k == q.k && x.i === q.i && x.id === q.id),
+      // Was der neue Befehl verdrängt, ohne es einfach zu ersetzen
+      gone = X.l.filter((x) => !l.includes(x) && !Plan.replaces(q, x));
     if (!ok) {
       toast("That order is not possible right now.", "no");
       return false;
     }
-    if (l.length < n) toast("Another order no longer fits and was removed.", "warn");
+    if (gone.length)
+      toast(
+        gone.every((x) => x.t == "u" && x.u === q.u)
+          ? `${gone.length > 1 ? "They stay" : who(byId(X.S, gone[0].id)) + " stays"} aboard. Choose again who goes ashore at the new place.`
+          : "Another order no longer fits and was removed.",
+        "warn",
+      );
     keep(l, less(q.u));
     emit("order", q);
     return true;
@@ -748,7 +814,7 @@ const Game = (() => {
       z = T.mis && !(T.mis.goal && T.mis.goal[p]) ? (T.mis.zones || []).filter((z) => !z.p || z.p == p).flatMap((z) => z.hex) : [];
     if (z.length) T.mis.goal = { ...T.mis.goal, [p]: z };
     for (const id of calm) by.add(id);
-    const more = AI.plan(T, p, 3, { w: { pow: 0 }, by, hurt }).filter((q) => q.t != "p" && q.t != "x" && (q.t != "b" || all));
+    const more = AI.plan(T, p, 3, { w: { pow: 0, slip: 1e9, save: 1, stay: 0.5 }, by, hurt }).filter((q) => q.t != "p" && q.t != "x" && (q.t != "b" || all));
     // Alles auf einmal: Oft macht einer das Feld frei, auf das der Nächste zieht
     let o = Plan.fix(S, p, [...l, ...more]);
     if (!l.every((q) => o.includes(q))) o = l;
@@ -848,9 +914,10 @@ const Game = (() => {
   /** Was der Kommandeursbefehl i den eigenen Leuten antäte: { flood, aground } = Einheiten, die bis zur nächsten Runde festsäßen. */
   function risk(i) {
     const o = { flood: 0, aground: 0 },
+      co = planning() && CO[X.S.co[X.p]], // manche Mission beginnt ohne Kommandeur
       l = X.l.filter((q) => q.t != "p"),
       n = (l, k) => alerts(l).filter((a) => a.k == k && a.n < 2).length;
-    if (!planning() || !CO[X.S.co[X.p]].pw[i].fx.some((f) => f.t == "tide")) return o;
+    if (!co || !co.pw[i].fx.some((f) => f.t == "tide")) return o;
     for (const k in o) o[k] = Math.max(0, n([...l, { t: "p", i }], k) - n(l, k));
     return o;
   }
@@ -994,19 +1061,23 @@ const Game = (() => {
   /** Alles, was zum Fortsetzen nötig ist (reines JSON), oder null. */
   function save() {
     if (!X.S || !"ai hot net camp".split(" ").includes(X.mode)) return null;
-    // Während des Abspielens ist S schon der neue Stand; Befehle gibt es dann noch keine
+    // Während des Abspielens ist S schon der neue Stand; Befehle gibt es dann noch keine. Hat die Runde die Partie entschieden,
+    // gilt weiter der Stand davor samt Befehlen: Wer das Fenster schließt, ehe das Ergebnis verbucht ist, spielt sie noch einmal
+    const hot = X.mode == "hot",
+      end = X.S.over && last && X.log.length,
+      o = end ? X.log[X.log.length - 1] : [];
     return {
       v: 3,
       mode: X.mode,
-      me: X.mode == "hot" ? 1 : X.me,
+      me: hot ? 1 : X.me,
       lvl: X.lvl,
       info: X.info,
-      S: Sim.clone(X.S),
-      l: X.phase == "plan" || X.phase == "wait" ? X.l : kept || [],
-      held: X.held, // Spieler 1 ist fertig, Spieler 2 plant noch (nur hot)
-      log: X.log,
+      S: Sim.clone(end ? last.V : X.S),
+      l: end ? o[hot ? 1 : X.me - 1] : X.phase == "plan" || X.phase == "wait" ? X.l : kept || [],
+      held: end ? (hot ? o[0] : null) : X.held, // Spieler 1 ist fertig, Spieler 2 plant noch (nur hot)
+      log: end ? X.log.slice(0, -1) : X.log,
       init: X.init,
-      net: link && link.save ? link.save() : null,
+      net: link && link.save ? link.save(!!end) : null,
     };
   }
   /** Neue Partie als Spielstand, ohne sie zu beginnen: Die Einladung zu einer Fernpartie ist oft schon unterwegs, bevor hier
@@ -1027,6 +1098,9 @@ const Game = (() => {
   return Object.assign(X, {
     on,
     emit,
+    recall,
+    rerun,
+    finish,
     toast,
     start,
     quit,

@@ -309,16 +309,16 @@ export class Page {
     await this.touch("touchEnd", []);
   }
   /** Taste drücken und loslassen; mod: "ctrl", "shift" oder "ctrl+shift". */
-  async key(k, mod = "") {
-    await this.down(k, mod);
-    await this.up(k, mod);
+  async key(k, mod = "", o = {}) {
+    await this.down(k, mod, o);
+    await this.up(k, mod, o);
   }
-  down(k, mod = "") {
+  down(k, mod = "", o = {}) {
     const [p, text] = stroke(k, mod);
-    return this.c.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...p, ...(text ? { text } : {}) });
+    return this.c.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...p, ...(text ? { text } : {}), ...o });
   }
-  up(k, mod = "") {
-    return this.c.send("Input.dispatchKeyEvent", { type: "keyUp", ...stroke(k, mod)[0] });
+  up(k, mod = "", o = {}) {
+    return this.c.send("Input.dispatchKeyEvent", { type: "keyUp", ...stroke(k, mod)[0], ...o });
   }
   /** Klickt ein DOM-Element (CSS-Selektor) an seiner sichtbaren Mitte an, wie ein echter Nutzer. */
   async clickOn(sel) {

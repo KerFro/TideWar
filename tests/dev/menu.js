@@ -3,7 +3,7 @@ const App = new Proxy(
   {
     calls: [],
     setup: { mode: "ai", map: "k2", name: "Twin Lakes", lvl: 2, me: 1, opt: {} },
-    can: () => ({ resume: !!Save.game(), restart: true, replay: true }),
+    can: () => ({ resume: !!Save.last(), restart: true, replay: true }),
     title: () => (App.calls.push(["title"]), Menu.open("title")),
     // Wie in main.js, nur ohne zu spielen
     stash(s) {
@@ -13,7 +13,7 @@ const App = new Proxy(
       return id;
     },
     wipe: () => (App.calls.push(["wipe"]), Save.reset()),
-    resume: (id) => (App.calls.push(["resume", id]), id ? Save.nets().some((s) => s.net.id == id) : !!Save.game()),
+    resume: (id) => (App.calls.push(["resume", id]), !!(id ? Save.game(id) || Save.nets().some((s) => s.net.id == id) : Save.last())),
     mapOf: (id) => (Gen.list.find((m) => m.id == id) || { make: () => Gen.make(Gen.parse(id)) }).make(),
   },
   {

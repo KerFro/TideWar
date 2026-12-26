@@ -1,5 +1,5 @@
 // Bedienoberfläche im Browser: echte Klicks, Finger und Tasten gegen tests/dev/hud.html (Karte flach, Ablauf echt),
-// dazu ein Durchgang im richtigen Spiel. Zwei Browser nebeneinander, zusammen gut 25 s.
+// dazu ein Durchgang im richtigen Spiel. Zwei Browser nebeneinander, zusammen knapp 40 s.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { launch, serve, sleep } from "./lib/chrome.mjs";
@@ -221,6 +221,14 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       assert.equal(await text(p, ".h-cash b"), cash.toLocaleString("en-US"));
       assert.ok(cash < 500);
       assert.equal(await p.eval("Game.l.filter((q)=>q.t=='p').length"), 0, "Ziffer gehört der Bauliste, nicht dem Kommandeur");
+      // Das Kurzprofil unter der Liste gehört zur eben bestellten Einheit, auch wenn keine Maus darüberfuhr
+      for (const [i, n] of [["1", 0], ["2", 1], ["1", 0]]) {
+        await p.eval("Game.clear()");
+        await p.key(i);
+        await until(p, "Game.l.length==1");
+        await drawn(p);
+        assert.equal(await text(p, ".h-peek b"), await p.eval(`UN[Game.sel.list[${n}]].n`));
+      }
       await p.eval("Game.clear(),Game.cancel()");
     });
 
@@ -240,6 +248,29 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       assert.match(await text(p, ".h-cargo"), /going ashore/);
       await p.clickOn(`[data-a="stay:${v.l[0]}"]`);
       assert.equal(await p.eval("Game.l.length"), 0);
+      // Erst fahren, dann aussteigen: Die Tafel bleibt offen, und ein neues Ziel sagt, wer wieder an Bord bleibt
+      const far = () => p.eval(`(()=>{const S=Game.S,u=Game.sel.u,l=[...Game.sel.go.keys()].map((i)=>[i%S.W,Math.floor(i/S.W)]).sort((a,b)=>Hex.dist(u,{c:b[0],r:b[1]})-Hex.dist(u,{c:a[0],r:a[1]}));return[l[0],l.find((x)=>Hex.dist({c:x[0],r:x[1]},{c:l[0][0],r:l[0][1]})>2)]})()`),
+        [a, b] = await far();
+      await p.click(...(await px(p, ...a)));
+      await until(p, "Game.l.length==1&&Game.sel&&Game.sel.u");
+      await drawn(p);
+      await p.clickOn(`[data-a="unload:${v.l[1]}"]`);
+      await until(p, "Game.sel&&Game.sel.at&&Game.sel.at.length");
+      assert.ok(await p.eval(`Game.sel.at.every(([c,r])=>Hex.dist({c,r},{c:${a[0]},r:${a[1]}})==1)`), "die Felder liegen am Ziel der Fahrt");
+      await p.click(...(await px(p, ...(await p.eval("Game.sel.at[0]")))));
+      await until(p, "Game.l.length==2");
+      await drawn(p); // die Karte rückt noch neben die Tafel
+      await sleep(120);
+      await p.click(...(await px(p, ...b)));
+      await until(p, "Game.l.length==1");
+      await drawn(p);
+      assert.match(await text(p, ".h-toast"), /stays aboard. Choose again who goes ashore/);
+      assert.equal(await p.eval(`document.querySelectorAll('.h-cargo [data-a^="unload:"]').length`), 2);
+      // Wer erst jetzt einsteigt, kann am Ziel ebenfalls gleich wieder hinaus
+      const x = await p.eval(`(()=>{const S=Game.S,v=Game.sel.u;Game.clear();S.U.splice(S.U.findIndex((u)=>u.id==${v.l[1]}),1);const u=Lab.own((u)=>UN[u.k].cl=="i")[0],t=S.G.find((t)=>Hex.dist(v,t)==1&&!Rules.at(S,t.c,t.r)&&Rules.stand(S,u,t.r*S.W+t.c));Object.assign(u,{c:t.c,r:t.r});Rules.touch(S);Game.put({t:"m",u:u.id,path:[[v.c,v.r]],on:v.id});Game.pickUnit(v);return u.id})()`);
+      await drawn(p);
+      assert.match(await text(p, ".h-cargo"), /boarding/);
+      assert.ok(await p.eval(`!!document.querySelector('[data-a="unload:${x}"]')`));
       await open(p, "map=0&co=reyes,brandt");
     });
 
@@ -376,6 +407,8 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       await open(p, 'map=0&co=reyes,brandt&opt={"mode":"domination","goal":30,"limit":40}');
       const s = await text(p, ".h-goals");
       for (const t of ["Score 30 points first", "Every radar station you own scores 2 points each time both sides have moved", "Or take their headquarters", "Be ahead after round 40"]) assert.ok(s.includes(t), t + " fehlt: " + s);
+      // Die Hilfe an der Punkteleiste sagt dasselbe
+      assert.match(await p.eval(`document.querySelector(".h-race").dataset.tip`), /score for their owner each time both sides have moved. First to 30 wins/);
     });
 
     await step("Karte rückt so, dass die Tafel keine Zielfelder verdeckt; die Einheit bleibt im Bild", async () => {
@@ -388,7 +421,8 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
           await p.eval(`(()=>{Game.cancel();View.cam.to(${u[1]},${u[2]});const q=View.project(${u[1]},${u[2]});View.cam.pan(${w - 420}-q[0],${h * 0.35}-q[1]);Game.pickUnit(Rules.byId(Game.S,${u[0]}))})()`);
           await drawn(p);
           await sleep(120);
-          const r = await p.eval(`(()=>{const b=document.querySelector(".h-dos").getBoundingClientRect(),q=View.project(${u[1]},${u[2]}),n=[...Game.sel.go.keys()].filter((i)=>{const e=View.project(i%Game.S.W,Math.floor(i/Game.S.W));return e[0]>b.left&&e[0]<b.right&&e[1]>b.top&&e[1]<b.bottom}).length;return[n,q[0]]})()`);
+          // Verdeckt ist ein Feld schon, wenn fast die Hälfte davon unter der Tafel liegt
+          const r = await p.eval(`(()=>{const b=document.querySelector(".h-dos").getBoundingClientRect(),q=View.project(${u[1]},${u[2]}),x=View.project(${u[1]}+1,${u[2]}),d=Math.hypot(x[0]-q[0],x[1]-q[1])*.45,n=[...Game.sel.go.keys()].filter((i)=>{const e=View.project(i%Game.S.W,Math.floor(i/Game.S.W));return e[0]>b.left-d&&e[0]<b.right+d&&e[1]>b.top-d&&e[1]<b.bottom+d}).length;return[n,q[0]]})()`);
           if ((r[0] && r[1] > 262) || r[1] < 40) o.push([w, ...u, ...r].join());
         }
       }
@@ -616,6 +650,41 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       }
       assert.equal(all[0], all[1]);
       for (const a of ["end", "panel:foe", "menu"]) assert.ok(all[0].split(",").includes(a), a + " ist mit Tab nicht zu erreichen: " + all[0]);
+    });
+
+    await step("Tastatur: Verschwindet der gedrückte Knopf, bleibt der Fokus in der Tafel, und die nächste Leertaste beendet keine Runde", async () => {
+      await open(p, "map=0&co=reyes,brandt&opt={\"fund\":[2000,2000]}");
+      const at = () => p.eval(`(()=>{const e=document.activeElement;return e.closest?.(".h-panel")?"Tafel":e.closest?.(".h-dos")?"Dossier":e.closest?.("#hud")?"sonst":"nirgends"})()`),
+        /** Knopf mit der Tastatur drücken: hinspringen, Leertaste. */
+        press = async (s) => {
+          await drawn(p);
+          assert.ok(await p.eval(`(()=>{const b=document.querySelector(${JSON.stringify(s)});b&&b.focus();return !!b&&document.activeElement===b})()`), s + " ist nicht da");
+          await p.key(" ");
+          await drawn(p);
+        };
+      // Befehl zurückziehen: Der Knopf „Withdraw“ ist danach weg
+      await p.eval(`(()=>{const u=Lab.own((u)=>Plan.moves(Game.S,1,[],u).go.size>4)[0],i=[...Plan.moves(Game.S,1,[],u).go.keys()][3];Game.pickUnit(u);Game.click(i%Game.S.W,Math.floor(i/Game.S.W));Game.pickUnit(u)})()`);
+      await press('.h-dos [data-a="drop"]');
+      assert.equal(await p.eval("Game.l.length"), 0);
+      assert.equal(await at(), "Dossier");
+      // Liste der Befehle: den letzten streichen, dann alle
+      await p.eval(`Game.advise(1),UI.toggle("orders")`);
+      await drawn(p);
+      const n = await p.eval("Game.l.length");
+      assert.ok(n > 2);
+      await press(`.h-panel [data-a="remove:${n - 1}"]`);
+      assert.equal(await p.eval("Game.l.length"), n - 1);
+      assert.equal(await at(), "Tafel");
+      await press('.h-panel [data-a="clear"]');
+      assert.equal(await p.eval("Game.l.length"), 0);
+      assert.equal(await at(), "Tafel");
+      await p.eval("UI.back()");
+      // Und selbst dreimal hintereinander gedrückt schließt die Leertaste hier nichts ab
+      await p.eval(`Game.pickUnit(Lab.own((u)=>Plan.moves(Game.S,1,[],u).go.size>4)[0])`);
+      await press('.h-dos [data-a="hold"]');
+      for (let i = 0; i < 3; i++) await p.key(" "), await drawn(p);
+      assert.deepEqual(await p.eval(`[Game.phase,Game.S.rd,!!document.querySelector(".h-sure")?.offsetParent]`), ["plan", 1, false]);
+      await p.eval("Game.clear(),Game.cancel()");
     });
 
     await step("Lesbar und im Bild: 1280×800, 1920×1080, groß und klein", async () => {

@@ -206,6 +206,29 @@ const Menu = (() => {
         `<button class="bt" data-do="no" data-s="close" data-first>${no}</button></div>`,
       { label: t, cls: "m-ask", on: { yes: () => drop(true), no: () => drop(false) } },
     );
+  const KEPT = { camp: "mission", ai: "skirmish", hot: "two-player battle" }; // je Art ein Platz, siehe save.js
+  /** Vor dem Überschreiben fragen, wenn im Platz dieser Art schon etwas Angefangenes liegt, sonst gleich go(). */
+  function spare(kind, go) {
+    const g = Save.game(kind);
+    if (!g || g.S.rd < 2) return go();
+    ask("Give up the saved battle?", `${esc(title(g))} is waiting in round ${num(g.S.rd)}. One ${KEPT[kind]} is kept at a time, and the new one takes its place.`, "Start the new one", "Keep it", true).then((ok) => ok && go());
+  }
+  /** Setzt eine gespeicherte Partie fort; id: camp, ai, hot oder die Kennung einer Fernpartie. Ist sie inzwischen in einem
+      anderen Fenster zu Ende gegangen, zeigt die Seite sich neu. */
+  function carryOn(id) {
+    if (lib.app.resume(id)) return;
+    open(cur.name, cur.arg);
+    tell("That battle ended in your other window.");
+  }
+  const title = (s) => (s.info && s.info.name) || s.S.n,
+    whereAt = (s) => `${esc(title(s))}, round ${num(s.S.rd)}`;
+  /** Knopf, der die gespeicherte Partie der Art kind fortsetzt; ohne eine nichts. */
+  function kept(kind) {
+    const s = Save.game(kind);
+    return s
+      ? `<button class="bt main m-kept" data-do="resume" data-v="${kind}" data-k="resume" data-s="confirm" data-first aria-label="Continue ${whereAt(s)}"><b>Continue</b><span><i>${esc(title(s))}, </i>round ${num(s.S.rd)}</span></button>`
+      : "";
+  }
   let hush = 0;
   /** Kurze Mitteilung am unteren Rand. */
   function tell(t) {
@@ -709,24 +732,30 @@ const Menu = (() => {
     label: "TideWar",
     clear: 1,
     html() {
-      const can = lib.app && lib.app.can ? lib.app.can() : {},
-        g = can.resume ? Save.game() : null,
-        fresh = !Object.keys(Save.prof.camp.done).length,
+      const g = lib.app ? Save.last() : null,
+        id = g && (g.net ? g.net.id : g.mode),
         first = g ? "resume" : "campaign",
         maps = typeof Gen == "undefined" ? 5 : Gen.list.length,
-        mail = Save.nets ? Save.nets().length : 0;
-      const item = (k, t, d) =>
-        `<li><button class="m-item" data-do="go" data-k="${k}"${k == first ? " data-first" : ""}><b>${t}</b><span>${d}</span></button></li>`;
+        mail = nets(),
+        mine = mail.filter((s) => s.net.id != id).map(turnOf).filter((x) => x.mine);
+      // now: was dort bereitliegt, immer zu sehen; d: die Erklärung, nur am gewählten Punkt
+      const item = (k, t, d, now) =>
+        `<li><button class="m-item" data-do="go" data-k="${k}"${k == first ? " data-first" : ""}><b>${t}</b>${now ? `<i>${now}</i>` : ""}${d ? `<span>${d}</span>` : ""}</button></li>`;
+      /** Wartet hier noch eine Partie, die „Continue“ nicht schon anbietet? */
+      const wait = (kind) => {
+        const s = kind != id && Save.game(kind);
+        return s ? `Round ${num(s.S.rd)} waiting` : "";
+      };
       const side = (c) => `<div class="m-edge ${c}" aria-hidden="true"><i></i></div>`;
       return (
         `<div class="m-shade"></div>${side("t")}${side("b")}${side("l")}${side("r")}` +
         `<header class="m-mast"><h1 class="m-logo" aria-label="TideWar">${logo()}</h1><p>Twice a day the sea leaves the door open.</p></header>` +
         `<nav class="m-toc" aria-label="Main menu"><div class="m-staff" aria-hidden="true"><i></i></div><b class="m-hand" aria-hidden="true"></b><ul>` +
-        (g ? item("resume", "Continue", `${esc(g.info && g.info.name)}, round ${num(g.S.rd)}.`) : "") +
-        item("campaign", "Campaign", campNote()) +
-        item("skirmish", "Skirmish", `${cap(word(maps))} charts, and one more whenever you like.`) +
-        item("hotseat", "Two players", "One screen. Whoever isn’t planning looks away.") +
-        item("online", "Online", mail ? `${cap(pl(mail, "game", "games").replace(/^\d+/, (n) => word(+n)))} by letter in progress.` : "Two screens, sealed orders.") +
+        (g ? item("resume", "Continue", "", `${whereAt(g)}.${g.net ? ` <em>${turnOf(g).due}.</em>` : ""}`) : "") +
+        item("campaign", "Campaign", campNote(), wait("camp")) +
+        item("skirmish", "Skirmish", `${cap(word(maps))} charts, and one more whenever you like.`, wait("ai")) +
+        item("hotseat", "Two players", "One screen. Whoever isn’t planning looks away.", wait("hot")) +
+        item("online", "Online", mail.length ? `${cap(word(mail.length))} ${mail.length == 1 ? "game" : "games"} by letter in progress.` : "Two screens, sealed orders.", mine.length ? mine[0].due : "") +
         `</ul><div class="m-more"><button data-do="go" data-k="manual">Field manual</button><button data-do="go" data-k="settings">Settings</button>` +
         `<button data-do="go" data-k="credits">Credits</button></div></nav>` +
         `<p class="m-live" aria-hidden="true"></p>` +
@@ -760,9 +789,9 @@ const Menu = (() => {
     gone: () => (edge = null),
     on: {
       go(b) {
-        const k = b.dataset.k;
-        if (k == "resume") return lib.app.resume();
-        open(k);
+        const k = b.dataset.k,
+          g = k == "resume" && Save.last();
+        k == "resume" ? carryOn(g && (g.net ? g.net.id : g.mode)) : open(k);
       },
     },
     frame(dt) {
@@ -962,13 +991,13 @@ const Menu = (() => {
       d = doneOf(m.id);
     if (st == "shut")
       return `<h2>Sealed</h2><p>These orders are opened when ${esc(lib.list[i - 1].n)} is done.</p>`;
-    const go = `<button class="bt main" data-do="orders" data-k="orders" data-s="page">${d ? "Read the orders again" : "Open the orders"}</button>`,
+    const go = `<button class="bt${$(".m-kept") ? "" : " main"}" data-do="orders" data-k="orders" data-s="page">${d ? "Read the orders again" : "Open the orders"}</button>`,
       film = `<button class="bt" data-do="film" data-k="film" data-s="page" aria-label="Film: watch the opening">${ic("play")}Film</button>`; // was vor der ersten Mission geschah
     return (
       `<p class="m-place">${esc(m.place)}${m.me == 2 ? ", for the Pact" : ""}</p><h2>${esc(m.n)}</h2><p class="m-lead">${esc(m.d)}</p>` +
       medals(m, d) +
       `<p class="dim">${d ? `Done ${d.n == 1 ? "once" : d.n == 2 ? "twice" : word(d.n) + " times"}, best in ${pl(d.rounds, "round")}.` : `Against ${esc(who(m.co[2 - m.me]).n)}.`}</p>` +
-      (i || !lib.film ? go : `<div class="m-begin">${go}${film}</div>`)
+      `<div class="m-begin">${go}${i || !lib.film ? "" : film}</div>`
     );
   }
   const medals = (m, d, now) =>
@@ -1015,6 +1044,7 @@ const Menu = (() => {
       const l = lib.list,
         n = l.filter((m) => doneOf(m.id)).length,
         got = l.reduce((a, m) => a + medalsOf(m.id), 0),
+        on = kept("camp"),
         P = camp.spots();
       const at = l.findIndex((m) => m.id == arg),
         nx = l.findIndex((m) => !doneOf(m.id));
@@ -1038,18 +1068,20 @@ const Menu = (() => {
         `<div class="m-desk m-camp"><div class="m-chart" tabindex="-1"><div class="m-blatt"><svg class="m-sea" viewBox="0 0 ${Sea.W} ${Sea.H}" role="img" aria-label="Chart of the Meridian Strait with the course so far">` +
         `<defs><clipPath id="m-clip"><path d="M${Sea.B} ${Sea.B}H${Sea.W - Sea.B}V${Sea.y1}H${Sea.B}z"/></clipPath></defs>${Sea.base(P)}${overlay()}` +
         `</svg><div class="m-pins">${pins}</div><svg class="m-zirkel" viewBox="0 0 ${Sea.W} ${Sea.H}" aria-hidden="true">${zirkel("shadow")}${zirkel("real")}</svg></div></div>` +
-        `<div class="m-side"><header class="m-head">${upTo("Title")}<h1>Campaign</h1>` +
-        `<p>${n ? `${cap(word(n))} of ${word(l.length)} missions, ${got} of ${l.length * 3} medals.` : `${cap(word(l.length))} orders in sealed envelopes. Open the first.`}</p></header>` +
+        `<div class="m-side"><header class="m-head${on ? " m-has" : ""}">${upTo("Title")}<h1>Campaign</h1>` +
+        `<p>${n ? `${cap(word(n))} of ${word(l.length)} missions, ${got} of ${l.length * 3} medals.` : `${cap(word(l.length))} orders in sealed envelopes. Open the first.`}</p>${on}</header>` +
         `<article class="m-slip sheet" aria-live="polite"></article></div></div>`
       );
     },
     ready() {
       pick(camp.sel, true);
-      const b = $$(".m-pin")[camp.sel];
+      // Wartet eine Mission, steht der Fokus auf „Continue“, sonst auf der gewählten Nadel
+      const b = !$(".m-kept") && $$(".m-pin")[camp.sel];
       b && b.setAttribute("data-first", "");
     },
     on: {
       back: () => back(),
+      resume: (b) => carryOn(b.dataset.v),
       pin: (b) => pick(+b.dataset.i),
       orders: () => open("mission", lib.list[camp.sel].id),
       film: () => (lib.film ? lib.app.film() : open("campaign")),
@@ -1236,7 +1268,7 @@ const Menu = (() => {
       start() {
         const o = { lvl: job.lvl };
         if (job.co) o.co = job.co;
-        lib.app.mission(job.m.id, o);
+        spare("camp", () => lib.app.mission(job.m.id, o));
       },
     },
   };
@@ -1442,12 +1474,16 @@ const Menu = (() => {
     );
   }
   const GO = { ai: "Start", hot: "Start", net: "Write the invitation" };
-  const draft = (title, up) =>
-    `<div class="m-desk m-setup"><header class="m-bar">${upTo(up)}<h1>${title}</h1></header>` +
-    `<div class="m-index scroll" role="radiogroup" aria-label="Charts">${index()}</div>` +
-    `<article class="m-table sheet scroll"><div class="m-view">${plan("big")}<div class="m-water">${levelBar()}</div></div><div class="m-about">${about()}</div>` +
-    `<div class="m-terms m-rules">${terms()}</div><div class="m-hint">${hint()}</div></article>` +
-    `<aside class="m-cast scroll">${sides()}</aside><footer class="m-go"><button class="bt main" data-do="start" data-k="start" data-s="confirm" data-first>${GO[G.mode]}<span>${esc(board.n)}</span></button></footer></div>`;
+  function draft(name, up) {
+    const on = kept(G.mode); // wartet schon eine, ist „Continue“ der Hauptknopf
+    return (
+      `<div class="m-desk m-setup"><header class="m-bar">${upTo(up)}<h1>${name}</h1>${on}</header>` +
+      `<div class="m-index scroll" role="radiogroup" aria-label="Charts">${index()}</div>` +
+      `<article class="m-table sheet scroll"><div class="m-view">${plan("big")}<div class="m-water">${levelBar()}</div></div><div class="m-about">${about()}</div>` +
+      `<div class="m-terms m-rules">${terms()}</div><div class="m-hint">${hint()}</div></article>` +
+      `<aside class="m-cast scroll">${sides()}</aside><footer class="m-go"><button class="bt${on ? "" : " main"}" data-do="start" data-k="start" data-s="confirm" data-first>${GO[G.mode]}<span>${esc(board.n)}</span></button></footer></div>`
+    );
+  }
   /** Wasserstand der Vorschau und Tidentafel der Karte. */
   const levelBar = () =>
     rules().tide
@@ -1537,6 +1573,7 @@ const Menu = (() => {
     resize: () => (show(), seek("nearest")),
     on: {
       back: () => back(),
+      resume: (b) => carryOn(b.dataset.v),
       map(b) {
         G.map = b.dataset.v;
         G.tide = 0;
@@ -1574,7 +1611,7 @@ const Menu = (() => {
       start() {
         keep();
         if (G.mode == "net") return offer();
-        lib.app.play(setup());
+        spare(G.mode, () => lib.app.play(setup()));
       },
     },
     keys(k) {
@@ -1620,20 +1657,26 @@ const Menu = (() => {
   // Drei Stände derselben Seite: Eingang (einladen, antworten, laufende Partien) · Aufbau der Partie · versiegelte Einladung
   let post = null; // { step: "" | "guest" | "setup" | "sent", kind, id, code, url, out, text, got }
   const ways = () => (lib.net && lib.net.kinds ? lib.net.kinds() : []),
-    nets = () => (Save.nets ? Save.nets() : []),
-    title = (s) => (s.info && s.info.name) || s.S.n;
-  /** Laufende Fernpartien: Wer ist am Zug? net.sent gehört zu der Runde, deren Befehle schon versiegelt sind. */
+    nets = () => (Save.nets ? Save.nets() : []);
+  /** Woran hängt die Runde einer Fernpartie? mine: an einem selbst, due: kurz fürs Titelbild, t: für die Liste.
+      net.sent gehört zu der Runde, deren Befehle schon versiegelt sind; out: Der Brief damit ist hinaus. */
+  function turnOf(s) {
+    const { kind, sent, got } = s.net;
+    if (!sent || sent.rd != s.S.rd) return { mine: 1, due: "Your orders are due", t: `${got ? "Their letter is here. " : ""}Your orders are due.` };
+    if (kind == "letter" && !sent.out)
+      return { mine: 1, due: "Your letter is due", t: got ? "Your orders are sealed and their letter is here. Send them yours." : "Your orders are sealed. The letter has not gone out yet." };
+    return { mine: 0, due: "Waiting for their orders", t: "Your orders are sealed, theirs are due." };
+  }
+  /** Laufende Fernpartien. */
   function running() {
-    const l = nets();
+    const l = nets().sort((a, b) => turnOf(b).mine - turnOf(a).mine); // wo man selbst dran ist, zuerst
     if (!l.length) return "";
-    const row = (s) => {
+    const row = (s, i) => {
       const id = esc(s.net.id),
-        n = `${esc(title(s))}, round ${num(s.S.rd)}`,
-        out = s.net.sent && s.net.sent.rd == s.S.rd,
-        due = out ? "Your orders are sealed, theirs are due." : s.net.got ? "Their letter is here. Your orders are due." : "Your orders are due.";
+        n = whereAt(s);
       return (
-        `<li><button class="m-line" data-do="resume" data-v="${id}" data-k="net-${id}" data-s="confirm"><b>${esc(title(s))}</b>` +
-        `<span>Round ${num(s.S.rd)}, you command ${FACTION[s.me].s}. ${due}</span></button><div class="m-row">` +
+        `<li><h3>${esc(title(s))}</h3><p>Round ${num(s.S.rd)}, you command ${FACTION[s.me].s}. ${turnOf(s).t}</p><div class="m-row">` +
+        `<button class="bt main" data-do="resume" data-v="${id}" data-k="net-${id}" data-s="confirm"${i || post.got ? "" : " data-first"} aria-label="Continue ${n}">Continue</button>` +
         letters(s.net, s.S.rd)
           .map((x, i) => `<button class="bt" data-do="resend" data-v="${id}" data-i="${i}" data-k="mail-${id}-${i}" data-s="" aria-label="Copy the ${x.n}: ${n}">${ic("copy")}Copy the ${x.n}</button>`)
           .join("") +
@@ -1650,7 +1693,8 @@ const Menu = (() => {
     post.kind = k.id;
     return (
       `<div class="m-desk m-online"><header class="m-bar">${upTo("Title")}<h1>Online</h1></header>` +
-      `<article class="m-folder sheet"><section class="m-leaf"><h2>Invite someone</h2>` +
+      // Laufende Partien zuerst: Ihretwegen kommt man meistens, und auf dem Handy läge die Liste sonst unter dem Rand
+      `<article class="m-folder sheet"><section class="m-leaf m-running">${running()}</section><section class="m-leaf"><h2>Invite someone</h2>` +
       (l.length
         ? `<div class="m-ways" role="radiogroup" aria-label="How orders travel">${l
             .map(
@@ -1663,9 +1707,7 @@ const Menu = (() => {
       `<section class="m-leaf"><h2>Open a message</h2><label for="m-in">Paste all of it: an invitation, or orders for a game in progress.</label>` +
       `<textarea id="m-in" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" data-k="in">${esc(post.text || "")}</textarea><div class="m-got" aria-live="polite">${got()}</div>` +
       (l.some((x) => x.id == "direct" && x.ok) ? `<button class="bt" data-do="direct" data-k="direct" data-s="confirm">Join the open direct game</button>` : "") +
-      `</section>` +
-      `<section class="m-leaf m-running">${running()}</section>` +
-      `</article></div>`
+      `</section></article></div>`
     );
   }
   function got() {
@@ -1829,7 +1871,8 @@ const Menu = (() => {
       async accept() {
         try {
           // Dieselbe Einladung ein zweites Mal: Die Partie läuft schon
-          if (!lib.app.resume(lib.net.read(post.text).id)) lib.app.play(await lib.net.join(post.text));
+          const { id } = lib.net.read(post.text);
+          if (!id || !lib.app.resume(id)) lib.app.play(await lib.net.join(post.text));
         } catch (x) {
           post.got = { err: x.message };
           fill(".m-got", got());
@@ -1854,7 +1897,6 @@ const Menu = (() => {
           tell(x.message);
         }
       },
-      resume: (b) => lib.app.resume(b.dataset.v),
       async scrap(b) {
         const s = nets().find((x) => x.net.id == b.dataset.v);
         if (!s) return;
@@ -1866,7 +1908,7 @@ const Menu = (() => {
           true,
         );
         if (!yes) return;
-        Save.end(s.net.id, true);
+        Save.end(s.net.id, "net");
         fill(".m-running", running());
         ($(".m-running button") || $("[data-k=setup]")).focus({ preventScroll: true });
         tell("Deleted.");
@@ -1965,7 +2007,7 @@ const Menu = (() => {
       [
         "What you read is what you get",
         tableau(wood, duel, tag(3, 1, "−" + f.n, "p2", -30) + tag(2, 1, "−" + f.q, "p1", -30)),
-        `There are no dice. This tank does ${f.n} damage and takes ${f.q} in return. The forest is worth ${TR.f.d} points of cover, and that is already in the number. Only an order from their commander can still change it.`,
+        `There are no dice. This tank does ${f.n} damage and takes ${f.q} in return. The forest is worth ${TR.f.d} points of cover, and that is already in the number. Only an order from their commander can still change it. In fog, so can somebody you can’t see.`,
       ],
       [
         "Stand around them",
@@ -2001,6 +2043,11 @@ const Menu = (() => {
         "Experience",
         `Every ${word(per)} points of damage a unit deals earn it a star, and a kill counts one point extra. A star adds ${HIT.star * 100}% attack and ${HIT.starD} defence. ${cap(word(top))} is the most, and from the third on the unit has a name.`,
         "veteran rank",
+      ],
+      [
+        "Transports",
+        `An APC or a Skylifter takes ${word(UN.G.carry.n)} infantry units, a landing ship any ${word(UN.C.carry.n)} land units except a Behemoth or another transport. To board, move a unit onto the transport. Every round goes in this order: everybody boards, then the transport moves, then passengers get off. So give the transport its move first, then choose Unload and a free hex next to where it will stop. Lose the transport, and you lose everyone aboard.`,
+        "load loading unloading boarding embark disembark ferry carry carries carrying cargo ashore",
       ],
       [
         "Zones of control",
@@ -2362,7 +2409,8 @@ const Menu = (() => {
       async wipe() {
         const n = Object.keys(Save.prof.camp.done).length,
           o = nets().length,
-          l = [n && pl(n, "finished mission"), "all medals and records", Save.game() && "the battle you are in the middle of", o && pl(o, "online game")].filter(Boolean),
+          on = Object.keys(KEPT).map((k) => [KEPT[k], Save.game(k)]),
+          l = [n && pl(n, "finished mission"), "all medals and records", ...on.map(([t, s]) => s && `your ${t} in round ${num(s.S.rd)}`), o && pl(o, "online game")].filter(Boolean),
           t = l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0];
         const yes = await ask("Delete everything?", `This removes ${t}. Settings stay. There is no way back.`, "Delete it all", "Keep it", true);
         if (!yes) return;
@@ -2399,7 +2447,9 @@ const Menu = (() => {
     clear: 1,
     html() {
       const g = lib.game,
-        S = g && g.S,
+        // Während eine Runde läuft, gilt der gezeigte Stand: Die Seite verrät nicht, wie die Runde ausgeht
+        S = g && (g.phase == "play" ? g.V : g.S),
+        rerun = g && g.mode == "replay",
         can = lib.app && lib.app.can ? lib.app.can() : {},
         i = (g && g.info) || {},
         m = i.mis && lib.list.find((x) => x.id == i.mis),
@@ -2407,11 +2457,15 @@ const Menu = (() => {
       return (
         `<div class="m-veil"></div><article class="m-note-sheet sheet"><h1>${esc(i.name || "Paused")}</h1>` +
         (S ? `<p class="dim">Round ${num(S.rd)}. ${TIDEN[Rules.lvl(S)]}${nextTide(S)}.${m ? ` ${esc(m.place)}.` : ""}</p>${purpose(S)}` : "") +
-        (Save.ok ? "" : `<p class="m-err">${ic("warn")}<span>This browser won’t keep your progress. Leave, and this battle is gone.</span></p>`) +
-        `<nav aria-label="Paused">${bt("resume", "Back to the battle", "", " data-first")}${bt("manual", "Field manual")}${bt("settings", "Settings")}` +
-        (can.restart ? bt("restart", m ? "Start the mission again" : "Start this battle again") : "") +
-        (g && g.mode == "net" ? letters(g.save().net, S.rd).map((x, n) => bt("resend", `Copy the ${x.n}`, "", ` data-i="${n}"`)).join("") : "") +
-        `${bt("leave", Save.ok ? "Save and leave" : "Leave")}</nav></article>`
+        (Save.ok || rerun ? "" : `<p class="m-err">${ic("warn")}<span>This browser won’t keep your progress. Leave, and this battle is gone.</span></p>`) +
+        `<nav aria-label="Paused">${bt("resume", rerun ? "Keep watching" : "Back to the battle", "", " data-first")}${bt("manual", "Field manual")}${bt("settings", "Settings")}` +
+        // Eine Wiederholung führt nur zurück zur Auswertung; dort steht alles Weitere
+        (rerun
+          ? bt("report", "Back to the report")
+          : (can.restart ? bt("restart", m ? "Start the mission again" : "Start this battle again") : "") +
+            (g && g.mode == "net" ? letters(g.save().net, g.S.rd).map((x, n) => bt("resend", `Copy the ${x.n}`, "", ` data-i="${n}"`)).join("") : "") +
+            bt("leave", Save.ok ? "Save and leave" : "Leave")) +
+        `</nav></article>`
       );
     },
     on: {
@@ -2423,6 +2477,7 @@ const Menu = (() => {
         if (x.now) lib.net.posted();
       },
       resume: () => close(),
+      report: () => (close(), lib.game.finish()),
       manual: () => open("manual"),
       settings: () => open("settings"),
       async restart() {

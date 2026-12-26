@@ -316,7 +316,7 @@ html.calm #menu * {
 }
 .m-item {
   display: grid;
-  grid-template-columns: 13em auto;
+  grid-template-columns: 13em max-content auto;
   align-items: baseline;
   width: 100%;
   min-height: 3.45em;
@@ -333,6 +333,7 @@ html.calm #menu * {
     opacity 0.16s,
     transform 0.22s var(--ease);
 }
+.m-item i,
 .m-item span,
 .m-mast p {
   text-shadow:
@@ -345,6 +346,17 @@ html.calm #menu * {
   transition:
     opacity 0.2s,
     transform 0.24s var(--ease);
+}
+/* Was hier bereitliegt, ist immer zu sehen; die Erklärung daneben nur am gewählten Punkt */
+.m-item i {
+  font-style: normal;
+}
+.m-item em {
+  display: block;
+  font-style: normal;
+}
+.m-item i + span {
+  margin-left: 1.4em;
 }
 .m-item.on b {
   opacity: 1;
@@ -793,16 +805,42 @@ html.calm #menu * {
   fill: var(--ink);
   stroke: var(--ink);
 }
+/* Weiter mit der gespeicherten Partie dieser Art: Knopf mit Name und Runde */
+.m-kept {
+  justify-content: space-between;
+  min-width: 0;
+  gap: 1em;
+}
+.m-kept span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+.m-kept span::first-letter {
+  text-transform: uppercase; /* auf schmalen Schirmen fehlt der Name davor */
+}
+.m-kept i {
+  font-style: normal;
+}
+.m-head .m-kept {
+  justify-self: stretch;
+  margin: calc(8px * var(--u)) 0 0;
+}
+.m-bar .m-kept {
+  margin-left: auto;
+}
 /* Zettel neben der Karte */
 .m-side {
   position: relative;
   z-index: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
   gap: calc(22px * var(--u));
   max-height: 100%;
 }
 .m-slip {
+  position: relative; /* wie .m-leaf */
   display: grid;
   gap: calc(12px * var(--u));
   padding: calc(22px * var(--u));
@@ -817,7 +855,7 @@ html.calm #menu * {
   display: flex;
   gap: calc(8px * var(--u));
 }
-.m-begin .main {
+.m-begin [data-do="orders"] {
   flex: 1;
 }
 .m-place {
@@ -1125,6 +1163,7 @@ html.calm #menu * {
     var(--paper);
 }
 .m-leaf {
+  position: relative; /* hält die unsichtbaren Vorlesetexte bei ihrem Blatt, sonst ließe sich die ganze Seite rollen */
   min-height: 0;
   padding: calc(30px * var(--u)) calc(34px * var(--u));
   outline-offset: -4px;
@@ -1780,6 +1819,7 @@ html.calm #menu * {
     scroll-padding-bottom: calc(var(--sb) + 84px * var(--u));
   }
   .m-setup > .m-bar {
+    flex-wrap: wrap;
     margin-bottom: calc(12px * var(--u));
   }
   .m-index {
@@ -1882,7 +1922,10 @@ html.calm #menu * {
 }
 .m-running {
   grid-column: 1 / -1;
-  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+.m-running + .m-leaf {
+  border-top: 0;
 }
 .m-running ul {
   display: grid;
@@ -1898,14 +1941,17 @@ html.calm #menu * {
 .m-running li {
   display: grid;
   align-content: start;
-  padding-bottom: calc(14px * var(--u));
+  gap: calc(3px * var(--u));
+  padding: calc(12px * var(--u)) 0 calc(16px * var(--u));
   border-top: 1px solid var(--hair);
+}
+.m-running p {
+  color: var(--dim);
+  line-height: 1.35;
 }
 .m-running .m-row {
   gap: calc(8px * var(--u));
-}
-.m-running .m-line {
-  border-top: 0;
+  margin-top: calc(8px * var(--u));
 }
 .m-running .bt {
   max-width: 100%;
@@ -2336,6 +2382,7 @@ html.calm #menu * {
 }
 /* Tafeln mit Zahlen */
 .m-wide-table {
+  position: relative; /* sonst macht die unsichtbare Spaltenüberschrift (.sr) die ganze Seite breiter und der Fokus schiebt sie weg */
   outline: none;
 }
 .m-chapter table,
@@ -2761,6 +2808,7 @@ html.calm #menu * {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
+  overflow: auto;
 }
 .m-credits .m-letter {
   gap: calc(20px * var(--u));
@@ -2881,6 +2929,7 @@ html.calm #menu * {
   justify-items: center;
 }
 .m-report {
+  position: relative; /* wie .m-leaf */
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   gap: calc(24px * var(--u)) calc(44px * var(--u));
@@ -3157,6 +3206,7 @@ html.calm #menu * {
 @media (max-height: 480px) and (min-aspect-ratio: 1/1) {
   .m-scene {
     --bar: 14px;
+    grid-template-rows: auto 1fr minmax(0, max-content) auto; /* wird es eng, rollt der Text, die Knöpfe bleiben im Bild */
     gap: calc(10px * var(--u));
     padding-top: calc(var(--st) + 24px);
     padding-bottom: calc(var(--sb) + 10px);
@@ -3172,6 +3222,7 @@ html.calm #menu * {
     gap: calc(20px * var(--u));
     width: min(100%, calc(660px * var(--u)));
     padding: calc(12px * var(--u)) calc(18px * var(--u));
+    overflow: auto;
     grid-template-columns: calc(96px * var(--u)) minmax(0, 1fr);
   }
   .m-says.foe {
@@ -3206,13 +3257,33 @@ html.calm #menu * {
     left: calc(var(--sl) + var(--edge) + 1em);
     right: calc(var(--sr) + var(--edge) + 1em);
     bottom: calc(var(--sb) + var(--edge) + 0.6em);
-    padding-left: 2.8em;
+    padding-left: 2.5em;
+  }
+  /* Eine Zeile, auch mit der größten Schrift: Die zweite fehlte den Punkten darüber */
+  .m-more {
+    gap: 0 min(1.8em, 2.6vw);
+  }
+  .m-more button {
+    font-size: min(1em, 4.2vw);
   }
   .m-item {
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-wrap: wrap; /* reicht die Breite nicht, steht der Hinweis unter dem Punkt */
+    align-content: center;
+    column-gap: 0.9em;
   }
   .m-item b {
     font-size: 1.75em;
+  }
+  .m-item i {
+    white-space: nowrap;
+  }
+  .m-item span,
+  .m-item[data-k="resume"] i {
+    flex-basis: 100%;
+    margin: 0;
+    white-space: normal;
+    text-wrap: balance;
   }
   .m-item:not(.on) span,
   .m-live {
@@ -3241,9 +3312,15 @@ html.calm #menu * {
     padding: calc(10px * var(--u)) var(--pad);
   }
   .m-camp .m-head .bt {
-    grid-row: 1 / 3;
     margin: 0;
     min-height: 44px;
+  }
+  .m-camp .m-head > :first-child {
+    grid-row: 1 / 3;
+  }
+  .m-camp .m-head .m-kept {
+    grid-column: 1 / -1;
+    margin-top: calc(8px * var(--u));
   }
   .m-camp h1 {
     align-self: end;
@@ -3279,6 +3356,13 @@ html.calm #menu * {
   }
 }
 
+/* Schmales Handy: Der Knopf zum Fortsetzen bekommt eine Zeile für sich */
+@media (max-width: 620px) and (max-aspect-ratio: 1/1) {
+  .m-bar .m-kept {
+    flex: 1 0 100%;
+  }
+}
+
 /* ---- Handy quer ---- */
 @media (max-height: 480px) and (min-aspect-ratio: 1/1) {
   .m-page {
@@ -3309,19 +3393,26 @@ html.calm #menu * {
     translate: 0 -50%;
   }
   .m-item {
-    grid-template-columns: 1fr;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: 1.2em;
+    align-items: center;
     min-height: 44px;
-    padding: 0.4em 0;
+    padding: min(0.4em, 1.4vh) 0; /* mit der größten Schrift ragte die Liste sonst oben und unten hinaus */
   }
   .m-item b {
     font-size: 1.6em;
+  }
+  .m-item i {
+    font-size: 0.9em;
+    line-height: 1.2;
   }
   .m-item span,
   .m-live {
     display: none;
   }
+  /* Die Zeile muss die Höhe des Schirms haben und nicht die des Zettels, sonst liegt dessen Ende im Aus */
   .m-camp {
-    grid-template-columns: minmax(0, 1fr) calc(300px * var(--u));
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) calc(300px * var(--u));
     gap: calc(14px * var(--u));
     align-items: stretch;
   }
@@ -3346,6 +3437,12 @@ html.calm #menu * {
     margin: 0;
     min-height: 44px;
   }
+  .m-camp .m-head .m-kept {
+    flex: 1;
+  }
+  .m-kept i {
+    display: none;
+  }
   .m-camp h1 {
     font-size: calc(22px * var(--u));
   }
@@ -3354,12 +3451,21 @@ html.calm #menu * {
     display: none;
   }
   .m-camp .m-slip {
+    --in: calc(14px * var(--u));
     align-content: start;
     gap: calc(8px * var(--u));
-    padding: calc(14px * var(--u)) calc(16px * var(--u));
+    padding: var(--in) calc(16px * var(--u)) 0;
     overflow: auto;
   }
+  /* Der Knopf bleibt am unteren Rand des Zettels stehen, der Text rollt darunter durch */
+  .m-camp .m-begin {
+    position: sticky;
+    bottom: 0;
+    padding: calc(6px * var(--u)) 0 var(--in);
+    background: var(--paper);
+  }
   .m-camp .m-slip .bt {
+    margin: 0;
     min-height: 44px;
   }
   .m-more {
@@ -3370,6 +3476,7 @@ html.calm #menu * {
   }
   /* Überschriften kosten hier zu viel Höhe: Zurück, Reiter und Hauptknopf teilen sich eine Zeile */
   .m-setup > .m-bar h1,
+  .m-camp .m-has h1,
   .m-manual > .m-bar h1 {
     position: absolute;
     width: 1px;
@@ -3383,7 +3490,14 @@ html.calm #menu * {
     padding-bottom: 0;
   }
   .m-setup > .m-bar {
+    gap: calc(8px * var(--u));
     margin: 0 calc(12px * var(--u)) 0 0;
+  }
+  .m-bar .m-kept {
+    min-height: 44px;
+  }
+  .m-bar .m-kept span {
+    display: none;
   }
   .m-index {
     margin: 0;

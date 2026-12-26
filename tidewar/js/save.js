@@ -4,8 +4,13 @@
 // Das Spiel kann in mehreren Fenstern offen sein (jeder Brief einer Fernpartie öffnet eines). Deshalb überschreibt nie ein
 // älterer Stand einen jüngeren (at = letzte Änderung), beendete Partien hinterlassen einen Grabstein { gid, at }, und vom
 // Profil schreibt jedes Fenster nur, was es selbst geändert hat.
+//
+// Von den Partien auf diesem Gerät hat jede Art ihren eigenen Platz: Ein Gefecht verdrängt keine Mission. Fernpartien liegen
+// zusammen unter K.net, jede unter ihrer Kennung.
 const Save = (() => {
   const K = { game: "tidewar-save3", prof: "tidewar-prof", net: "tidewar-net" },
+    // Kampagne, Gefecht gegen die KI, zwei an einem Gerät. Ohne Prototyp: Ein beschädigter Stand mit mode: "toString" hat keinen Platz
+    SLOT = { __proto__: null, camp: "tidewar-save3-camp", ai: "tidewar-save3-ai", hot: "tidewar-save3-hot" },
     // Vorgaben aller Einstellungen
     SET = {
       gfx: "auto", // auto low mid high
@@ -144,8 +149,32 @@ const Save = (() => {
     Array.isArray(s.log) &&
     plain(s.init) &&
     plain(s.info);
+  /** Wann ging es dort zuletzt weiter? Ein Zeitpunkt aus der Zukunft (Uhr verstellt) zählt nicht. */
+  const when = (s) => (s.at < Date.now() + 6e4 ? s.at : 0);
   /** Liegt dort schon ein jüngerer Stand derselben Partie (oder ihr Grabstein) oder eine jüngere andere Partie? */
-  const late = (o, s) => !!o && o.at > s.at && o.at < Date.now() + 6e4 && (o.S || o.gid == s.gid);
+  const late = (o, s) => !!o && when(o) > s.at && (o.S || o.gid == s.gid);
+  /** Früher lag die eine laufende Partie, gleich welcher Art, unter K.game. Dort findet sie sich nach dem ersten Start dieser
+      Fassung, und dorthin schreibt ein Fenster, das noch mit der alten offen ist. Sie zieht in ihren Platz um, ihr Grabstein auch;
+      liegt dort schon ein jüngerer Stand, bleibt der. */
+  function adopt() {
+    const o = read(K.game);
+    if (!plain(o)) return;
+    const ok = sound(o),
+      k = ok ? SLOT[o.mode] : !("S" in o) && o.gid ? Object.values(SLOT).find((k) => read(k)?.gid == o.gid) : "";
+    if (ok && !k) return;
+    write(K.game, null); // zuerst: Beide zugleich passen womöglich nicht hinein
+    if (k && !late(read(k), o) && !write(k, o)) write(K.game, o);
+  }
+  /** Was im Platz kind liegt, auch ein Grabstein. */
+  const lies = (kind) => (adopt(), SLOT[kind] ? read(SLOT[kind]) : null);
+  /** Die Partie im Platz kind. */
+  const slot = (kind) => {
+    const s = lies(kind);
+    return sound(s) && s.mode == kind ? s : null;
+  };
+  const nets = () => Object.values(post()).filter((s) => sound(s) && plain(s.net) && s.net.id);
+  /** Die zuletzt gespielte von mehreren Partien. */
+  const latest = (l) => l.filter(Boolean).reduce((a, b) => (a && when(a) >= when(b) ? a : b), null);
   return {
     SET,
     get prof() {
@@ -171,18 +200,15 @@ const Save = (() => {
     },
     /** f(name, wert) bei jeder Änderung einer Einstellung. */
     on: (f) => HK.push(f),
-    /** Laufende Partie: lesen, schreiben, löschen. */
-    game() {
-      const s = read(K.game);
-      return sound(s) ? s : null;
-    },
-    /** Liefert false, wenn dort schon ein jüngerer Stand liegt; der bleibt dann stehen. */
-    keep(s) {
-      if (s && late(read(K.game), s)) return false;
-      return write(K.game, s);
-    },
-    /** Fernpartien liegen einzeln nach Kennung, damit ein Gefecht zwischendurch keine überschreibt. */
-    nets: () => Object.values(post()).filter((s) => sound(s) && plain(s.net) && s.net.id),
+    /** Laufende Partie auf diesem Gerät. kind: camp, ai oder hot; ohne Angabe die zuletzt gespielte. */
+    game: (kind) => (kind ? slot(kind) : latest(Object.keys(SLOT).map(slot))),
+    /** Die zuletzt gespielte von allen, auch eine Fernpartie. */
+    last: () => latest([...Object.keys(SLOT).map(slot), ...nets()]),
+    /** Legt die Partie in den Platz ihrer Art (s.mode). Liefert false, wenn dort schon ein jüngerer Stand liegt; der bleibt dann stehen. */
+    keep: (s) => (SLOT[s.mode] && !late(lies(s.mode), s) ? write(SLOT[s.mode], s) : false),
+    /** Alle laufenden Fernpartien. */
+    nets,
+    /** Legt eine Fernpartie unter ihre Kennung; ohne s verschwindet sie. Auch hier bleibt ein jüngerer Stand stehen (false). */
     keepNet(id, s) {
       const o = post();
       if (s && late(o[id], s)) return false;
@@ -190,21 +216,21 @@ const Save = (() => {
       else delete o[id];
       return write(K.net, Object.keys(o).length ? o : null);
     },
-    /** Partie gid ist vorbei: Nur ein Grabstein bleibt, damit kein altes Fenster sie wieder einträgt. net: Fernpartie. */
-    end(gid, net) {
+    /** Partie gid ist vorbei: Nur ein Grabstein bleibt, damit kein altes Fenster sie wieder einträgt. mode: camp, ai, hot oder net. */
+    end(gid, mode) {
       const t = { gid, at: Date.now() };
-      if (!net) {
-        // Liegt dort inzwischen ein anderes Gefecht aus einem anderen Fenster, bleibt es liegen
-        const o = read(K.game);
-        return o && o.S && o.gid && o.gid != gid ? true : write(K.game, t);
+      if (SLOT[mode]) {
+        // Liegt dort inzwischen eine andere Partie aus einem anderen Fenster, bleibt sie liegen
+        const o = lies(mode);
+        return o && o.S && o.gid && o.gid != gid ? true : write(SLOT[mode], t);
       }
       const o = post();
       o[gid] = t;
       for (const k in o) if (!o[k] || (!o[k].S && !(o[k].at > t.at - 5184e6))) delete o[k]; // nach 60 Tagen vergessen
       return write(K.net, o);
     },
-    /** Was gerade gespeichert ist, auch ein Grabstein. id: Kennung einer Fernpartie, sonst das Gefecht. */
-    peek: (id) => (id ? post()[id] : read(K.game)) || null,
+    /** Was gerade gespeichert ist, auch ein Grabstein. id: camp, ai, hot oder die Kennung einer Fernpartie. */
+    peek: (id) => (SLOT[id] ? lies(id) : post()[id]) || null,
     /** Kampagnenergebnis eintragen; behält je Mission das beste. */
     win(id, r, rounds) {
       sync();
@@ -223,8 +249,7 @@ const Save = (() => {
       prof = fresh();
       prof.set = s;
       base = copy(prof);
-      write(K.game, null);
-      write(K.net, null);
+      for (const k of [K.game, K.net, ...Object.values(SLOT)]) write(k, null);
       write(K.prof, prof);
     },
   };

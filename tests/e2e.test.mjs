@@ -333,7 +333,7 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await P.eval("Game.advise(); 0");
     await sleep(500);
     const w = (s) => P.eval(`w2.eval(${JSON.stringify(s)})`),
-      store = () => P.eval(`JSON.parse(localStorage["tidewar-save3"]).S?.rd`);
+      store = () => P.eval(`JSON.parse(localStorage["tidewar-save3-ai"]).S?.rd`);
     // Das zweite Fenster setzt dieselbe Partie fort und spielt eine Runde
     await P.eval(`window.w2 = window.open(location.pathname + "?mute&view=2d"); 0`);
     const until = async (s) => {
@@ -345,7 +345,7 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await until("Game.phase == 'plan'");
     await w("Game.end(); 0");
     await until("Game.S && Game.S.rd == 2 && (Game.skip(2), Game.phase == 'plan')");
-    await P.until(`JSON.parse(localStorage["tidewar-save3"]).S.rd == 2`, 5000); // im Hintergrund gehen die Uhren langsamer
+    await P.until(`JSON.parse(localStorage["tidewar-save3-ai"]).S.rd == 2`, 5000); // im Hintergrund gehen die Uhren langsamer
     assert.equal(await P.eval("Game.S.rd"), 1);
     // Das alte Fenster wird verlassen (pagehide): nichts passiert
     await P.eval(`dispatchEvent(new Event("pagehide")); 0`);
@@ -356,10 +356,10 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await P.until(`Game.phase == "plan" && Game.S.rd == 2`, 10000);
     await P.eval("Game.advise(); 0");
     await sleep(500);
-    assert.ok((await P.eval(`JSON.parse(localStorage["tidewar-save3"]).l.length`)) > 0, "hier geht es weiter");
+    assert.ok((await P.eval(`JSON.parse(localStorage["tidewar-save3-ai"]).l.length`)) > 0, "hier geht es weiter");
     // Endet die Partie hier, trägt das andere Fenster sie nicht wieder ein
     await P.eval("Game.S.over = 1; Game.end(); 0");
-    await P.until(`!JSON.parse(localStorage["tidewar-save3"]).S`, 20000);
+    await P.until(`!JSON.parse(localStorage["tidewar-save3-ai"]).S`, 20000);
     await w("dispatchEvent(new Event('pagehide')); 0");
     assert.equal(await store(), undefined);
     await w("Document.prototype.hasFocus = () => true; Object.defineProperty(document, 'hidden', { get: () => false }); dispatchEvent(new Event('focus')); 0");
@@ -369,6 +369,97 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await P.eval(`Save.set("music", 0.3); Save.win("causeway", { medals: [true, false, false], flags: {} }, 9); 0`);
     assert.deepEqual(await P.eval(`(() => { const p = JSON.parse(localStorage["tidewar-prof"]); return [Object.keys(p.camp.done).sort(), p.camp.flags.a, p.set.music] })()`), [["causeway", "light"], 1, 0.3]);
     await P.eval("w2.close(); 0");
+  });
+
+  scene("Je Art ein Platz: Gefecht, Mission und zwei Spieler verdrängen einander nicht", {}, async (P) => {
+    const notes = () => P.eval(`Object.fromEntries([...document.querySelectorAll("#menu .m-page:not([inert]) .m-item")].map((b) => [b.dataset.k, b.querySelector("i")?.textContent ?? ""]))`),
+      none = { campaign: "", skirmish: "", hotseat: "", online: "" },
+      SHOWN = "#menu .m-page:not([inert]) ",
+      at = (p) => P.until(`Menu.page == "${p}"`, 8000),
+      go = async (page, ...l) => {
+        await P.click(`${SHOWN}[data-k=${page}]`);
+        await at(page);
+        for (const k of l) await P.click(`${SHOWN}[data-k=${k}]`);
+      },
+      asked = () => P.eval(`document.querySelector(".m-ask:not([inert]) p")?.textContent ?? ""`),
+      begun = (mode) => P.until(`Game.mode == "${mode}" && (Game.phase == "plan" || Game.phase == "pass") && !Menu.page`, 15000),
+      leave = async () => {
+        await P.eval("UI.modal && UI.skip && UI.skip(); 0");
+        await P.eval(`Menu.open("pause"); 0`);
+        await P.click(SHOWN + "[data-k=leave]");
+        await at("title");
+      },
+      now = () => P.eval("[Game.mode, Game.S.rd, Game.info.name]");
+    await P.open("view=2d");
+    // Ein Gefecht bis Runde 3
+    await go("skirmish");
+    assert.equal(await P.eval(`document.querySelectorAll("${SHOWN}[data-do=resume]").length`), 0, "nichts gespeichert: kein „Continue“");
+    await P.click("[data-k=map-k1]");
+    await P.click("[data-k=start]");
+    await begun("ai");
+    await P.round();
+    await P.round();
+    await leave();
+    assert.deepEqual(await notes(), { resume: "Green Valley, round 3.", ...none });
+    // Eine Mission: Sie hat ihren eigenen Platz, also fragt niemand
+    await go("campaign", "orders");
+    await at("mission");
+    await P.click(SHOWN + "[data-k=start]");
+    await begun("camp");
+    assert.equal(await asked(), "");
+    await P.round();
+    await leave();
+    assert.deepEqual(await notes(), { resume: "Low Light, round 2.", ...none, skirmish: "Round 3 waiting" });
+    // Zwei an einem Gerät: ebenso
+    await go("hotseat", "map-k1", "start");
+    await begun("hot");
+    await leave();
+    assert.deepEqual(await notes(), { resume: "Green Valley, round 1.", ...none, campaign: "Round 2 waiting", skirmish: "Round 3 waiting" });
+    // Jede Seite führt zu ihrer Partie, das Titelbild zur letzten
+    for (const [page, want] of [["skirmish", ["ai", 3, "Green Valley"]], ["campaign", ["camp", 2, "Low Light"]], ["hotseat", ["hot", 1, "Green Valley"]]]) {
+      await go(page, "resume");
+      await begun(want[0]);
+      assert.deepEqual(await now(), want, page);
+      await leave();
+    }
+    await P.click(SHOWN + "[data-k=resume]");
+    await begun("hot");
+    await leave();
+    // Ein neues Gefecht fragt, weil dieser Platz belegt ist. Wer behält, behält; wer neu beginnt, verliert nur dieses
+    await go("skirmish", "map-k2", "start");
+    await P.until(`!!document.querySelector(".m-ask:not([inert])")`, 5000);
+    assert.equal(await asked(), "Green Valley is waiting in round 3. One skirmish is kept at a time, and the new one takes its place.");
+    await P.click(".m-ask:not([inert]) [data-do=no]");
+    assert.deepEqual(await P.eval(`["camp", "ai", "hot"].map((k) => Save.game(k).S.rd)`), [2, 3, 1]);
+    await P.click(SHOWN + "[data-k=start]");
+    await P.click(".m-ask:not([inert]) [data-do=yes]");
+    await begun("ai");
+    await leave();
+    assert.deepEqual(await P.eval(`["camp", "ai", "hot"].map((k) => [Save.game(k).info.name, Save.game(k).S.rd])`), [["Low Light", 2], ["Twin Lakes", 1], ["Green Valley", 1]]);
+    // Runde 1 ist noch nichts, was man verlieren könnte: Die neue tritt ohne Frage an ihre Stelle
+    const was = await P.eval(`Save.game("hot").gid`);
+    await go("hotseat", "start");
+    await begun("hot");
+    assert.equal(await asked(), "");
+    await leave();
+    assert.notEqual(await P.eval(`Save.game("hot").gid`), was);
+    // Endet eine Partie, wird nur ihr Platz frei
+    await P.click(SHOWN + "[data-k=resume]");
+    await begun("hot");
+    await P.eval("Game.S.over = 1; 0");
+    await P.until(`(Game.phase == "plan" && Game.end(), Game.phase == "pass" && Game.go(), Game.phase == "play" && Game.skip(2), Menu.page == "result")`, 20000);
+    assert.deepEqual(await P.eval(`["camp", "ai", "hot"].map((k) => !!Save.game(k))`), [true, true, false]);
+    await P.eval("App.title(); 0");
+    await at("title");
+    // Alles löschen nennt jeden Platz und leert ihn
+    await go("settings");
+    await P.click(SHOWN + "[data-do=wipe]");
+    assert.match(await asked(), /your mission in round 2 and your skirmish in round 1\. Settings stay\./);
+    await P.click(".m-ask:not([inert]) [data-do=yes]");
+    await sleep(300);
+    assert.deepEqual(await P.eval("Object.keys(localStorage).filter((k) => /save|net/.test(k))"), []);
+    await P.eval(`Menu.open("title"); 0`);
+    assert.deepEqual(await notes(), none);
   });
 
   scene("Zurück-Taste des Browsers: eine Ebene hinauf statt hinaus", {}, async (P) => {
