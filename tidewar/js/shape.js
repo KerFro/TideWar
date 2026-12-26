@@ -503,8 +503,13 @@ const Shape = (() => {
       key = (p) => ((Math.round(p[0] * 2000) + 65536) * 131072 + Math.round(p[1] * 2000) + 65536) * 131072 + Math.round(p[2] * 2000),
       lo = [1e9, 1e9, 1e9],
       hi = [-1e9, -1e9, -1e9];
-    const keep = [];
+    const keep = [],
+      veil = []; // Flächen mit x: 1 zeichnet niemand, sie werfen nur Verschattung auf die übrigen
     for (let i = 0; i < N; i++) {
+      if (F[i].x) {
+        veil.push(i);
+        continue;
+      }
       const [a, b, c] = F[i].p,
         n = cross(sub(b, a), sub(c, a)),
         l = Math.hypot(...n);
@@ -575,7 +580,7 @@ const Shape = (() => {
       }
       return t;
     };
-    const ao = o.ao === 0 ? null : voxelAO(F, keep, lo, hi, o),
+    const ao = o.ao === 0 ? null : voxelAO(F, veil.length ? keep.concat(veil) : keep, lo, hi, o),
       n = keep.length * 3,
       buf = new ArrayBuffer(n * SIZE),
       f = new Float32Array(buf),
@@ -620,8 +625,10 @@ const Shape = (() => {
         for (let v = 0; v <= n - u; v++) {
           const s = u / n,
             t = v / n,
-            at = (x) => Math.floor((a[x] + (b[x] - a[x]) * s + (d[x] - a[x]) * t - lo[x]) / c) + 2;
-          V[(at(2) * D[1] + at(1)) * D[0] + at(0)] = 1;
+            at = (x) => Math.floor((a[x] + (b[x] - a[x]) * s + (d[x] - a[x]) * t - lo[x]) / c) + 2,
+            x = at(0),
+            y = at(1);
+          if (x >= 0 && y >= 0 && x < D[0] && y < D[1]) V[(at(2) * D[1] + y) * D[0] + x] = 1; // draußen liegen nur Schattenkörper
         }
     }
     // feste, gleichmäßig verteilte Richtungen

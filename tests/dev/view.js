@@ -64,7 +64,13 @@
       el = document.createElement("b");
     el.textContent = k;
     if (!q.has("clean")) document.body.append(el);
-    return { k, m, x, z, el, b: m.parts.map((p) => GL.batch(GL.mesh(p.mesh), { two: p.two })) };
+    const it = { k, m, x, z, el, b: m.parts.map((p) => GL.batch(GL.mesh(p.mesh), { two: p.two })) };
+    // Mit army.js (src=models,army) steht die Einheit in ihrer echten Haltung da
+    if (typeof Army != "undefined" && typeof UN != "undefined" && UN[k] && !q.has("get")) {
+      it.f = Army.figure(k, num("p", 1), x, z, num("dir", 0), { w: { h: () => 0, level: -9, swell: null }, t: 0, ph: i * 1.7 + 0.4, aim: num("aim", 0), aimTo: num("aim", 0), hurt: num("hurt", 0), rec: num("rec", 0), go: num("go", 0), fast: num("fast", 0) });
+      if (q.has("js")) new Function("f", q.get("js"))(it.f);
+    }
+    return it;
   });
   window.items = items;
   let t0 = performance.now(),
@@ -84,7 +90,18 @@
         at,
         num("fov", 0.6),
       );
+    if (typeof Army != "undefined") Army.clear();
     for (const it of items) {
+      if (it.f) {
+        it.b.forEach((b) => b.clear());
+        if (num("live", 0)) Army.step(it.f, dt * num("live", 0));
+        it.f.go += num("run", 0) * dt;
+        Army.put(it.f, it.b);
+        const s = GL.project(cam, it.x, 0, it.z + gap * 0.42);
+        it.el.style.left = s[0] * 100 + "%";
+        it.el.style.top = s[1] * 100 + "%";
+        continue;
+      }
       const root = M4.pose(it.x, it.m.alt && !q.has("flat") ? it.m.alt : 0, it.z, num("dir", 0), 0, 0, 1),
         W = [];
       it.m.parts.forEach((p, i) => {

@@ -446,9 +446,10 @@ const Models = (() => {
       pipe: (x, y, z, l = 0.12, r = 0.022) => s.lathe(x, y, z,
         ["pit", [0.03 - l, r * 0.6], [-l, r * 0.7], "#6f5545", [-l, r], [0, r]], 7, "x", { both: 1 }),
     });
+    Object.assign(s, kit(s, F, soft));
     f(s);
     const m = s.done(o);
-    m.top = F.reduce((a, t) => (t.thin ? a : Math.max(a, t.p[0][1], t.p[1][1], t.p[2][1])), -9); // Höhe ohne Antennen
+    m.top = F.reduce((a, t) => (t.thin || t.x ? a : Math.max(a, t.p[0][1], t.p[1][1], t.p[2][1])), -9); // Höhe ohne Antennen
     return m;
   }
 
@@ -463,691 +464,2132 @@ const Models = (() => {
         .box(w * 0.3, h * 0.25, 0, 0.012, h * 0.4, 0.016);
     });
 
-  // ---------- Infanterie ----------
-  const M = {};
-  /**
-   * Eine Figur, 0.34 hoch: Oberkörper samt Ausrüstung, dazu zwei Beine. Maße im Oberkörper gelten ab der Hüfte.
-   * o: coat, legs, boots, helm = Farben · arms = [[Ellbogen], [Hand]] links (−z) und rechts · gear(s) = alles Übrige
-   */
-  function figure(part, o) {
-    const { coat, chest = coat, sleeve = coat, legs, boots = "rub", hand = "skin", head = "skin", helm, belt = "pit", arms,
-      gear, lean = 0.12 } = o,
-      leg = (id, ph, z, knee, foot) =>
-        part(id, { at: [0, 0.158, z], mv: "leg", ph }, (s) => {
-          s.limb([legs, [0, 0.012, 0, 0.025], [knee, -0.072, z * 0.35, 0.02], boots, [foot, -0.128, z * 0.6, 0.0165]]);
-          s.c(boots).box(foot + 0.012, -0.158, z * 0.65, 0.06, 0.03, 0.03, { top: [0.62, 0.8], lean: [-0.008, 0] });
+  // ---------- Bausteine für Landfahrzeuge ----------
+  // Kleinteile wie an einem teuren Bausatz. Jedes sitzt mit der Unterseite im Ursprung, y zeigt aus der Fläche heraus, x nach
+  // vorn; s.at() stellt es auf ebene, s.on() auf jede schon gebaute Fläche. Was man nur aus der Nähe sieht, kommt erst ab high.
+  Object.assign(C, {
+    tread: ["#746a5f", "metal"], // Kettenglieder, blank gefahren
+    iron: ["#3d4042", "metal"], // brünierter Stahl
+    bright: ["#a9adac", "chrome"],
+    tyre: ["#242528", "dark"],
+    ash: ["#a5835a", "wood"], // Stiele, Kisten, Bretter
+    bark: ["#6d5844", "bark"],
+    tarp: ["#8f8566", "canvas"],
+    tarp2: ["#6a6a4b", "canvas"],
+    hot: ["#6b4a38", "rust"], // Auspuff
+    opt: ["#31454f", "glass"], // Winkelspiegel
+    can: ["#585a45"], // Kanister, Munitionskisten
+    wheel: ["#77745f"], // Laufrollen, staubig
+  });
+  const fein = () => Shape.fine > 1,
+    /** Ecken einer Rundung: n auf schwachen Geräten, sonst die Hälfte mehr. */
+    N = (n) => (fein() ? 2 * Math.round(n * 0.75) : n),
+    dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+    add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k],
+    /** Farbe v um d heller oder dunkler, wenn sie Spielerfarbe ist. */
+    tone = (v, d) => (typeof v == "number" ? Math.max(0, Math.min(1, v + d)) : v),
+    /** Drehsinn eines Vielecks [[x, y], …]: 1 gegen den Uhrzeigersinn. */
+    sense = (P) => sign(P.reduce((a, p, i) => a + p[0] * P[(i + 1) % P.length][1] - P[(i + 1) % P.length][0] * p[1], 0));
+  /** Strichziffern auf einem Raster von 4 × 6. */
+  const GLYPH = {
+    0: [[0, 1, 0, 5, 1, 6, 3, 6, 4, 5, 4, 1, 3, 0, 1, 0, 0, 1]],
+    1: [[0.8, 1.2, 2.2, 0, 2.2, 6]],
+    2: [[0, 1, 1, 0, 3, 0, 4, 1, 4, 2.2, 0, 6, 4, 6]],
+    3: [[0, 0.9, 1, 0, 3, 0, 4, 1, 4, 2, 3, 2.9, 4, 3.8, 4, 5, 3, 6, 1, 6, 0, 5.1], [1.6, 2.9, 3, 2.9]],
+    4: [[3, 6, 3, 0, 0, 4.2, 4.2, 4.2]],
+    5: [[4, 0, 0.4, 0, 0, 2.7, 3, 2.7, 4, 3.6, 4, 5, 3, 6, 1, 6, 0, 5.1]],
+    6: [[4, 0.9, 3, 0, 1, 0, 0, 1, 0, 5, 1, 6, 3, 6, 4, 5, 4, 3.7, 3, 2.8, 0, 2.8]],
+    7: [[0, 0, 4, 0, 1.4, 6]],
+    8: [[1, 2.9, 0, 2, 0, 1, 1, 0, 3, 0, 4, 1, 4, 2, 3, 2.9, 1, 2.9, 0, 3.8, 0, 5, 1, 6, 3, 6, 4, 5, 4, 3.8, 3, 2.9]],
+    9: [[0, 5.1, 1, 6, 3, 6, 4, 5, 4, 1, 3, 0, 1, 0, 0, 1, 0, 2.3, 1, 3.2, 4, 3.2]],
+  };
+  function kit(s, F, soft) {
+    const hi = fein();
+    /** Erste Fläche auf dem Strahl von o in Richtung d: [Ort, Normale]. L: nur diese Flächen prüfen. */
+    const probe = (o, d, L = F) => {
+      let near = 9,
+        hit = null;
+      for (const f of L) {
+        if (f.thin || f.x) continue;
+        const [a, b, c] = f.p,
+          e = sub(b, a),
+          g = sub(c, a),
+          n = cross(e, g),
+          v = dot(n, d);
+        if (v >= -1e-12) continue; // Rückseite
+        const q = sub(o, a),
+          t = -dot(n, q) / v;
+        if (t < 0 || t > near) continue;
+        const r = cross(q, d),
+          u = -dot(g, r) / v,
+          w = dot(e, r) / v;
+        if (u < -1e-4 || w < -1e-4 || u + w > 1.0001) continue;
+        near = t;
+        hit = n;
+      }
+      return hit && [add(o, d, near), unitv(hit)];
+    };
+    const K = {
+      probe,
+      /** Führt f in einer Lage aus, deren x-Achse X und y-Achse Y ist (senkrecht zueinander, Länge 1). */
+      /** Wo der Ursprung gerade liegt: Ort für ein eigenes Teil, das hier sitzen soll. */
+      spot() {
+        const n = F.length;
+        s.plate([0, 1, 2].map((i) => [cos((i * TAU) / 3), 0, sin((i * TAU) / 3)]), DIR.y);
+        const o = mid(F[n].p);
+        F.length = n;
+        return o;
+      },
+      pose(p, X, Y, f) {
+        const Z = cross(X, Y);
+        s.push().move(...p).turn("y", Math.atan2(X[2], X[0])).turn("z", Math.asin(Math.max(-1, Math.min(1, X[1])))).turn("x", Math.atan2(-Z[1], Y[1]));
+        f(s);
+        return s.pop();
+      },
+      /**
+       * Setzt f auf die Fläche, die der Strahl von o in Richtung d zuerst trifft: y steht senkrecht darauf, x zeigt möglichst nach w.
+       * Nur außerhalb von mir() und at() benutzen; both(z => …) ersetzt das Spiegeln.
+       */
+      on(o, d, f, w = DIR.x, lift = 0) {
+        const h = probe(o, unitv(d));
+        if (!h) return s;
+        const [p, n] = h;
+        let X = add(w, n, -dot(w, n));
+        if (hypot(...X) < 1e-3) X = add([0, 1, 0], n, -n[1]);
+        return K.pose(add(p, n, lift), unitv(X), n, f);
+      },
+      both(f) {
+        f(1);
+        f(-1);
+        return s;
+      },
+      /** Schattenkörper: wirft Verschattung auf das Teil, wird aber nicht gezeichnet. */
+      veil(f) {
+        const a = F.length;
+        f(s);
+        for (let i = a; i < F.length; i++) F[i].x = 1;
+        return s;
+      },
+      /** Haut über Ringe gleich vieler Punkte. Was außen ist, ergibt der Rauminhalt. cap: [Anfang, Ende] zu, g: weich, paint(i, j). */
+      shell(R, { cap = [1, 1], open, g, paint } = {}) {
+        const n = R[0].length,
+          P = [];
+        for (let i = 1; i < R.length; i++)
+          for (let j = 0; j < (open ? n - 1 : n); j++) {
+            const k = (j + 1) % n;
+            P.push([[R[i - 1][j], R[i - 1][k], R[i][k], R[i][j]], i - 1, j]);
+          }
+        if (cap[0]) P.push([[...R[0]].reverse(), -1, 0]);
+        if (cap[1]) P.push([R[R.length - 1], R.length - 1, 0]);
+        const c = mid(R.flat());
+        let v = 0;
+        for (const [q] of P) v += dot(sub(mid(q), c), add(cross(sub(q[1], q[0]), sub(q[2], q[0])), q[3] ? cross(sub(q[2], q[0]), sub(q[3], q[0])) : [0, 0, 0]));
+        return soft(() => {
+          for (const [q, i, j] of P) {
+            if (paint) s.c(paint(i, j));
+            s.plate(v < 0 ? [...q].reverse() : q);
+          }
+        }, g ? ++gid : 0);
+      },
+      /** Kasten ohne die Seiten in skip: b unten, t oben, f vorn, r hinten, i innen (−z), o außen (+z). top, lean wie bei box(). */
+      slab(x, y, z, w, h, d, skip = "b", [kx, kz] = [1, 1], [lx, lz] = [0, 0]) {
+        const P = (a, b, c) => [x + (a * w * (b ? kx : 1)) / 2 + (b ? lx : 0), y + b * h, z + (c * d * (b ? kz : 1)) / 2 + (b ? lz : 0)],
+          Q = {
+            b: [P(-1, 0, -1), P(1, 0, -1), P(1, 0, 1), P(-1, 0, 1)],
+            t: [P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1), P(-1, 1, -1)],
+            f: [P(1, 0, 1), P(1, 0, -1), P(1, 1, -1), P(1, 1, 1)],
+            r: [P(-1, 0, -1), P(-1, 0, 1), P(-1, 1, 1), P(-1, 1, -1)],
+            i: [P(1, 0, -1), P(-1, 0, -1), P(-1, 1, -1), P(1, 1, -1)],
+            o: [P(-1, 0, 1), P(1, 0, 1), P(1, 1, 1), P(-1, 1, 1)],
+          };
+        return soft(() => {
+          for (const k in Q) if (!skip.includes(k)) s.plate(Q[k]);
+        }, 0);
+      },
+      /**
+       * Rumpf aus der Seitenansicht P = [[x, y, halbe Breite, Farbe der Kante zum nächsten Punkt], …]; Farbe "" lässt die Kante weg.
+       * side: Farbe der Seitenwände, fehlt sie, bleiben die Seiten offen.
+       */
+      wedge(P, side) {
+        const n = P.length,
+          sg = sense(P),
+          m = mid(P);
+        P.forEach((p, i) => {
+          const q = P[(i + 1) % n];
+          if (p[3] === "") return;
+          s.c(p[3]).plate([[p[0], p[1], -p[2]], [p[0], p[1], p[2]], [q[0], q[1], q[2]], [q[0], q[1], -q[2]]], [(q[1] - p[1]) * sg, (p[0] - q[0]) * sg, 0]);
         });
-    part("body", (s) => {
-      s.move(0, 0.152, 0).turn("z", -lean);
-      s.push().size(0.84, 1, 1.22);
-      s.lathe(0, 0, 0, [coat, [-0.02, 0.034], [0.014, 0.034], [0.07, 0.045], chest, [0.104, 0.033], [0.116, 0.012]], 6, "y",
-        { q: 0.5 });
-      if (belt) s.lathe(0, 0, 0, [belt, [-0.004, 0.0372], [0.011, 0.0372]], 6, "y", { open: 1, q: 0.5 });
-      s.pop();
-      arms.forEach(([e, h], i) => {
-        const z = i ? 0.046 : -0.046;
-        s.limb([sleeve, [0, 0.092, z, 0.021], [...e, 0.017], [...e.map((v, k) => mix(v, h[k], 0.72)), 0.0145], hand, [...h, 0.0135]]);
-      });
-      // Kopf mit Augen
-      s.c(head).ball(0.008, 0.141, 0, 0.027, helm == null && head != "skin" ? 8 : 7, { sy: 1.15 });
-      s.c("pit").dec(0.0345, 0.144, 0.0095, 0.008, 0.006, "x").dec(0.0345, 0.144, -0.0095, 0.008, 0.006, "x");
-      if (helm != null) s.lathe(0.004, 0.151, 0, [helm, [-0.004, 0.039], [0.009, 0.036], [0.027, 0.028], [0.037, 0.011]], 7,
-        "y", { both: 1 });
-      gear(s);
-    });
-    leg("legL", 0, -0.026, 0.036, 0.03);
-    leg("legR", 1, 0.026, 0.008, -0.034);
-    return { squad: o.squad, muz: o.muz };
+        if (side == null) return s;
+        s.c(side);
+        for (const z of [1, -1]) P.forEach((p, i) => {
+          const q = P[(i + 1) % n];
+          s.plate([[m[0], m[1], m[2] * z], [p[0], p[1], p[2] * z], [q[0], q[1], q[2] * z]], [0, 0, z]);
+        });
+        return s;
+      },
+      /**
+       * Gusskörper: Grundriss P [[x, z], …] der rechten Seite von vorn nach hinten, weich ausgerundet; L = Höhenschnitte
+       * [y, Maßstab x, Maßstab z, Versatz x, Steigung nach vorn], dazwischen Farben. n Ecken im Umfang, open: oben offen.
+       */
+      cast(P, L, n = 16, open) {
+        n = N(n);
+        const Q = [...P, ...P.filter((p) => abs(p[1]) > 1e-4).map(([x, z]) => [x, -z]).reverse()],
+          m = Q.length,
+          D = [],
+          S = [0];
+        // Catmull-Rom durch die Punkte, danach gleichmäßig nach Weg verteilt
+        for (let i = 0; i < m; i++)
+          for (let j = 0; j < 6; j++) {
+            const t = j / 6,
+              q = [-1, 0, 1, 2].map((k) => Q[(i + k + m) % m]);
+            D.push([0, 1].map((k) => 0.5 * (2 * q[1][k] + (q[2][k] - q[0][k]) * t + (2 * q[0][k] - 5 * q[1][k] + 4 * q[2][k] - q[3][k]) * t * t
+              + (3 * q[1][k] - q[0][k] - 3 * q[2][k] + q[3][k]) * t * t * t)));
+          }
+        D.forEach((p, i) => S.push(S[i] + hypot(D[(i + 1) % D.length][0] - p[0], D[(i + 1) % D.length][1] - p[1])));
+        const O = Array.from({ length: n }, (_, i) => {
+            const u = (i / n) * S[D.length];
+            let k = 0;
+            while (S[k + 1] <= u) k++;
+            const f = (u - S[k]) / (S[k + 1] - S[k]),
+              a = D[k],
+              b = D[(k + 1) % D.length];
+            return [mix(a[0], b[0], f), mix(a[1], b[1], f)];
+          }),
+          R = [],
+          col = [];
+        let c = null;
+        for (const l of L) {
+          if (!Array.isArray(l)) {
+            c = l;
+            continue;
+          }
+          const [y, kx, kz = kx, dx = 0, tip = 0] = l;
+          R.push(O.map(([x, z]) => [x * kx + dx, y + tip * x, z * kz]));
+          col.push(c);
+        }
+        return K.shell(R, { cap: [0, !open], g: 1, paint: (i) => col[Math.min(i + 1, col.length - 1)] ?? c });
+      },
+      /** n Nieten von a nach b; out zeigt aus der Fläche. */
+      rivets(a, b, n, r = 0.0042, out = DIR.y) {
+        if (!hi) return s;
+        const u = unitv(cross(out, abs(out[1]) > 0.8 ? DIR.x : DIR.y)),
+          v = cross(out, u);
+        for (let i = 0; i < n; i++) {
+          const p = [0, 1, 2].map((k) => mix(a[k], b[k], n > 1 ? i / (n - 1) : 0.5)),
+            R = Array.from({ length: 5 }, (_, j) => add(add(p, u, cos(j * 1.2566) * r), v, sin(j * 1.2566) * r)),
+            t = add(p, out, r * 0.75);
+          soft(() => {
+            for (let j = 0; j < 5; j++) s.plate([R[j], R[(j + 1) % 5], t], add(sub(mid([R[j], R[(j + 1) % 5]]), p), out, r));
+          });
+        }
+        return s;
+      },
+      /** Schraubenkranz um die y-Achse in der Höhe y. */
+      bolts(y, r, n, d = 0.004) {
+        if (hi)
+          for (let i = 0; i < n; i++) {
+            const p = [cos((i / n) * TAU) * r, y, sin((i / n) * TAU) * r];
+            K.rivets(p, p, 1, d);
+          }
+        return s;
+      },
+      /** Schweißnaht entlang der Punkte, out = Normale der Fläche. */
+      weld(P, r = 0.0042, out = DIR.y) {
+        if (!hi) return s;
+        const R = P.map((p, i) => {
+          const w = unitv(cross(sub(P[Math.min(P.length - 1, i + 1)], P[Math.max(0, i - 1)]), out));
+          return [add(p, w, -r), add(p, out, r * 0.8), add(p, w, r)];
+        });
+        return soft(() => {
+          for (let i = 1; i < R.length; i++)
+            for (const j of [0, 1]) s.plate([R[i - 1][j], R[i - 1][j + 1], R[i][j + 1], R[i][j]], add(out, sub(R[i][2], R[i][0]), j ? 60 : -60));
+        });
+      },
+      /** Schweißnaht, die sich auf vorhandene Flächen legt: von a nach b in n Schritten, d = Richtung auf die Fläche zu. */
+      seam(a, b, n, d, r) {
+        if (!hi) return s;
+        const P = [];
+        let out = DIR.y;
+        for (let i = 0; i <= n; i++) {
+          const h = probe([0, 1, 2].map((k) => mix(a[k], b[k], i / n)), unitv(d));
+          if (!h) continue;
+          P.push(h[0]);
+          out = h[1];
+        }
+        return P.length > 1 ? K.weld(P, r, out) : s;
+      },
+      /** Bügelgriff von a nach b, h hoch. */
+      grab(a, b, h = 0.014, out = DIR.y, r = 0.0026) {
+        const t = sub(b, a).map((v) => v * 0.12);
+        return s.tube([a, add(add(a, t), out, h), add(add(b, t, -1), out, h), b], r, hi ? 4 : 3, { cap: false });
+      },
+      /** Scharnierrolle entlang z oder x. */
+      hinge: (l = 0.022, ax = "z", r = 0.0045) => s.tube(ax == "z" ? [[0, r * 0.7, -l / 2], [0, r * 0.7, l / 2]] : [[-l / 2, r * 0.7, 0], [l / 2, r * 0.7, 0]], r, 5),
+      /** Winkelspiegel nach vorn: Kopf mit Haube und Glas. */
+      scope(v = 0.4, w = 0.026, h = 0.02) {
+        s.c(v).slab(0, 0, 0, w * 0.8, h, w * 1.25, "bf", [0.7, 1], [0.002, 0]);
+        return s.c("opt").plate([[w * 0.4, 0, -w * 0.6], [w * 0.4, 0, w * 0.6], [w * 0.36, h, w * 0.6], [w * 0.36, h, -w * 0.6]], DIR.x);
+      },
+      /** Runde Luke: Rand, gewölbter Deckel, Scharniere hinten, Griff, Riegel. */
+      port(r, v, n = 8) {
+        s.lathe(0, 0, 0, hi
+          ? [tone(v, -0.12), [0, r * 1.16], [0.007, r * 1.14], "pit", [0.003, r * 1.02], v, [0.012, r], [0.0175, r * 0.9], [0.021, 0]]
+          : [tone(v, -0.12), [0, r * 1.16], "pit", [0.005, r * 1.02], v, [0.013, r * 0.98], [0.02, 0]], N(n), "y");
+        s.c(tone(v, -0.1)).both((z) => s.at([-r * 1.02, 0.008, z * r * 0.42], () => s.hinge(r * 0.42)));
+        if (!hi) return s;
+        return s.c("iron").grab([r * 0.34, 0.018, -r * 0.3], [r * 0.34, 0.018, r * 0.3], 0.012);
+      },
+      /** Eckige Klappe mit zwei Scharnieren an der Kante −x und Griff. */
+      flap(w, d, v, h = 0.007) {
+        s.c(v).slab(0, 0, 0, w, h, d, "b", [0.96, 0.96]);
+        s.c(tone(v, -0.12)).both((z) => s.at([-w * 0.5, h * 0.4, z * d * 0.3], () => s.hinge(d * 0.16)));
+        return hi ? s.c("iron").grab([w * 0.3, h, -d * 0.13], [w * 0.3, h, d * 0.13], 0.011) : s;
+      },
+      /** Scheinwerfer nach vorn auf einem Fuß, ab high mit Schutzbügel. */
+      beam(r = 0.018, v = 0.3, guard) {
+        const y = r * 1.45;
+        s.c("iron").tube([[-r * 0.3, 0, 0], [-r * 0.3, y, 0]], r * 0.24, 4, { cap: false });
+        s.lathe(0, y, 0, [v, [-r * 1.2, r * 0.4], [-r * 0.6, r * 0.92], [r * 0.32, r * 1.04], "bright", [r * 0.32, r * 0.86], [r * 0.08, r * 0.72], "lamp", [r * 0.2, 0]], r > 0.02 ? N(7) : hi ? 8 : 6, "x", { both: 1 });
+        if (!guard || !hi) return s;
+        s.c("iron");
+        for (const z of [-1, 1]) s.tube([[-r * 1.5, 0, z * r * 1.5], [-r * 0.5, y * 1.9, z * r * 1.3], [r * 1.5, y * 1.8, z * r * 1.3], [r * 1.9, 0, z * r * 1.5]], 0.0032, 4);
+        return s.tube([[r * 1.5, y * 1.8, -r * 1.3], [r * 1.5, y * 1.8, r * 1.3]], 0.0028, 4).tube([[-r * 0.5, y * 1.9, -r * 1.3], [-r * 0.5, y * 1.9, r * 1.3]], 0.0028, 4);
+      },
+      /** Abschlepphaken: Blech mit Öse. */
+      shackle(k = 1) {
+        const l = hi ? 5 : 3;
+        s.c("iron").slab(0, 0, 0, 0.034 * k, 0.012 * k, 0.03 * k, "b", [0.7, 0.8]);
+        return s.tube(Array.from({ length: l + 1 }, (_, i) => [0.004 + sin((i / l) * PI) * 0.026 * k, 0.012 * k + sin((i / l) * PI) * 0.006, cos((i / l) * PI) * 0.012 * k]), 0.0045 * k, hi ? 4 : 3);
+      },
+      /** Schleppseil entlang der Punkte mit Kauschen an beiden Enden. */
+      rope(P, r = 0.006, k = "link") {
+        s.c(k).tube(P, r, hi ? 5 : 3);
+        if (hi) for (const p of [P[0], P[P.length - 1]]) s.c("iron").slab(p[0], p[1] - r * 1.2, p[2], r * 4, r * 2.4, r * 1.6, "");
+        return s;
+      },
+      /** Spaten, flach liegend, Blatt vorn. */
+      spade(l = 0.19) {
+        const x = l * 0.25,
+          e = l / 2;
+        s.c("ash").tube([[-e, 0.006, 0], [l * 0.2, 0.006, 0]], 0.0042, 4).tube([[-e, 0.006, -0.012], [-e, 0.006, 0.012]], 0.0036, 4);
+        s.c("iron").tube([[l * 0.17, 0.0065, 0], [l * 0.27, 0.007, 0]], 0.0055, 4);
+        return s.plate([[x, 0.011, -0.019], [x, 0.011, 0.019], [e - 0.012, 0.006, 0.019], [e, 0.004, 0], [e - 0.012, 0.006, -0.019]], DIR.y);
+      },
+      /** Axt, flach liegend. */
+      axe(l = 0.15) {
+        s.c("ash").tube([[-l / 2, 0.006, 0], [l * 0.1, 0.006, 0.002], [l / 2, 0.006, 0]], 0.0042, 4);
+        return s.c("iron").slab(l * 0.42, 0.001, 0.008, 0.024, 0.01, 0.036, "b", [0.8, 1]).slab(l * 0.42, 0.003, 0.03, 0.034, 0.006, 0.014, "b", [0.95, 0.4]);
+      },
+      /** Brechstange oder Reinigungsgestänge: n dünne Stäbe nebeneinander mit zwei Schellen. */
+      rods(l = 0.22, n = 1, k = "iron", r = 0.0042) {
+        s.c(k).rep(n, (i) => s.tube([[-l / 2, r, (i - (n - 1) / 2) * r * 2.3], [l / 2, r, (i - (n - 1) / 2) * r * 2.3]], r, 4));
+        for (const x of [-0.3, 0.3]) s.c("iron").slab(l * x, 0, 0, 0.008, r * 2.5, n * r * 2.4 + 0.005);
+        return s;
+      },
+      /** Kanister, stehend: Sicke, drei Griffe, Verschluss. */
+      can(k = "can") {
+        s.c(k).lid(0, 0, 0, 0.03, 0.068, 0.054, 0.009, 0.98);
+        if (!hi) return s;
+        for (const x of [-1, 1]) s.slab(x * 0.0145, 0.014, 0, 0.004, 0.036, 0.034, x > 0 ? "r" : "f");
+        for (const x of [-0.008, 0, 0.008]) s.grab([x, 0.066, -0.014], [x, 0.066, 0.016], 0.011, DIR.y, 0.0024);
+        return s.c("iron").slab(0, 0.064, 0.021, 0.014, 0.009, 0.011);
+      },
+      /** Staukiste mit Deckel, Scharnieren hinten (−z) und Verschlüssen vorn (+z). */
+      chest(w, h, d, v = 0.35) {
+        s.c(v).slab(0, 0, 0, w, h - 0.009, d, "bt").c(tone(v, 0.08)).slab(0, h - 0.011, 0, w + 0.006, 0.011, d + 0.006, hi ? "" : "b", [0.97, 0.95]);
+        if (!hi) return s;
+        for (const x of w > 0.14 ? [-0.32, 0.32] : [0]) s.c("iron").slab(x * w, h - 0.026, d / 2 + 0.003, 0.012, 0.02, 0.007, "bi");
+        for (const x of [-0.36, 0.36]) s.c(tone(v, -0.1)).at([x * w, h - 0.007, -d / 2 - 0.002], () => s.hinge(0.016, "x"));
+        return s.c("iron").grab([-0.016, h, 0], [0.016, h, 0], 0.01);
+      },
+      /** Auspufftopf entlang x mit Spannbändern, Rohrstutzen nach hinten. */
+      muffler(l = 0.18, r = 0.026) {
+        const y = r + 0.004;
+        s.lathe(0, y, 0, ["hot", [-l / 2, r * 0.55], [-l * 0.45, r], [l * 0.45, r], [l / 2, r * 0.55]], N(7), "x", { both: 1 });
+        s.lathe(-l / 2, y, 0, ["pit", [-l * 0.18, r * 0.3], "hot", [-l * 0.22, r * 0.44], [0, r * 0.44]], N(5), "x", { open: 1 });
+        if (hi) for (const x of [-0.28, 0.28]) s.lathe(l * x, y, 0, ["iron", [-0.005, r * 1.06], [0.005, r * 1.06]], N(7), "x", { open: 1 });
+        return s;
+      },
+      /** Kühlergitter: Rahmen, dunkler Schacht, schräge Lamellen quer zu x. */
+      louvre(w, d, n = 6, v = 0.35, h = 0.009) {
+        const t = 0.007,
+          e = (w - 2 * t) / n;
+        s.c(v).slab(-w / 2 + t / 2, 0, 0, t, h, d).slab(w / 2 - t / 2, 0, 0, t, h, d).slab(0, 0, d / 2 - t / 2, w, h, t, "bfr").slab(0, 0, -d / 2 + t / 2, w, h, t, "bfr");
+        s.c("pit").dec(0, 0.0012, 0, w - t, d - t).c(tone(v, 0.1));
+        for (let i = 0; i < n; i++) {
+          const x = -w / 2 + t + e * i;
+          s.plate([[x, h * 0.9, -d / 2 + t], [x, h * 0.9, d / 2 - t], [x + e * 0.8, h * 0.2, d / 2 - t], [x + e * 0.8, h * 0.2, -d / 2 + t]], [0.3, 1, 0]);
+        }
+        return s;
+      },
+      /** Gerollte Plane entlang z oder x, faltig, mit Riemen. Liegt auf. */
+      bale(l = 0.2, r = 0.028, ax = "z", k = "tarp", n = 7) {
+        n = N(n);
+        const m = hi ? 7 : 4,
+          P = (t, u, v) => (ax == "z" ? [u, r + v, t] : [t, r + v, u]),
+          fold = Array.from({ length: n }, () => 1 + (s.rnd() - 0.5) * 0.16),
+          R = Array.from({ length: m }, (_, i) => {
+            const end = i % (m - 1) == 0,
+              q = r * (end ? 0.8 : hi && i % 2 == 0 ? 0.9 : 1);
+            return Array.from({ length: n }, (_, j) => {
+              const w = q * fold[j] * (1 + (s.rnd() - 0.5) * 0.09);
+              return P((i / (m - 1) - 0.5) * l, cos((j / n) * TAU) * w, sin((j / n) * TAU) * w);
+            });
+          });
+        s.c(k).shell(R, { g: 1 });
+        for (const e of [-0.25, 0.25]) s.at(P(e * l, 0, 0), () => s.lathe(0, 0, 0, ["iron", [-0.0045, r * 0.99], [0.0045, r * 0.99]], n, ax, { open: 1 }));
+        return s;
+      },
+      /** Fass entlang z mit zwei Sicken. */
+      keg(l = 0.15, r = 0.045, k = "can", n = 7) {
+        const a = l / 2,
+          b = l * 0.18;
+        s.lathe(0, r, 0, hi ? [k, [-a, r * 0.88], [-a * 0.96, r], [a * 0.96, r], [a, r * 0.88]] : [k, [-a, r], [a, r]], N(n), "z", { both: 1 });
+        if (hi) for (const e of [-b, b]) s.lathe(0, r, e, [tone(k, 0.05), [-0.004, r * 0.99], [0, r * 1.06], [0.004, r * 0.99]], N(n), "z", { open: 1 });
+        return s;
+      },
+      /** Balken entlang z zum Ausbuddeln. */
+      log: (l = 0.4, r = 0.026) => s.lathe(0, r, 0, ["ash", [-l / 2, r * 0.98], "bark", [-l / 2, r], [-l * 0.2, r * 1.03], [l * 0.25, r * 0.97], [l / 2, r], "ash"], N(7), "z", { both: 1 }),
+      /** Reservekettenglieder: n Stück hintereinander entlang x, flach auf der Fläche. */
+      links: (n, w = 0.09, p = 0.037) => s.rep(n, (i) => s.at([(i - (n - 1) / 2) * (p + 0.002), 0.004, 0], () => s.pad(p, w))),
+      /**
+       * Kettenglied: x längs, y außen (Bodenseite), z quer; Bolzenlinie im Ursprung. lite 1: ohne die Stirnseite innen (−z),
+       * 2: nur was auf den geraden Strecken zu sehen ist, Lauffläche innen und Stirnseite außen.
+       */
+      pad(p, w, lite = 0) {
+        const a = p * 0.47,
+          z = w / 2,
+          // schwache Geräte sehen nur Platten mit Lücken
+          Q = hi || !lite ? [[-a, -0.004], [a, -0.004], [a, 0.0035], [p * 0.18, 0.004], [p * 0.07, 0.012], [-p * 0.07, 0.012], [-p * 0.18, 0.004], [-a, 0.0035]]
+            : [[-a, -0.004], [a, -0.004], [p * 0.36, 0.011], [-p * 0.36, 0.011]];
+        s.c("tread").wedge(Q.map(([x, y], i) => [x, y, z, lite > 1 && i ? "" : "tread"]));
+        s.c("link").plate(Q.map(([x, y]) => [x, y, z]), DIR.z);
+        if (!lite) s.plate(Q.map(([x, y]) => [x, y, -z]), [0, 0, -1]);
+        // Führungszahn auf der Innenseite
+        if (!hi) return s;
+        s.c("tread");
+        for (const e of [1, -1]) s.plate([[-p * 0.24, -0.004, e * 0.008], [p * 0.24, -0.004, e * 0.008], [p * 0.09, -0.024, e * 0.002], [-p * 0.09, -0.024, e * 0.002]], [0, -0.3, e]);
+        return s;
+      },
+      /**
+       * Laufrolle, Mitte im Ursprung, Außenseite +z: Gummireifen, Felge, Schüssel mit k Rippen und Löchern, Nabe mit Schrauben.
+       * w: Breite, n: Ecken, rub: Anteil des Gummis
+       */
+      disk(r, v, { k = 5, holes = 0, w = 0.05, n = 10, rub = 0.17, hub = v } = {}) {
+        const z = w / 2,
+          q = r * (1 - rub),
+          t = r * 0.3,
+          low = tone(v, -0.12);
+        s.lathe(0, 0, 0, hi
+          ? ["tyre", [-z * 0.6, r], [z, r * 0.98], [z, q], v, [z - 0.013, q * 0.86], [z - 0.011, t * 1.25], hub, [z + 0.004, t * 0.95], low, [z + 0.009, t * 0.55]]
+          : ["tyre", [-z, r], [z, r * 0.97], [z, q], v, [z - 0.012, q * 0.86], [z - 0.012, t * 1.2], hub, [z + 0.006, t * 0.7]], N(n), "z");
+        s.push().turn("x", PI / 2); // die Nabe zeigt jetzt entlang y
+        if (hi)
+          for (let i = 0; i < k; i++) s.push().turn("y", (i / k) * TAU).c(v).slab((q * 0.88 + t) / 2, z - 0.016, 0, q * 0.88 - t, 0.011, r * 0.1, "bfr", [1, 0.6]).pop();
+        for (let i = 0; i < holes; i++) {
+          const a = ((i + 0.5) / holes) * TAU,
+            c = (q * 0.86 + t) / 2 + 0.002,
+            e = r * 0.115,
+            l = hi ? 6 : 4;
+          s.c("pit").plate(Array.from({ length: l }, (_, j) => [cos(a) * c + cos((j / l) * TAU) * e, z - 0.0118, sin(a) * c + sin((j / l) * TAU) * e]), DIR.y);
+        }
+        return s.pop();
+      },
+      /** Antriebsrad nach außen (+z) mit k Zähnen im Teilkreis r. */
+      cog(r, v, k = 11, w = 0.06) {
+        const z = w / 2,
+          q = r * 0.86,
+          y = z * 0.86,
+          low = tone(v, -0.1);
+        s.lathe(0, 0, 0, [v, [-z * 0.4, q], [z, q], low, [z - 0.01, q * 0.72], v, [z - 0.008, q * 0.46], [z + 0.008, q * 0.4], low, [z + 0.012, q * 0.24]], N(8), "z");
+        s.push().turn("x", PI / 2).bolts(z - 0.009, q * 0.6, 7, r * 0.06).pop();
+        s.c("iron");
+        for (let i = 0; i < k; i++) {
+          const a = (i / k) * TAU,
+            P = (e, x) => [cos(a + (e * TAU) / k) * x, sin(a + (e * TAU) / k) * x],
+            [A, B, T, U] = [P(-0.27, q * 0.97), P(0.27, q * 0.97), P(0.1, r * 1.16), P(-0.1, r * 1.16)];
+          s.plate([[...A, y], [...B, y], [...T, y], [...U, y]], DIR.z);
+          s.plate([[...A, y], [...U, y], [...U, y - 0.012], [...A, y - 0.012]], [sin(a), -cos(a), 0]);
+          s.plate([[...B, y], [...T, y], [...T, y - 0.012], [...B, y - 0.012]], [-sin(a), cos(a), 0]);
+        }
+        return s;
+      },
+      /**
+       * Geländereifen nach außen (+z), Mitte im Ursprung: Karkasse, zwei Reihen versetzter Stollen, Felge in Farbe v mit Muttern.
+       * w: Breite, n: Ecken, k: Stollen je Reihe
+       */
+      tyre(r, v, { w = 0.08, n = 8, k = 11 } = {}) {
+        const z = w / 2,
+          q = r * 0.6,
+          low = tone(v, -0.14);
+        s.lathe(0, 0, 0, hi
+          ? ["tyre", [-z * 0.9, r * 0.7], [-z * 0.92, r * 0.9], [-z * 0.5, r * 0.955], [z * 0.5, r * 0.955], [z * 0.95, r * 0.89], [z, r * 0.74], [z * 0.86, q * 1.02], v, [z * 0.92, q], [z * 0.5, q * 0.86], low, [z * 0.42, q * 0.5], v, [z * 0.86, q * 0.42], [z * 0.92, q * 0.2]]
+          : ["tyre", [-z * 0.9, r * 0.8], [-z * 0.55, r], [z * 0.55, r], [z, r * 0.8], [z * 0.9, q], v, [z * 0.5, q * 0.84], [z * 0.86, q * 0.36]], N(n), "z");
+        if (!hi) return s;
+        s.c("tyre");
+        for (let i = 0; i < k * 2; i++) {
+          const e = i % 2 ? 1 : -1,
+            a = (i / (2 * k)) * TAU,
+            d = (0.3 / k) * TAU,
+            P = (t, h, u) => [cos(a + t) * h, sin(a + t) * h, e * z * u],
+            [A, B, Q, E] = [P(-d, r, 0.02), P(d, r, 0.02), P(d * 1.7, r * 0.985, 0.93), P(-d * 0.3, r * 0.985, 0.93)],
+            [a1, b1, q1, e1] = [P(-d, r * 0.93, 0.02), P(d, r * 0.93, 0.02), P(d * 1.7, r * 0.86, 0.97), P(-d * 0.3, r * 0.86, 0.97)],
+            o = [cos(a), sin(a), 0],
+            t = [-sin(a), cos(a), 0];
+          s.plate([A, B, Q, E], o).plate([B, b1, q1, Q], t).plate([A, a1, e1, E], t.map((x) => -x));
+          if (e > 0) s.plate([E, Q, q1, e1], DIR.z);
+        }
+        return s.push().turn("x", PI / 2).bolts(z * 0.47, q * 0.66, 6, r * 0.055).pop();
+      },
+      /** Radkasten beiderseits über einem Rad bei (x, y): Bogen mit Radius r vom Winkel a (vorn) bis b, zwischen z0 und z1. */
+      arch(x, y, r, z0, z1, v = 0.4, a = 0.3, b = PI - 0.3) {
+        const n = hi ? 7 : 4,
+          P = Array.from({ length: n + 1 }, (_, i) => [cos(mix(a, b, i / n)), sin(mix(a, b, i / n))]);
+        return K.both((e) => {
+          for (let i = 0; i < n; i++) {
+            const [c, d] = [P[i], P[i + 1]],
+              Q = (h, m, l) => [[x + c[0] * h, y + c[1] * h, e * m], [x + c[0] * h, y + c[1] * h, e * l], [x + d[0] * h, y + d[1] * h, e * l], [x + d[0] * h, y + d[1] * h, e * m]],
+              o = [c[0] + d[0], c[1] + d[1], 0];
+            soft(() => s.c(v).plate(Q(r, z0, z1), o), 1);
+            s.c(tone(v, -0.12)).plate([[x + c[0] * r, y + c[1] * r, e * z1], [x + d[0] * r, y + d[1] * r, e * z1], [x + d[0] * (r - 0.012), y + d[1] * (r - 0.012), e * z1], [x + c[0] * (r - 0.012), y + c[1] * (r - 0.012), e * z1]], [0, 0, e]);
+            if (hi) s.c("pit").plate(Q(r - 0.008, z0, z1), o.map((u) => -u));
+          }
+        });
+      },
+      /** Fenster auf dem Viereck P: Scheibe, ringsum ein aufgesetzter Rahmen in Farbe v. */
+      pane(P, out, v = 0.4, t = 0.007) {
+        const n = unitv(out),
+          m = mid(P),
+          I = P.map((p) => add(p, sub(m, p), (t * 1.4) / hypot(...sub(m, p))));
+        s.c("glass").plate((hi ? I : P).map((p) => add(p, n, 0.002)), n);
+        if (hi) for (let i = 0; i < P.length; i++) s.c(v).plate([P[i], P[(i + 1) % P.length], I[(i + 1) % P.length], I[i]].map((p) => add(p, n, 0.0045)), n);
+        return s;
+      },
+      /** Kommandantenkuppel: Ring mit n Sehblöcken; oben Platz für port(). */
+      cupola(r, h, v, n = 6) {
+        s.lathe(0, 0, 0, [tone(v, -0.1), [0, r * 1.1], [h * 0.25, r * 1.06], v, [h * 0.9, r * 0.96], [h, r * 0.88], tone(v, 0.1)], N(10), "y");
+        for (let i = 0; i < n; i++) {
+          s.push().turn("y", ((i + 0.5) / n - 0.5) * TAU).move(r * 0.97, h * 0.3, 0);
+          s.c(tone(v, -0.05)).slab(0.004, 0, 0, 0.016, h * 0.52, r * 0.52, "br", [0.7, 0.94], [-0.002, 0]);
+          s.c("opt").plate([[0.0126, h * 0.08, -r * 0.2], [0.0126, h * 0.08, r * 0.2], [0.0098, h * 0.42, r * 0.2], [0.0098, h * 0.42, -r * 0.2]], DIR.x).pop();
+        }
+        return s;
+      },
+      /** Schweres MG auf Lafette, Lauf nach vorn: Gehäuse, Kühlrippen, Griffe, Kasten mit Gurt. Laufachse 0,054 über dem Fuß. */
+      gun50(k = 1, box = 1) {
+        s.push().size(k);
+        s.lathe(0, 0, 0, ["iron", [0, 0.013], [0.02, 0.009], [0.036, 0.008]], 6, "y").slab(0.004, 0.032, 0, 0.044, 0.008, 0.026);
+        s.c("gun").slab(-0.005, 0.038, 0, 0.09, 0.03, 0.02, "", [1, 0.8]).slab(0.03, 0.064, 0, 0.03, 0.006, 0.014);
+        s.lathe(0.04, 0.054, 0, hi ? ["iron", [0, 0.0095], [0.012, 0.0095], [0.016, 0.0118], [0.022, 0.0088], [0.028, 0.0112], [0.034, 0.0082], [0.04, 0.0104], [0.048, 0.0055], "gun", [0.13, 0.005], "iron", [0.13, 0.0078], [0.15, 0.0068], "pit"]
+          : ["iron", [0, 0.0095], [0.05, 0.009], "gun", [0.05, 0.0055], [0.15, 0.0055]], 6);
+        s.c("iron").both((z) => s.tube([[-0.05, 0.058, z * 0.012], [-0.066, 0.056, z * 0.013]], 0.0035, 4));
+        if (box) {
+          s.c("can").slab(0, 0.034, 0.03, 0.05, 0.036, 0.026, "", [1, 0.92]);
+          s.c("brass").plate([[-0.004, 0.071, 0.026], [0.016, 0.071, 0.026], [0.016, 0.064, 0.009], [-0.004, 0.064, 0.009]], [0, 1, 0.4], 1);
+        }
+        return s.pop();
+      },
+      /** n Nebelwerfer nebeneinander entlang x, schräg nach außen (+z) und oben gerichtet. */
+      smoke(n = 3, r = 0.0115, l = 0.042) {
+        s.c("iron").slab(0, 0, -0.004, n * r * 2.3, 0.008, 0.02, "b");
+        return s.rep(n, (i) => {
+          s.push().move((i - (n - 1) / 2) * r * 2.3, 0.004 + r, 0).turn("y", PI / 2 - (i - (n - 1) / 2) * 0.2).turn("z", 0.62);
+          s.lathe(0, 0, 0, ["gun", [-0.006, r * 0.85], [l, r], "pit", [l, r * 0.72], [l - 0.008, 0]], hi ? 7 : 5).pop();
+        });
+      },
+      /** Antennenfuß; die Rute ist ein eigenes Teil. */
+      mount: (v = 0.35) => s.lathe(0, 0, 0, [v, [0, 0.016], [0.008, 0.015], "iron", [0.01, 0.009], [0.03, 0.008], [0.034, 0.004]], N(6), "y"),
+      /** Splitterschutz vor Luken und Turmring: niedrige Leiste durch die Punkte. */
+      coaming(P, h = 0.014, t = 0.006) {
+        for (let i = 1; i < P.length; i++) {
+          const [a, b] = [P[i - 1], P[i]],
+            w = unitv([b[2] - a[2], 0, a[0] - b[0]]).map((v) => (v * t) / 2),
+            R = (p) => [sub(p, w), add(sub(p, w), DIR.y, h), add(add(p, w), DIR.y, h), add(p, w)];
+          s.shell([R(a), R(b)]);
+        }
+        return s;
+      },
+      /**
+       * Tarnnetz über der Fläche P(u, v), u und v von 0 bis 1: dunkles Gewebe in m × n Feldern, darauf k aufgeflochtene Lappen.
+       * low: halb so viele Lappen auf schwachen Geräten.
+       */
+      netting(P, m, n, k, W = ["#6b7044", "#4f5a37", "#857c54", "#5d6440"]) {
+        const Q = Array.from({ length: (m + 1) * (n + 1) }, (_, i) => P((i % (m + 1)) / m, ((i / (m + 1)) | 0) / n).map((v) => v + (s.rnd() - 0.5) * 0.008)),
+          up = (u, v) => {
+            const e = 0.03,
+              a = sub(P(Math.min(1, u + e), v), P(Math.max(0, u - e), v)),
+              b = sub(P(u, Math.min(1, v + e)), P(u, Math.max(0, v - e))),
+              c = unitv(cross(a, b));
+            return [unitv(a), c[1] < -0.2 ? c.map((x) => -x) : c];
+          };
+        soft(() => {
+          for (let i = 0; i < m * n; i++) {
+            const a = i + ((i / m) | 0),
+              b = a + m + 1;
+            s.c("#3c4230").plate([Q[a], Q[a + 1], Q[b + 1], Q[b]], up((i % m) / m, ((i / m) | 0) / n)[1]);
+          }
+        });
+        for (let i = 0; i < (hi ? k : k >> 1); i++) {
+          const u = 0.02 + s.rnd() * 0.96,
+            v = 0.02 + s.rnd() * 0.96,
+            [a, c] = up(u, v),
+            b = cross(c, a),
+            t = s.rnd() * TAU,
+            l = (hi ? 0.017 : 0.026) * (0.7 + s.rnd() * 0.6),
+            p = add(P(u, v), c, 0.004),
+            X = add(a.map((x) => x * cos(t) * l), b, sin(t) * l),
+            Y = add(a.map((x) => -x * sin(t) * l * 0.62), b, cos(t) * l * 0.62),
+            up1 = 0.004 + s.rnd() * 0.012;
+          s.c(W[(s.rnd() * W.length) | 0]).plate([add(sub(p, X), Y, -1), add(add(p, X), Y, -1), add(add(add(p, X), Y), c, up1), add(add(sub(p, X), Y), c, up1)], c, 1);
+        }
+        return s;
+      },
+      /**
+       * Dünne Striche auf einer vorhandenen, auch gewölbten Fläche. L = Linienzüge [u, v, u, v, …] in Welteinheiten, u nach r, v nach q
+       * (unten); o = Mitte vor der Fläche, d = Richtung auf sie zu, t = Strichstärke.
+       */
+      stroke(L, o, d, r, q, t, k = "white") {
+        d = unitv(d);
+        const far = Math.max(...L.flat().map(abs)) + t,
+          // nur zugewandte Flächen in der Nähe des Strahlenbündels
+          cand = F.filter((f) => {
+            if (f.thin || f.x || dot(cross(sub(f.p[1], f.p[0]), sub(f.p[2], f.p[0])), d) >= 0) return false;
+            for (const e of [r, q]) {
+              const v = f.p.map((p) => dot(sub(p, o), e));
+              if (Math.min(...v) > far || Math.max(...v) < -far) return false;
+            }
+            return true;
+          }),
+          at = (u, v) => {
+            const h = probe(add(add(o, r, u), q, v), d, cand);
+            return h && add(h[0], h[1], 0.0018);
+          };
+        s.c(k);
+        for (const l of L)
+          for (let i = 2; i < l.length; i += 2) {
+            const [a, b, c, e] = l.slice(i - 2, i + 2),
+              m = hypot(c - a, e - b),
+              x = ((c - a) / m) * t * 0.5,
+              y = ((e - b) / m) * t * 0.5,
+              [p, q, w] = [at(a, b), at(c, e), at((a + c) / 2, (b + e) / 2)],
+              // auf Wölbungen in kurzen Stücken, sonst taucht der Strich unter
+              n = p && q && w && hypot(...sub(w, mid([p, q]))) > 0.0004 ? Math.ceil(m / 0.0085) : 1,
+              // über die Enden hinaus, damit Ecken schließen
+              E = Array.from({ length: n + 1 }, (_, j) => {
+                const f = (j / n) * (1 + (t * 0.8) / m) - (t * 0.4) / m,
+                  u = mix(a, c, f),
+                  v = mix(b, e, f);
+                return [at(u + y, v - x), at(u - y, v + x)];
+              });
+            for (let j = 1; j <= n; j++) if (E[j].every(Boolean) && E[j - 1].every(Boolean)) s.plate([E[j - 1][0], E[j - 1][1], E[j][1], E[j][0]], d.map((v) => -v));
+          }
+        return s;
+      },
+      /** Weiße Nummer, h hoch, auf einer Seitenwand (z = 1 rechts, −1 links): Mitte bei (x, y). */
+      digits(t, x, y, z, h, k) {
+        if (!hi) return s;
+        const e = h / 6,
+          l = [...String(t)];
+        return K.stroke(l.flatMap((c, i) => GLYPH[c].map((g) => g.map((v, j) => (j % 2 ? (v - 3) * e : (v - 2 + (i - (l.length - 1) / 2) * 5.6) * e)))),
+          [x, y, z * 0.6], [0, 0, -z], [z, 0, 0], [0, -1, 0], e * 0.95, k);
+      },
+    };
+    return K;
   }
 
-  // Schütze: Stahlhelm in Spielerfarbe, Rucksack mit Schlafrolle, Gewehr im Anschlag
+  // ---------- Menschen ----------
+  // Eine Figur ist 0,335 hoch: Knöchel 0,018, Knie 0,093, Hüfte 0,172, Schultern 0,262, Hals 0,27 über dem Boden.
+  Object.assign(C, {
+    face: ["#bd8a66"],
+    boot: ["#3f342b"],
+    web: ["#6e6a4c", "canvas"], // Koppelzeug, Taschen
+    pack: ["#5e5f45", "canvas"],
+    trouser: ["#74705c", "canvas"],
+    leather: ["#4b3728"],
+  });
+  /** Waagerechter Ring aus n Punkten: f nach vorn, b nach hinten, w zur Seite. */
+  const oval = (n, y, f, b, w, x = 0) =>
+    Array.from({ length: n }, (_, i) => {
+      const a = ((i + 0.5) / n) * TAU,
+        c = cos(a);
+      return [x + c * (c > 0 ? f : b), y, sin(a) * w];
+    });
+  /** Kopfbedeckungen; Ursprung wie beim Kopf, v = Farbe. */
+  const HATS = {
+    /** Stahlhelm: Krempe, Kinnriemen, Tarnband. */
+    helm(s, v, hi) {
+      s.push().move(-0.002, 0.034, 0).turn("z", -0.05).size(1.14, 1, 1);
+      s.lathe(0, 0, 0, hi
+        ? ["pit", [0.004, 0.0165], [0, 0.0222], v, [0.0002, 0.0238], [0.0022, 0.0249], [0.0085, 0.0234], [0.0185, 0.0205], [0.0265, 0.0125], [0.0298, 0]]
+        : [v, [0, 0.0245], [0.013, 0.0228], [0.0245, 0.014], [0.029, 0]], hi ? 12 : 8, "y");
+      if (hi) s.lathe(0, 0, 0, ["web", [0.0075, 0.0242], [0.0115, 0.0234]], 12, "y", { open: 1 });
+      s.pop();
+      if (hi) s.c("leather").both((e) => s.plate([[0.002, 0.034, e * 0.0172], [0.006, 0.034, e * 0.0172], [0.0118, 0.009, e * 0.0055], [0.0085, 0.0085, e * 0.0055]], [0, 0, e]));
+    },
+    /** Panzerhaube: Polsterwülste, Kopfhörer, Brille auf der Stirn. */
+    tank(s, v, hi) {
+      s.c(v).shell([[0.022, 0.0125, 0.0215, 0.0172], [0.039, 0.0192, 0.0225, 0.0185], [0.052, 0.0165, 0.019, 0.0155], [0.0605, 0.006, 0.008, 0.006]].map((r) => oval(hi ? 10 : 8, ...r)), { g: 1, cap: [0, 1] });
+      if (hi) for (const z of [-0.0085, 0, 0.0085]) s.tube([[0.0165, 0.046, z], [0.004, 0.0615, z * 0.8], [-0.012, 0.059, z * 0.8], [-0.0215, 0.044, z]], 0.0032, 4, { cap: false });
+      s.both((e) => s.lathe(-0.001, 0.028, e * 0.0165, ["pit", [0, 0.0085], [0.0045, 0.0075]].map((q) => (Array.isArray(q) ? [q[0] * e, q[1]] : q)), hi ? 8 : 5, "z"));
+      s.c("pit").slab(0.0185, 0.0405, 0, 0.006, 0.009, 0.029, "br").c("opt").plate([[0.0222, 0.0425, -0.0125], [0.0222, 0.0425, 0.0125], [0.0222, 0.0482, 0.0125], [0.0222, 0.0482, -0.0125]], DIR.x);
+    },
+    /** Schirmmütze oder Barett des Führers. */
+    beret(s, v, hi) {
+      s.push().move(-0.002, 0.042, 0).turn("x", 0.3);
+      s.c("leather").shell([oval(8, 0, 0.0188, 0.0212, 0.0168), oval(8, 0.0045, 0.0192, 0.0216, 0.0172)], { cap: [0, 0], g: 1 });
+      s.c(v).shell([[0.0045, 0.0192, 0.0216, 0.0172], ...(hi ? [[0.0095, 0.0212, 0.0234, 0.0212, -0.001], [0.0145, 0.0205, 0.0228, 0.0218, -0.0015]] : [[0.0125, 0.0215, 0.0235, 0.022, -0.001]]), [0.0182, 0.0135, 0.0165, 0.0145, -0.002]].map((r) => oval(hi ? 10 : 8, ...r)), { cap: [0, 1], g: 1 });
+      if (hi) s.c("brass").slab(0.0195, 0.0095, -0.0075, 0.003, 0.007, 0.006, "r");
+      s.pop();
+    },
+    /** Schutzhelm mit Kamm und Schirm, Gehörschutz. */
+    hard(s, v, hi) {
+      s.push().move(-0.001, 0.036, 0).size(1.12, 1, 1);
+      s.lathe(0, 0, 0, hi ? [v, [0, 0.0238], [0.0035, 0.0226], [0.013, 0.0212], [0.023, 0.0145], [0.028, 0]] : [v, [0, 0.0238], [0.012, 0.0214], [0.0235, 0.0135], [0.0275, 0]], hi ? 12 : 8, "y");
+      s.c(v).plate([[0.017, 0.0012, -0.0145], [0.017, 0.0012, 0.0145], [0.0275, -0.001, 0.0085], [0.0275, -0.001, -0.0085]], DIR.y, 1);
+      if (hi) s.tube([[0.019, 0.0125, 0], [0.0075, 0.0268, 0], [-0.0095, 0.0262, 0], [-0.0195, 0.0125, 0]], 0.0036, 5);
+      s.pop().c("iron").both((e) => s.lathe(-0.002, 0.028, e * 0.0185, [[-0.004 * e, 0.0085], [0.004 * e, 0.0085]], hi ? 7 : 5, "z", { both: 1 }));
+    },
+    /** Kopfhaube mit Taucherbrille und Schnorchel. */
+    dive(s, v, hi) {
+      s.c(v).shell([[0.0085, 0.0085, 0.0165, 0.0128], [0.02, 0.0085, 0.021, 0.0172], [0.033, 0.0125, 0.0222, 0.0178], [0.043, 0.0192, 0.0218, 0.0172], [0.0545, 0.0145, 0.017, 0.0135], [0.0615, 0.005, 0.007, 0.005]].map((r) => oval(hi ? 10 : 8, ...r)), { g: 1, cap: [0, 1] });
+      s.c("pit").slab(0.0165, 0.0235, 0, 0.0095, 0.0158, 0.0292, "", [0.92, 0.9]).c("opt").both((e) => s.plate([[0.0216, 0.0262, e * 0.0018], [0.0216, 0.0262, e * 0.0122], [0.0213, 0.0366, e * 0.0118], [0.0213, 0.0366, e * 0.0018]], DIR.x));
+      s.c("haz").tube([[0.0185, 0.0165, 0.009], [0.0125, 0.0165, 0.0195], [-0.0005, 0.03, 0.0215], [-0.0065, 0.074, 0.0205]], 0.0036, hi ? 5 : 4);
+    },
+    /** Breitkrempiger Hut mit Band. */
+    brim(s, v, hi) {
+      const n = hi ? 12 : 8;
+      s.push().move(-0.001, 0.0385, 0).turn("z", 0.04);
+      s.lathe(0, 0, 0, ["sail", [0.0025, 0.0385], [0.0008, 0.0215], "leather", [0.0012, 0.0212], [0.0065, 0.0206], v, [0.0068, 0.0206], [0.0195, 0.0178], [0.0232, 0.0122], [0.0205, 0]], n, "y").c("#7d7257").lathe(0, 0, 0, [[-0.0008, 0.0165], [0.0012, 0.0382]], n, "y", { open: 1 }).pop();
+    },
+    bare: (s, v) => s.c(v).shell([[0.034, 0.012, 0.0208, 0.0168], [0.045, 0.0178, 0.021, 0.0165], [0.056, 0.012, 0.0145, 0.011], [0.0605, 0.004, 0.006, 0.004]].map((r) => oval(8, ...r)), { g: 1, cap: [0, 1] }),
+  };
+  /** Kopf ab Halsansatz, Blick nach x: Hals, Gesicht mit Nase, Augen, Ohren, dazu die Kopfbedeckung hat in Farbe v. */
+  function head(s, hat = "helm", v = 0.9, skin = "face", lite) {
+    const hi = fein() && !lite,
+      n = 8;
+    s.c(skin).shell([oval(6, -0.004, 0.0115, 0.0115, 0.012), oval(6, 0.014, 0.0095, 0.0125, 0.0112)], { cap: [0, 0], g: 1 });
+    s.shell([[0.0095, 0.0128, 0.003, 0.0068], ...(hi ? [[0.0135, 0.0158, 0.009, 0.0106]] : []), [0.0195, 0.0168, 0.0145, 0.0134], [0.031, 0.0172, 0.0195, 0.0158], [0.042, 0.0184, 0.0205, 0.016]].map((r) => oval(n, ...r)), { cap: [1, 0], g: 1 });
+    // Nase, Augen, Ohren
+    for (const e of [1, -1]) {
+      s.c(skin).plate([[0.0162, 0.0225, e * 0.0036], [0.0222, 0.0238, 0], [0.0172, 0.0345, 0]], [0.3, 0, e]);
+      s.c("pit").plate([[0.0172, 0.0302, e * 0.0034], [0.0147, 0.0302, e * 0.0086], [0.0147, 0.0333, e * 0.0086], [0.0174, 0.0336, e * 0.0034]], [1, 0, e * 0.4]);
+      if (hi) s.c(skin).tube([[0.0005, 0.0205, e * 0.0148], [-0.0025, 0.0285, e * 0.0172], [0, 0.0345, e * 0.0155]], 0.0027, 3, { cap: false });
+    }
+    s.plate([[0.0162, 0.0225, 0.0036], [0.0162, 0.0225, -0.0036], [0.0222, 0.0238, 0]], [0, -1, 0]);
+    if (hi) s.c("#8d5a45").plate([[0.0174, 0.0168, 0.0042], [0.0174, 0.0168, -0.0042], [0.0178, 0.0184, -0.0036], [0.0178, 0.0184, 0.0036]], DIR.x);
+    HATS[hat](s, v, hi);
+    return s;
+  }
+  /** Besatzung bis zur Brust in einer Luke, deren Rand bei y = 0 liegt. hands: [links, rechts], look: Drehung des Kopfs, lite: einfacher Kopf. */
+  function crew(s, { hat = "tank", v = "leather", coat = 0.5, hands = [[0.036, 0.006, -0.026], [0.036, 0.006, 0.026]], look = 0, lite } = {}) {
+    const hi = fein(),
+      n = hi ? 10 : 7;
+    s.c(coat).shell([[-0.03, 0.02, 0.02, 0.029], [0.004, 0.0225, 0.021, 0.033], [0.026, 0.023, 0.021, 0.0355], [0.041, 0.0165, 0.0175, 0.03], [0.05, 0.0125, 0.0135, 0.0145]].map((r) => oval(n, ...r)), { cap: [0, 1], g: 1 });
+    // Kragen, Schultergurte
+    s.c(tone(coat, -0.12)).shell([oval(6, 0.046, 0.0145, 0.015, 0.0155), oval(6, 0.0555, 0.0138, 0.0148, 0.0142)], { cap: [0, 0] });
+    if (hi) s.c("web").both((e) => s.plate([[0.0235, 0.012, e * 0.0125], [0.0235, 0.012, e * 0.0185], [0.0135, 0.0455, e * 0.0205], [0.0135, 0.0455, e * 0.0145]], [1, 0.3, 0]));
+    hands.forEach((h, i) => {
+      const e = i ? 1 : -1,
+        a = [-0.001, 0.0335, e * 0.036],
+        b = [mix(a[0], h[0], 0.42) - 0.006, mix(a[1], h[1], 0.62) - 0.004, e * Math.max(0.05, abs(h[2]) + 0.014)],
+        w = [0, 1, 2].map((k) => mix(b[k], h[k], 0.78));
+      s.limb([coat, [a[0], a[1] + 0.004, a[2] * 0.86, 0.0125], [...a, 0.0135], [...b, 0.0112], [...w, 0.0085], "leather", [...w, 0.0088], [...h, 0.0085]], hi ? 6 : 5);
+    });
+    return s.at([0.002, 0.0455, 0], () => head(s, hat, v, "face", lite), look);
+  }
+
+  // ---------- Infanterie ----------
+  // Ein Mann besteht aus starren Gliedern mit je einem Gelenk; die Haltung kommt aus army.js (siehe "Leute" dort).
+  // Teile mit bone: "torso" (Ursprung Hüfte), "head" (Hals), "thigh", "shin", "foot", "arm", "fore" (je zweimal, y zeigt zum
+  // Körper), "gun" (Ursprung = Griff der rechten Hand, x = Laufrichtung), "belt" (fest am Rumpf) · who: nur diese Männer
+  const M = {};
+  /** Uniformjacke von der Hüfte zum Hals mit Koppel, Tragegurten und Taschen. */
+  function jacket(s, { coat, web = "web", vest, pouch = 1, legs = "trouser", jit = 0.05 }) {
+    const hi = fein(),
+      n = hi ? 9 : 8,
+      R = [[-0.026, 0.0185, 0.0205, 0.0285], ...(hi ? [[-0.012, 0.0208, 0.0232, 0.0302]] : []), [0.006, 0.0192, 0.0195, 0.0272], [0.03, 0.0222, 0.0205, 0.0298], [0.058, 0.0258, 0.0226, 0.0352], ...(hi ? [[0.076, 0.0238, 0.0224, 0.0378]] : []), [0.088, 0.0178, 0.0188, 0.034], [0.0985, 0.0112, 0.0128, 0.0142]],
+      k = R.map(() => Array.from({ length: n }, () => 1 + (hi ? (s.rnd() - 0.5) * 2 * jit : 0)));
+    s.c(coat).shell(R.map((r, i) => oval(n, ...r).map(([x, y, z], j) => [x * k[i][j], y + (hi && i && i < R.length - 1 ? (s.rnd() - 0.5) * 0.004 : 0), z * k[i][j]])), { g: 1, cap: [1, 0], paint: (i) => (i < (hi ? 2 : 1) ? legs : vest != null && R[i] && R[i][0] < 0.07 ? vest : coat) });
+    // Kragen, Koppel mit Schloss
+    s.c(tone(coat, -0.14)).shell([oval(6, 0.092, 0.0142, 0.0158, 0.0168), oval(6, 0.1045, 0.0135, 0.0158, 0.0148)], { cap: [0, 0] });
+    s.c("leather").shell([oval(n, 0.0015, 0.0206, 0.0211, 0.0288), oval(n, 0.0115, 0.0206, 0.0211, 0.0288)], { cap: [0, 0] });
+    if (web) {
+      s.c(web).both((e) => {
+        if (hi) s.tube([[0.0205, 0.012, e * 0.013], [0.0262, 0.056, e * 0.0155], [0.0172, 0.0895, e * 0.0185], [-0.007, 0.0948, e * 0.018], [-0.0225, 0.07, e * 0.0135]], 0.0034, 4, { cap: false });
+        if (pouch) for (const q of hi ? [0.0095, 0.0215] : [0.0155]) s.slab(0.0225 - (q > 0.02 ? 0.006 : 0), 0.0035, e * q, 0.0115, 0.0205, hi ? 0.0108 : 0.021, "r", [0.9, 0.94]);
+      });
+      if (hi) s.c("brass").slab(0.0205, 0.0035, 0, 0.004, 0.006, 0.007, "r");
+    }
+    return s;
+  }
+  /** Rucksack mit Deckel, Taschen und Schlafrolle; k = Farbe. */
+  function rucksack(s, k = "pack", roll = "tarp", h = 0.052) {
+    const hi = fein();
+    s.c(k).slab(-0.0385, 0.022, 0, 0.03, h, 0.05, "f", [0.82, 0.86], [0.003, 0]);
+    s.c(k == "pack" ? "#6c6d50" : tone(k, 0.1)).slab(-0.0385, 0.022 + h * 0.72, 0, 0.0325, h * 0.32, 0.0505, hi ? "f" : "bf", [0.78, 0.9], [0.002, 0]);
+    if (hi) {
+      s.c(k).both((e) => s.slab(-0.037, 0.025, e * 0.0275, 0.019, 0.027, 0.0105, "", [0.86, 0.86])).slab(-0.0545, 0.026, 0, 0.0095, 0.024, 0.03, "f", [0.8, 0.9]);
+      s.c("leather").both((e) => s.slab(-0.0552, 0.043, e * 0.0125, 0.003, 0.021, 0.004, "f"));
+    }
+    if (roll) s.at([-0.037, 0.0225 + h, 0], () => {
+      s.c(roll).lathe(0, 0.0095, 0, hi ? [[-0.032, 0.0085], [-0.03, 0.0102], [0.03, 0.0102], [0.032, 0.0085]] : [[-0.031, 0.0102], [0.031, 0.0102]], hi ? 7 : 5, "z", { both: 1 });
+      if (hi) s.c("leather").both((e) => s.slab(0.0005, -0.0012, e * 0.017, 0.0195, 0.0216, 0.0036, "bio"));
+    });
+    return s;
+  }
+  /** Feldflasche oder Tasche an der Seite, z zeigt nach außen. */
+  const flask = (s, x, z, k = "web") => (fein() ? s.c(k).lathe(x, 0, z, [[-0.026, 0.0095], [-0.006, 0.0105], [0, 0.005]], 6, "y", { both: 1 }) : s);
+  /**
+   * Figur aus Gliedern. o: coat, sleeve, legs, boots, hand = Farben · hat, hatv = Kopfbedeckung · vest, web, pouch wie jacket()
+   *   back(s, hi), gun(s, hi): Rücken und Waffe · more: weitere Teile [id, o, f] · hold: linke Hand an der Waffe, tip: Mündung
+   *   squad: Männer [x, z, Haltungen in Ruhe, Haltung im Gefecht] · run: Haltung im Lauf · when: "calm" nur in Ruhe, "fight" nur im Gefecht
+   */
+  function figure(part, o) {
+    const { coat, sleeve = coat, legs = "trouser", boots = "boot", hand = "face", hat = "helm", hatv = 0.9, skin = "face", squad, hold, tip } = o,
+      hi = fein(),
+      n = hi ? 6 : 5,
+      two = (y, z) => [[0, y, -z], [0, y, z]];
+    part("torso", { at: [0, 0.172, 0], bone: "torso" }, (s) => {
+      jacket(s, o);
+      o.back && o.back(s, hi);
+    });
+    part("head", { at: [0.002, 0.2675, 0], bone: "head", who: o.chief && squad.map((_, i) => i).slice(1) }, (s) => head(s, hat, hatv, skin));
+    const pick = (l) => l.filter((p) => hi || !p[4]).map((p) => (Array.isArray(p) ? p.slice(0, 4) : p)); // fünfter Wert 1: nur ab high
+    part("thigh", { at: two(0.172, 0.0185), bone: "thigh" }, (s) => s.limb(pick([legs, [0, 0.008, 0, 0.0145, 1], [0, -0.004, 0, 0.0195], [-0.001, -0.034, 0, 0.0182, 1], [0.001, -0.064, 0, 0.0143], [0, -0.0855, 0, 0.0095]]), n));
+    part("shin", { at: two(0.093, 0.0185), bone: "shin" }, (s) => {
+      s.limb(pick([legs, [0.001, 0.007, 0, 0.0112], [-0.003, -0.022, 0, 0.0143], [-0.001, -0.041, 0, 0.0132, 1], [-0.0005, -0.044, 0, 0.0112]]), n);
+      s.limb(pick([boots, [-0.0005, -0.039, 0, 0.0136], [-0.0005, -0.06, 0, 0.0114, 1], [0, -0.0785, 0, 0.0108]]), n);
+      if (o.knee && hi) s.c(o.knee).shell([oval(6, 0.0095, 0.0145, 0, 0.0105, 0.003), oval(6, -0.0145, 0.016, 0, 0.0112, 0.003)], { cap: [1, 1] });
+    });
+    part("foot", { at: two(0.0165, 0.0185), bone: "foot" }, (s) => {
+      if (!hi) return s.wedge([[-0.0165, -0.0165, 0.0094, "pit"], [0.035, -0.0165, 0.0098, boots], [0.032, -0.0068, 0.0094, boots], [0.0085, 0.006, 0.0094, ""], [-0.0125, 0.006, 0.0092, boots]], boots);
+      const P = [[-0.0155, -0.0125, 0.0082], [-0.0165, -0.003, 0.0088], [-0.0095, 0.0065, 0.0092], [0.0075, 0.0065, 0.0094], [0.0205, -0.0025, 0.0102], [0.0325, -0.0062, 0.0092], [0.0345, -0.0125, 0.0088]];
+      s.wedge(P.map((p, i) => [...p, i == 6 || i == 2 ? "" : boots]), boots);
+      s.wedge([[-0.0165, -0.0165, 0.0096, "pit"], [0.035, -0.0165, 0.0102, "pit"], [0.0355, -0.0122, 0.0102, ""], [-0.0168, -0.0122, 0.0096, "pit"]], "pit");
+    });
+    part("arm", { at: two(0.262, 0.0405), bone: "arm" }, (s) => s.limb(pick([sleeve, [0, 0.0095, 0, 0.0085, 1], [0, 0.0035, 0, 0.0138], [0, -0.012, 0, 0.0146], [0.0005, -0.037, 0, 0.0114, 1], [0, -0.0555, 0, 0.0092]]), n));
+    part("fore", { at: two(0.211, 0.0405), bone: "fore" }, (s) => {
+      s.limb(pick([sleeve, [0, 0.0055, 0, 0.0085, 1], [0, -0.002, 0, 0.0112], [0, -0.0385, 0, 0.0094], [0, -0.0395, 0, 0.0072, 1]]), n);
+      // Hand als Faust: Rücken, Finger, Daumen
+      s.limb([hand, [0, -0.037, 0, 0.0068], [0.0015, -0.0525, 0, 0.009], [0.0015, -0.0635, 0, 0.0064]], hi ? 6 : 5);
+      if (hi) s.tube([[0.0045, -0.0475, 0.0052], [0.0085, -0.0535, 0.0042], [0.0095, -0.0605, 0.0008]], 0.0033, 4);
+    });
+    if (o.gun) part("gun", { at: [0.045, 0.236, 0.012], bone: "gun", who: o.armed, when: o.calm && "calm" }, (s) => o.gun(s, hi));
+    for (const [id, p, f] of o.more || []) part(id, p, (s) => f(s, hi));
+    return { squad, men: { hold, hold2: o.hold2 || hold, tip, run: o.run || "port" }, muz: [[0, 0.045 + tip[0], 0.085, 0]] };
+  }
+
+  /** Sturmgewehr: Schaft, Gehäuse, gebogenes Magazin, Handschutz, Korn, Riemen. */
+  function rifle(s, hi, { stock = "ash", long = 0, scope } = {}) {
+    const m = 0.118 + long;
+    s.c(stock).wedge([[-0.066, -0.0165, 0.0046, stock], [-0.0665, 0.0095, 0.0046, stock], [-0.024, 0.0105, 0.0052, stock], [-0.013, 0.0085, 0.0052, ""], [-0.013, -0.0025, 0.0052, stock], [-0.03, -0.0065, 0.005, stock]], stock);
+    s.c("gun").slab(0.012, -0.0025, 0, 0.052, 0.0145, 0.0105, "r", [0.96, 0.8]);
+    s.c("iron").slab(-0.0045, -0.0215, 0, 0.0085, 0.0195, 0.0075, "t", [1.1, 1], [0.0045, 0]);
+    s.wedge([[0.0135, -0.002, 0.0038, ""], [0.0275, -0.002, 0.0038, "iron"], [0.0325, -0.0175, 0.0036, "iron"], [0.0415, -0.031, 0.0036, "iron"], [0.0295, -0.0355, 0.0036, "iron"], [0.0185, -0.019, 0.0036, "iron"]], "iron");
+    s.c(stock).slab(0.0585 + long * 0.4, -0.001, 0, 0.043 + long, 0.0125, 0.0112, "", [0.94, 0.82]);
+    s.c("gun").tube([[0.078 + long * 0.8, 0.0055, 0], [m, 0.0055, 0]], 0.0031, hi ? 6 : 4);
+    if (hi) {
+      s.tube([[0.04, 0.0135, 0], [0.079 + long, 0.0135, 0]], 0.0026, 5).lathe(m - 0.004, 0.0055, 0, ["iron", [0, 0.0042], [0.012, 0.0042], "pit", [0.012, 0.002]], 6, "x", { both: 1 });
+      s.c("iron").slab(0.094 + long, 0.0055, 0, 0.0035, 0.0125, 0.0022).slab(0.031, 0.0118, 0, 0.008, 0.0045, 0.006);
+      s.c("leather").tube([[-0.05, -0.0125, 0.002], [-0.012, -0.0285, 0.004], [0.035, -0.026, 0.004], [0.066, -0.0035, 0.002]], 0.0019, 3, { cap: false });
+    }
+    if (scope) s.lathe(0.012, 0.021, 0, ["iron", [-0.024, 0.0052], [-0.012, 0.0036], [0.014, 0.0036], [0.027, 0.0056], "opt"], hi ? 7 : 5, "x", { both: 1 }).c("iron").slab(0.002, 0.0115, 0, 0.005, 0.008, 0.005, "bt").slab(0.018, 0.0115, 0, 0.005, 0.008, 0.005, "bt");
+    return s;
+  }
+  /** Doppelglas: Ursprung zwischen den Augen, Blick nach x. */
+  const glasses = (s, hi) =>
+    s.both((e) => s.lathe(0, 0, e * 0.0085, ["iron", [-0.002, 0.0048], [0.012, 0.0052], [0.02, 0.0078], [0.03, 0.0078], "opt"], hi ? 8 : 5, "x", { both: 1 })).c("iron").slab(0.007, -0.0025, 0, 0.01, 0.006, 0.013, "");
+
+  // Schütze: Stahlhelm in Spielerfarbe, Rucksack mit Schlafrolle, Sturmgewehr; der Truppführer hat Barett und Fernglas
   M.T = (part) =>
     figure(part, {
-      coat: 0.55,
-      legs: "mil",
-      helm: 0.95,
-      arms: [[[0.035, 0.05, -0.064], [0.088, 0.062, -0.012]], [[-0.014, 0.038, 0.066], [0.036, 0.046, 0.034]]],
-      gear(s) {
-        s.c("olive").box(-0.058, 0.012, 0, 0.042, 0.078, 0.07, { top: [0.9, 0.86] })
-          .lathe(-0.058, 0.1, 0, ["sail", [-0.045, 0.017], [0.045, 0.017]], 5, "z", { both: 1 });
-        s.push().move(0.036, 0.05, 0.026).turn("y", -0.2).turn("z", 0.12);
-        s.c("wood").box(-0.03, -0.008, 0, 0.066, 0.024, 0.011).c("gun").box(0.03, -0.004, 0, 0.066, 0.02, 0.014)
-          .tube([[0.06, 0.007, 0], [0.128, 0.007, 0]], 0.0065, 3);
-        s.pop();
-      },
-      squad: [[0.27, 0.02], [0.06, -0.24], [0.02, 0.25], [-0.24, -0.12], [-0.25, 0.17]],
-      muz: [[0, 0.165, 0.2, 0.0]],
+      coat: 0.52,
+      hatv: 0.92,
+      knee: "web",
+      chief: 1,
+      armed: [1, 2, 3, 4],
+      back: (s, hi) => flask(rucksack(s), -0.012, 0.029) && hi && s.c("leather").slab(0.004, -0.02, 0.0315, 0.018, 0.02, 0.008, "", [1, 0.9]),
+      gun: rifle,
+      hold: [0.057, -0.004, 0],
+      tip: [0.13, 0.0055, 0],
+      squad: [[0.25, 0.03, "scan point"], [0.07, -0.25, "ready guard", "aim"], [0.03, 0.27, "guard ready kneel", "aim"], [-0.21, -0.12, "kneel guard", "kaim"], [-0.25, 0.16, "back ready", "aim"]],
+      more: [
+        ["cap", { at: [0.002, 0.2675, 0], bone: "head", who: [0] }, (s) => head(s, "beret", 0.95)],
+        ["glass", { at: [0.045, 0.24, 0], bone: "gun", who: [0] }, glasses],
+      ],
     });
 
   // Panzerabwehr: geschultertes Rohr mit dickem Gefechtskopf, Ersatzraketen auf dem Rücken
-  M.Z = (part) =>
-    figure(part, {
-      coat: 0.4,
-      legs: "mil",
-      helm: 0.8,
-      lean: 0.06,
-      arms: [[[0.045, 0.072, -0.05], [0.07, 0.112, 0.02]], [[0.012, 0.052, 0.075], [0.03, 0.105, 0.052]]],
-      gear(s) {
-        s.lathe(0, 0.137, 0.047, ["pit", [-0.17, 0.032], "olive", [-0.12, 0.019], [0.03, 0.019], "white", [0.075, 0.02],
-          "brass", [0.11, 0.035], [0.2, 0]], 6, "x");
-        s.c("mil").box(-0.058, 0.01, 0, 0.044, 0.076, 0.074, { top: [0.86, 0.9] });
+  M.Z = (part) => {
+    const round = (s, hi, x, y, z) => {
+      const L = ["olive", [0, 0.0062], [0.02, 0.0085], [0.034, 0.0165], "white", [0.0365, 0.0172], [0.041, 0.0172], "brass", ...(hi ? [[0.043, 0.0172]] : []), [0.062, 0.0115], [0.081, 0]];
+      return s.lathe(x, y, z, L, hi ? 8 : 6, "x");
+    };
+    return figure(part, {
+      coat: 0.44,
+      hatv: 0.84,
+      knee: "web",
+      pouch: 0,
+      back(s, hi) {
+        // Tragegestell mit zwei Ersatzgeschossen
+        s.c("pack").slab(-0.034, 0.012, 0, 0.022, 0.058, 0.05, "f", [0.9, 0.92]);
+        for (const z of [-0.013, 0.013]) s.at([-0.038, 0.052, z], () => s.lathe(0, 0, 0, ["olive", ...(hi ? [[0, 0.0105]] : []), [0.026, 0.0118], "white", [0.0275, 0.0122], [0.031, 0.0122], "brass", [0.0325, 0.012], [0.058, 0]], hi ? 6 : 5, "y"));
       },
-      squad: [[0.22, -0.1], [0.08, 0.24], [-0.15, -0.26], [-0.24, 0.08]],
-      muz: [[0, 0.2, 0.285, 0.047]],
+      gun(s, hi) {
+        // Rohr mit Hitzeschutz aus Holz, Trichter hinten, zwei Griffe, Optik links
+        s.lathe(0, 0.026, 0, ["pit", [-0.118, 0.0], [-0.132, 0.0165], "gun", [-0.133, 0.0185], [-0.108, 0.0092], [-0.062, 0.009], "ash", [-0.061, 0.0122], [0.012, 0.0122], "gun", [0.013, 0.0092], [0.088, 0.0092]], hi ? 8 : 6, "x", { open: 1 });
+        s.c("iron").slab(-0.002, 0.0, 0, 0.0085, 0.019, 0.0075, "t", [1.05, 1], [0.003, 0]).slab(0.045, -0.002, 0, 0.0085, 0.021, 0.0075, "t");
+        if (hi) s.slab(0.012, 0.0095, 0, 0.026, 0.006, 0.007).tube([[0.003, 0.004, 0], [0.012, 0, 0], [0.018, 0.0085, 0]], 0.0014, 3, { cap: false });
+        s.c("gun").slab(0.014, 0.0275, -0.0195, 0.028, 0.013, 0.0095, "", [0.9, 0.9]).c("opt").slab(0.0285, 0.0295, -0.0195, 0.0016, 0.0085, 0.0068, "");
+        round(s, hi, 0.086, 0.026, 0);
+      },
+      hold: [0.045, 0.002, 0],
+      tip: [0.165, 0.026, 0],
+      run: "carry",
+      squad: [[0.22, -0.1, "carry carry kcarry", "klaunch"], [0.08, 0.24, "carry", "launch"], [-0.15, -0.26, "kcarry carry", "klaunch"], [-0.24, 0.08, "carry", "launch"]],
     });
+  };
 
-  // Pionier: gelber Helm, Schaufel über der Schulter, Werkzeugkiste
+  // Pionier: gelber Helm, Schürfanzug; Spürgerät, Schaufel und Werkzeugkiste, im Gefecht die Maschinenpistole
   M.E = (part) =>
     figure(part, {
-      coat: 0.75,
-      legs: 0.2,
-      helm: "haz",
-      lean: 0.05,
-      arms: [[[-0.004, 0.03, -0.07], [0.01, -0.02, -0.068]], [[-0.006, 0.042, 0.074], [0.042, 0.078, 0.052]]],
-      gear(s) {
-        // Kiste in der Linken, Schaufel rechts über der Schulter
-        s.c("olive").box(0.012, -0.088, -0.074, 0.105, 0.05, 0.046).c("white").dec(0.012, -0.0375, -0.074, 0.1, 0.014).c("gun")
-          .box(0.012, -0.038, -0.074, 0.05, 0.016, 0.01);
-        s.c("wood").tube([[0.085, 0.045, 0.054], [-0.085, 0.19, 0.05]], 0.007, 4);
-        s.push().move(-0.078, 0.184, 0.05).turn("z", 2.435).c("steel")
-          .box(0.045, -0.006, 0, 0.075, 0.012, 0.062, { top: [0.9, 0.9] }).pop();
-        s.c("sail").box(-0.056, 0.012, 0, 0.038, 0.066, 0.07, { top: [0.86, 0.9] });
+      coat: 0.66,
+      legs: 0.26,
+      hat: "hard",
+      hatv: "haz",
+      web: "leather",
+      armed: [0, 2],
+      calm: 1,
+      back(s, hi) {
+        rucksack(s, "tarp", 0, 0.046);
+        // Seilrolle an der Hüfte
+        if (hi) s.c("sail").lathe(-0.012, 0.004, 0.0335, [[-0.0035, 0.0135], [0.0035, 0.0135], [0.0035, 0.0085], [-0.0035, 0.0085]], 7, "z", { open: 1 });
       },
-      squad: [[0.23, 0.06], [0, -0.23], [-0.04, 0.27], [-0.27, -0.02]],
-      muz: [[0, 0.1, 0.23, 0.05]],
+      gun(s, hi) {
+        // Minensuchgerät: geknickte Stange, Teller, Bügel, Kasten
+        s.c("iron").tube([[-0.05, 0.012, 0], [0.02, 0.002, 0], [0.212, -0.036, 0]], 0.0034, hi ? 5 : 3);
+        s.push().move(0.224, -0.044, 0).turn("z", 0.62).lathe(0, 0, 0, [0.8, [-0.005, 0.031], [0.002, 0.031], "iron", [0.0045, 0.026], [0.0045, 0.016]], hi ? 11 : 8, "y", { both: 1 }).pop();
+        s.c("can").slab(-0.036, 0.0145, 0, 0.026, 0.014, 0.018, "", [0.9, 0.9]).c("iron").slab(0, -0.012, 0, 0.006, 0.016, 0.006, "t").slab(0.045, -0.018, 0, 0.006, 0.016, 0.006, "t");
+        if (hi) s.tube([[-0.055, 0.013, -0.012], [-0.059, 0.001, 0], [-0.055, 0.013, 0.012]], 0.0022, 4);
+      },
+      hold: [0.045, -0.016, 0],
+      hold2: [0.05, -0.004, 0],
+      tip: [0.1, 0.0055, 0],
+      run: "trail",
+      squad: [[0.22, 0.06, "sweep", "aim"], [0, -0.23, "tote", "kaim"], [-0.03, 0.26, "sweep", "aim"], [-0.26, -0.02, "tote", "aim"]],
+      more: [
+        ["kit", { at: [0, 0.172, 0], bone: "torso", who: [1, 3], when: "calm" }, (s, hi) => {
+          // Schaufel über der rechten Schulter, Werkzeugkiste in der linken Hand
+          s.push().move(0.054, 0.069, 0.0385).turn("y", PI).turn("z", 0.62);
+          s.c("ash").tube([[-0.05, 0, 0], [0.105, 0, 0]], 0.0042, hi ? 5 : 3).tube([[-0.05, 0, -0.0105], [-0.05, 0, 0.0105]], 0.0036, hi ? 5 : 3);
+          if (hi) s.c("iron").tube([[0.092, 0, 0], [0.116, 0.0015, 0]], 0.0055, 5);
+          const P = [[0.108, 0.0035, 0.019], [0.152, 0.002, 0.0195], [0.168, 0.0045, 0.0105], [0.175, 0.0055, 0]],
+            Q = [[0.108, -0.0015, 0], [0.152, -0.0042, 0]];
+          s.c("gun").both((e) => {
+            const p = P.map(([x, y, z]) => [x, y, z * e]);
+            s.plate([Q[0], p[0], p[1], Q[1]], DIR.y, 1).plate([Q[1], p[1], p[2], p[3]], DIR.y, 1);
+          }).pop();
+          s.push().move(0.002, -0.014, -0.0535);
+          s.c("can").slab(0, -0.05, 0, 0.076, 0.033, 0.034, "").c("haz").slab(0, -0.0175, 0, 0.0785, 0.0065, 0.036, hi ? "" : "b", [0.96, 0.9]);
+          s.c("iron").tube([[-0.018, -0.0115, 0], [-0.016, -0.001, 0], [0.016, -0.001, 0], [0.018, -0.0115, 0]], 0.0026, hi ? 5 : 3);
+          if (hi) for (const x of [-0.022, 0.022]) s.slab(x, -0.027, -0.018, 0.008, 0.012, 0.003, "o");
+          s.pop();
+        }],
+        ["smg", { at: [0.045, 0.236, 0.012], bone: "gun", when: "fight" }, (s) => rifle(s, 0, { stock: "iron", long: -0.022 })],
+      ],
     });
 
   // Tide Ranger: Neopren, Taucherbrille mit Schnorchel, zwei Pressluftflaschen, Flossen am Gürtel, Harpune
   M.r = (part) =>
     figure(part, {
       coat: "suit",
+      vest: 0.72,
+      sleeve: 0.5,
       legs: "suit",
       boots: "suit",
       hand: "suit",
-      head: 0.5,
-      chest: 0.8,
-      belt: 0,
-      arms: [[[0.04, 0.05, -0.062], [0.095, 0.068, -0.012]], [[-0.012, 0.036, 0.068], [0.03, 0.05, 0.036]]],
-      gear(s) {
-        s.c("skin").dec(0.0352, 0.128, 0, 0.022, 0.014, "x");
-        s.c("glass").box(0.031, 0.134, 0, 0.018, 0.022, 0.046).c("haz")
-          .tube([[0.026, 0.126, 0.034], [0.01, 0.15, 0.037], [0.0, 0.205, 0.037]], 0.0065, 3);
-        for (const z of [-0.021, 0.021]) s.lathe(-0.058, 0, z, [0.95, [0, 0.021], [0.08, 0.021], "steel", [0.102, 0.006]], 5,
-          "y", { both: 1 });
-        for (const z of [-0.055, 0.055]) s.c("haz")
-          .plate([[-0.022, 0, z], [0.012, 0, z * 0.95], [0.02, -0.088, z * 1.2], [-0.04, -0.088, z * 1.2]], [0, 0.1, z], 1);
-        s.push().move(0.034, 0.058, 0.026).turn("y", -0.22).turn("z", 0.1);
-        s.c("gun").box(0.01, -0.006, 0, 0.12, 0.02, 0.014).c("steel").tube([[0.06, 0.012, 0], [0.19, 0.012, 0]], 0.0055, 3)
-          .tri([0.19, 0.027, 0], [0.19, -0.003, 0], [0.222, 0.012, 0], DIR.z)
-          .tri([0.19, 0.027, 0], [0.19, -0.003, 0], [0.222, 0.012, 0], [0, 0, -1]);
-        s.pop();
+      hat: "dive",
+      hatv: 0.85,
+      web: "iron",
+      pouch: 0,
+      back(s, hi) {
+        s.both((e) => s.lathe(-0.0385, 0.006, e * 0.0148, [0.9, [0, 0.0115], [0.004, 0.0142], [0.058, 0.0142], [0.069, 0.0075], "iron", [0.07, 0.0045], [0.078, 0.0045]].filter((q, i) => hi || (i != 1 && i != 6)), hi ? 8 : 6, "y", { both: 1 }));
+        s.c("iron").slab(-0.0385, 0.07, 0, 0.007, 0.006, 0.036).c("suit").slab(-0.03, 0.022, 0, 0.012, 0.01, 0.054).slab(-0.03, 0.05, 0, 0.012, 0.01, 0.054);
+        if (hi) s.c("pit").tube([[-0.035, 0.08, 0.014], [-0.02, 0.112, 0.034], [0.012, 0.114, 0.026], [0.021, 0.108, 0.008]], 0.0034, 5, { cap: false });
+        // Flossen am Gürtel, Messer
+        s.c("haz").both((e) => s.plate([[-0.016, 0.006, e * 0.0315], [0.004, 0.006, e * 0.0315], [0.0125, -0.05, e * 0.0365], [-0.0255, -0.05, e * 0.0365]], [0, 0, e], 1));
       },
-      squad: [[0.25, 0.1], [0.06, -0.22], [-0.1, 0.24], [-0.26, -0.1]],
-      muz: [[0, 0.22, 0.205, -0.02]],
+      gun(s, hi) {
+        // Harpune: Schaft, Rohr, Gummizug, Speer mit Widerhaken
+        s.c("gun").slab(-0.004, -0.0025, 0, 0.082, 0.0115, 0.0095, "", [0.98, 0.8]).c("iron").slab(-0.0045, -0.0215, 0, 0.0085, 0.0195, 0.0075, "t", [1.1, 1], [0.0045, 0]);
+        s.c(0.9).slab(-0.057, -0.006, 0, 0.026, 0.016, 0.0088, "", [1, 0.8]);
+        s.c("gun").tube([[0.036, 0.0035, 0], [0.112, 0.0035, 0]], 0.0045, hi ? 6 : 4).c("haz").slab(0.111, -0.001, 0, 0.009, 0.0095, 0.02, "");
+        s.c("bright").tube([[-0.03, 0.0125, 0], [0.158, 0.0095, 0]], 0.0022, hi ? 5 : 3).plate([[0.154, 0.0095, -0.0088], [0.154, 0.0095, 0.0088], [0.186, 0.0092, 0]], DIR.y, 1).plate([[0.154, 0.018, 0], [0.154, 0.001, 0], [0.186, 0.0092, 0]], DIR.z, 1);
+        if (hi) s.c("pit").both((e) => s.tube([[0.111, 0.004, e * 0.0095], [0.02, 0.011, e * 0.0028]], 0.0019, 3));
+      },
+      hold: [0.058, -0.002, 0],
+      tip: [0.16, 0.009, 0],
+      squad: [[0.25, 0.1, "kneel guard", "kaim"], [0.06, -0.22, "ready guard", "aim"], [-0.1, 0.24, "back ready", "aim"], [-0.26, -0.1, "guard kneel", "aim"]],
     });
 
   // Miliz: Zivil mit breitem Hut, Umhang in Spielerfarbe und Jagdgewehr
   M.m = (part) =>
     figure(part, {
       coat: "#6f5c49",
-      sleeve: 0.45,
+      sleeve: 0.5,
       legs: "#5f6468",
-      boots: "#4a3c30",
-      lean: 0.05,
-      arms: [[[0.03, 0.045, -0.062], [0.075, 0.075, -0.018]], [[-0.012, 0.036, 0.066], [0.032, 0.052, 0.036]]],
-      gear(s) {
-        s.lathe(0.002, 0.158, 0, ["sail", [0, 0.056], [0.009, 0.034], 0.9, [0.02, 0.031], "sail", [0.036, 0.02]], 7, "y", { both: 1 });
-        s.push().size(0.88, 1, 1.12)
-          .lathe(0, 0, 0, [0.62, [0.006, 0.081], [0.075, 0.064], [0.104, 0.043], [0.118, 0.018]], 7, "y", { open: 1 }).pop();
-        s.push().move(0.03, 0.066, 0.014).turn("y", -0.35).turn("z", 0.35);
-        s.c("wood").box(-0.02, -0.01, 0, 0.12, 0.02, 0.011).c("gun").tube([[0.02, 0.008, 0], [0.15, 0.008, 0]], 0.0065, 3);
-        s.pop();
+      boots: "leather",
+      hat: "brim",
+      hatv: 0.9,
+      web: 0,
+      back(s, hi) {
+        // Umhang über Schultern und Rücken, vorn offen; Patronengurt, Umhängetasche
+        const n = hi ? 12 : 8,
+          L = [[0.101, 0.013, 0.0165, 0.017], [0.089, 0.0235, 0.0265, 0.044], [0.062, 0.031, 0.034, 0.0545], [0.026, 0.031, 0.0425, 0.0575]],
+          R = L.map(([y, f, b, w], i) => Array.from({ length: n + 1 }, (_, j) => {
+            const a = 0.42 + (j / n) * (TAU - 0.84),
+              c = cos(a),
+              u = 1 + (i > 1 ? (j % 2 ? 0.05 : -0.04) * (hi ? 1 : 0.5) * (i - 1) : 0);
+            return [c * (c > 0 ? f : b) * u, y - (i == 3 ? (j % 2) * 0.004 : 0), sin(a) * w * u];
+          }));
+        s.shell(R, { open: 1, g: 1, cap: [0, 0], paint: (i) => (i == 2 ? 0.55 : 0.68) });
+        s.shell(R.map((r) => r.map(([x, y, z]) => [x * 0.95, y - 0.001, z * 0.95]).reverse()).reverse(), { open: 1, cap: [0, 0], paint: () => 0.25 });
+        s.c("leather").slab(-0.006, -0.018, 0.0335, 0.03, 0.026, 0.013, "", [1, 0.8]);
+        s.tube([[0.021, 0.03, -0.016], [0.0265, 0.058, 0.006], [0.017, 0.086, 0.021]], 0.004, hi ? 4 : 3);
       },
-      squad: [[0.22, -0.06], [0.09, 0.26], [-0.08, -0.27], [-0.13, 0.04], [-0.3, 0.2]],
-      muz: [[0, 0.16, 0.27, -0.03]],
+      gun: (s, hi) => rifle(s, hi, { stock: "wood", long: 0.03, scope: hi }),
+      hold: [0.06, -0.004, 0],
+      tip: [0.155, 0.0055, 0],
+      squad: [[0.21, -0.06, "guard lean", "aim"], [0.09, 0.26, "ready guard", "aim"], [-0.08, -0.27, "kneel guard", "kaim"], [-0.13, 0.05, "back ready", "aim"], [-0.3, 0.2, "guard back", "aim"]],
     });
-
   // ---------- Fahrzeuge auf Ketten ----------
   const barrel = (prof, n = 10) => (s) => s.lathe(0, 0, 0, prof, n);
-  /** Unterbau: Wanne unten, Laufwerke, Kettenabdeckung mit Schmutzfängern. Maße wie bei track(), f = Farbe der Abdeckung. */
-  function gear(s, o) {
-    const { x0, x1, h, z, w, f = "mil" } = o,
-      i = z - w / 2,
-      e = z + w / 2 + 0.012;
-    s.c("mud").side([[x1 - 0.08, 0.05], [x1 + 0.01, h * 0.8], [x0, h * 0.8], [x0 + 0.06, 0.05]], -i, i);
-    s.mir(() => {
-      s.track({ v: "mud", ...o });
-      const q = [[x1 + 0.05, h - 0.045], [x1 - 0.01, h + 0.005], [x0 + 0.01, h + 0.005], [x0 - 0.05, h - 0.045]];
-      s.c(f).side([...q, ...q.map(([x, y]) => [x + 0.006 * sign(x), y + 0.018]).reverse()], i, e);
-    });
-  }
   /** Wimpel in Spielerfarbe, weht vom Mast bei (x, y, z) nach hinten. */
   const pennant = (part, x, y, z, l = 0.16, h = 0.075) =>
     part("flag", { at: [x, y, z], two: 1 },
       (s) => s.col([230, 0, 0], "flag").plate([[0, 0, 0], [0, -h, 0], [-l, -h * 0.62, 0], [-l, -h * 0.38, 0]], DIR.z),
       { ao: 0 });
-  /** Schürzen: n Platten je Seite zwischen x0 und x1. */
-  const skirts = (s, x0, x1, y, h, z, n, v = "mil", t = 0.012) =>
-    s.mir(() => s.rep(n, (i) => s.c(v).box(mix(x0, x1, (i + 0.5) / n), y, z, (x1 - x0) / n - 0.012, h, t)));
+  /**
+   * Kettenlauf um die Räder W = [[x, y, r], …]: n Glieder als [x, y, Winkel], unten von hinten nach vorn, oben zurück.
+   * Der obere Lauf hängt um dip durch und legt sich auf die Rollen. y des Glieds zeigt nach außen.
+   */
+  function loop(W, n, dip) {
+    const g = 0.004, // Bolzenlinie über der Lauffläche
+      P = belt(W.map(([x, y, r]) => [x, y, r + g])),
+      far = [Math.min(...W.map((w) => w[0])), Math.max(...W.map((w) => w[0]))],
+      D = Array.from({ length: 480 }, (_, i) => {
+        const [x, y] = P(i / 480),
+          u = (x - far[0]) / (far[1] - far[0]);
+        if (P((i + 1) / 480)[0] >= x || u <= 0 || u >= 1) return [x, y];
+        const top = Math.max(...W.map(([a, b, r]) => (abs(x - a) < r + g ? b + Math.sqrt((r + g) ** 2 - (x - a) ** 2) : -9)));
+        return [x, Math.max(y - dip * Math.min(1, 6 * u, 6 * (1 - u)), top)];
+      }),
+      S = [0];
+    D.forEach((p, i) => S.push(S[i] + hypot(D[(i + 1) % 480][0] - p[0], D[(i + 1) % 480][1] - p[1])));
+    const Q = Array.from({ length: n + 1 }, (_, i) => {
+      const u = (i / n) * S[480] * 0.999999;
+      let k = 0;
+      while (S[k + 1] <= u) k++;
+      const f = (u - S[k]) / (S[k + 1] - S[k]);
+      return [mix(D[k][0], D[(k + 1) % 480][0], f), mix(D[k][1], D[(k + 1) % 480][1], f)];
+    });
+    const L = Array.from({ length: n }, (_, i) => {
+      const [a, b] = Q[i],
+        [c, d] = Q[i + 1];
+      return [(a + c) / 2, (b + d) / 2, Math.atan2(b - d, a - c)];
+    });
+    L.next = L.map(([, , a], i) => {
+      const [x, y, b] = L[(i + 1) % n];
+      return [x, y, a + ((((b - a) % TAU) + TAU + PI) % TAU) - PI]; // kürzester Weg der Drehung
+    });
+    L.pitch = S[480] / n;
+    return L;
+  }
+  /**
+   * Laufwerk beider Seiten als eigene Teile: wandernde Glieder, Laufrollen, Antriebs- und Leitrad, Stützrollen.
+   * o: z, w = Mitte und Breite der Kette · roads = [x, …], r · drive, idle = [x, y, r] · rest = [[x, y, r], …] · n Glieder · dip
+   *    road(s), wheel(s) = Bauanweisung für Laufrolle und Leitrad, cog = Farbe des Antriebsrads, teeth
+   */
+  function running(part, o) {
+    const y = o.r + 0.016,
+      W = [o.drive, o.idle, ...(o.rest || []), ...o.roads.map((x) => [x, y, o.r])],
+      L = loop(W, o.n, o.dip ?? 0.02),
+      p = L.pitch,
+      flat = (l) => abs(cos(l[2])) > 0.93,
+      // beide Seiten: [x, y, z, gewendet, Drehung um z]
+      pair = (l) => [...l.map(([x, y, a = 0]) => [x, y, o.z, 0, a]), ...l.map(([x, y, a = 0]) => [x, y, -o.z, 1, a])],
+      belt = (id, f, lite) => {
+        const at = L.map((l, i) => [l, L.next[i]]).filter(([l]) => flat(l) == f);
+        // to = Lage des nächsten Glieds: dorthin wandert dieses, während die Kette um eine Teilung läuft
+        part(id, { at: pair(at.map((q) => q[0])), to: pair(at.map((q) => q[1])), mv: "belt", sp: p }, (s) => s.pad(p, o.w, lite), { ao: 0 });
+      };
+    belt("links", false, 1);
+    belt("run", true, 2);
+    part("road", { at: pair(o.roads.map((x) => [x, y])), mv: "roll", sp: y }, o.road, { ground: false });
+    part("cog", { at: pair([o.drive]), mv: "roll", sp: o.drive[2] + 0.004 }, (s) => s.cog(o.drive[2] + 0.004, o.cog ?? 0.3, o.teeth || Math.round((TAU * (o.drive[2] + 0.004)) / p), o.w * 0.62), { ground: false });
+    part("idler", { at: pair([o.idle, ...(o.rest || []).filter((r) => r[2] == o.idle[2])]), mv: "roll", sp: o.idle[2] }, o.wheel || o.road, { ground: false });
+    return L;
+  }
+  /** Schattenkörper der beiden Laufwerke: So liegt die Wanne zwischen den Ketten im Dunkeln. */
+  const shade = (s, x0, x1, y0, y1, z, w) => s.veil(() => s.both((e) => s.slab((x0 + x1) / 2, y0, e * z, x1 - x0, y1 - y0, w, "")));
+  /** Kettenabdeckung über [[x, y], …] von vorn nach hinten zwischen z0 und z1, mit Kante und Unterseite. v oben, u an den Enden. */
+  const fender = (s, P, z0, z1, v = 0.34, u = 0.22) =>
+    s.both((e) => {
+      for (let i = 1; i < P.length; i++) {
+        const [a, b] = P[i - 1],
+          [c, d] = P[i],
+          up = [b - d < 0 ? -abs(b - d) : b - d, a - c, 0].map((x, k) => (k ? x : (a > 0 ? 1 : -1) * abs(b - d))),
+          Q = (y, m, n) => [[a, b + y, e * m], [a, b + y, e * n], [c, d + y, e * n], [c, d + y, e * m]];
+        s.c(abs(b - d) > 0.006 ? u : v).plate(Q(0, z0, z1), up);
+        if (fein()) s.c(0.1).plate(Q(-0.006, z0, z1), up.map((x) => -x));
+        s.c(u).plate([[a, b - 0.011, e * z1], [a, b, e * z1], [c, d, e * z1], [c, d - 0.011, e * z1]], [0, 0, e]);
+      }
+    });
 
-  // Mittlerer Panzer: runder Gussturm, Holzbalken am Heck
+  // Mittlerer Panzer: flacher Rumpf, runder Gussturm, Rohr mit Rauchabsauger, Fässer und Balken am Heck
   M.K = (part) => {
-    part("hull", (s) => {
-      gear(s, { x0: -0.48, x1: 0.48, h: 0.2, z: 0.225, w: 0.13, k: 6, r: 0.062 });
-      skirts(s, -0.39, 0.39, 0.125, 0.085, 0.304, 3);
-      s.c(0.4).side([[0.5, 0.165], [0.25, 0.29], [-0.47, 0.28], [-0.51, 0.165]], -0.2, 0.2, { bev: 0.018 });
-      s.mir(() => s.eye(0.455, 0.255, 0.235).c("gun").box(0.43, 0.222, 0.235, 0.014, 0.03, 0.014));
-      // Kisten, Werkzeug, Auspuff
-      s.c("mil").lid(0.1, 0.222, 0.25, 0.26, 0.05, 0.085).c(0.1).lid(-0.2, 0.222, 0.25, 0.26, 0.055, 0.085);
-      s.c("mil").lid(-0.02, 0.222, -0.25, 0.2, 0.05, 0.085);
-      s.c("wood").box(0.24, 0.228, -0.25, 0.22, 0.016, 0.018).c("gun").box(0.36, 0.224, -0.25, 0.05, 0.014, 0.05);
-      s.pipe(-0.24, 0.245, -0.262, 0.2, 0.026);
-      // Fahrerluke, Kettenglieder auf dem Bug, Motordeck
-      s.c(0.7).lid(0.2, 0.287, -0.09, 0.1, 0.02, 0.1, 0.008).c("glass").box(0.262, 0.28, -0.09, 0.02, 0.026, 0.07);
-      s.push().move(0.385, 0.222, 0.03).turn("z", -0.464);
-      s.rep(4, (i) => s.c("link").lid(0, 0, -0.03 + i * 0.062, 0.075, 0.016, 0.052, 0.006));
-      s.pop();
-      s.grille(-0.36, 0.285, 0.085, 0.18, 0.13).grille(-0.36, 0.285, -0.085, 0.18, 0.13);
-      s.lathe(-0.535, 0.2, -0.24, ["wood", [0, 0.036], [0.48, 0.036]], 8, "z", { both: 1 });
-      s.c("pit").box(-0.535, 0.158, 0.14, 0.078, 0.082, 0.016).box(-0.535, 0.158, -0.14, 0.078, 0.082, 0.016);
+    const hi = fein(),
+      z = 0.252,
+      w = 0.095;
+    const hull = part("hull", { mv: "hull" }, (s) => {
+      shade(s, -0.47, 0.46, 0, 0.17, z, w);
+      // Unterwanne, Oberwanne; die Bugplatte läuft über beide
+      s.wedge([[0.405, 0.05, 0.19, 0.22], [-0.42, 0.05, 0.19, 0.16], [-0.462, 0.09, 0.19, 0.3], [-0.474, 0.187, 0.19, ""], [0.411, 0.187, 0.19, 0.6], [0.497, 0.152, 0.19, 0.3]], 0.15);
+      s.wedge([[0.411, 0.187, 0.19, ""], [-0.474, 0.187, 0.19, 0.4], [-0.452, 0.262, 0.184, 0.78], [0.226, 0.262, 0.184, 0.6]], 0.42);
+      fender(s, [[0.499, 0.128], [0.491, 0.162], [0.457, 0.189], [0.41, 0.193], [-0.44, 0.193], [-0.485, 0.177], [-0.5, 0.14]], 0.189, 0.312);
+      if (hi) s.c(0.3).both((e) => [0.33, -0.36].map((x) => s.slab(x, 0.193, e * 0.25, 0.007, 0.012, 0.122, "b", [1, 0.96])));
+      // Bug: Wellenbrecher, Haken, Scheinwerfer, Reserveglieder
+      const glacis = (x, q, f) => s.on([x, 0.4, q], [0, -1, 0], f),
+        level = (f) => () => {
+          s.push().turn("z", 0.385);
+          f();
+          s.pop();
+        };
+      s.push().move(0.345, 0.2135, 0).turn("z", -0.385).c(0.5).both((e) => s.coaming([[0.012, 0, 0], [-0.022, 0, e * 0.186]], 0.02, 0.006)).pop();
+      for (const e of [-0.13, 0.13]) glacis(0.462, e, () => s.shackle(1.1));
+      glacis(0.392, 0.13, level(() => s.beam(0.019, 0.4, 1)));
+      glacis(0.392, -0.13, level(() => s.beam(0.013, 0.4)));
+      glacis(0.418, 0, () => s.at([0, 0, 0], () => s.links(hi ? 4 : 2, 0.085, 0.036), PI / 2));
+      glacis(0.29, 0.045, () => s.lathe(0, -0.002, 0, [0.5, [0, 0.016], [0.01, 0.012], "pit", [0.01, 0.006]], N(6), "y"));
+      s.stroke([[-0.026, -0.018, 0.026, -0.018, 0.026, 0.018, -0.026, 0.018, -0.026, -0.018], [-0.026, 0.018, 0.026, -0.018]], [0.3, 0.6, -0.1], [0, -1, 0], [0, 0, 1], [1, 0, 0], 0.0055);
+      // Fahrerluke mit Winkelspiegeln, Lüfter, Turmring
+      s.at([0.165, 0.262, -0.108], () => s.port(0.04, 0.8));
+      for (const e of [-0.133, -0.083]) s.at([0.213, 0.262, e], () => s.scope(0.5, 0.022, 0.018), (e + 0.108) * 4);
+      s.at([0.17, 0.262, 0.11], () => s.lathe(0, 0, 0, [0.6, [0, 0.028], [0.012, 0.027], [0.021, 0]], N(7), "y"));
+      s.lathe(0.02, 0.262, 0, [0.3, [0, 0.172], [0.007, 0.168]], N(12), "y", { open: 1 });
+      // Motordeck: Klappe, Kühlergitter, Tankdeckel
+      s.at([-0.205, 0.262, 0], () => s.flap(0.07, 0.22, 0.85));
+      s.both((e) => s.at([-0.293, 0.262, e * 0.085], () => s.louvre(0.075, 0.15, hi ? 6 : 4, 0.65)).at([-0.215, 0.262, e * 0.152], () => s.lathe(0, 0, 0, [0.55, [0, 0.014], [0.008, 0.013], [0.01, 0]], 6, "y")));
+      s.at([-0.392, 0.262, 0], () => s.louvre(0.09, 0.32, hi ? 5 : 4, 0.6)).c(0.6).rivets([-0.341, 0.262, -0.165], [-0.341, 0.262, 0.165], 8);
+      // Heck: zwei Fässer auf Haltern, Balken
+      for (const e of [-0.093, 0.093]) {
+        s.at([-0.505, 0.196, e], () => s.keg(0.15, 0.043, e > 0 ? "can" : 0.35));
+        s.c("iron").both((q) => s.slab(-0.492, 0.184, e + q * 0.045, 0.082, 0.014, 0.008, "", [1.08, 1]));
+      }
+      s.at([-0.507, 0.102, 0], () => s.log(0.37, 0.024)).c("iron").both((q) => s.slab(-0.492, 0.096, q * 0.12, 0.066, 0.006, 0.01, "").slab(-0.508, 0.1, q * 0.12, 0.058, 0.054, 0.009, "br"));
+      // Rechts: flache Zusatztanks und Kisten, links: Kiste, Werkzeug, Auspuff
+      for (const x of [0.225, 0.098]) s.at([x, 0.193, 0.253], () => {
+        s.c(0.5).lid(0, 0.003, 0, 0.116, 0.036, 0.085, 0.01, 0.96);
+        for (const q of hi ? [-0.036, 0.036] : []) s.c("iron").slab(q, 0, 0, 0.008, 0.0415, 0.09, "b", [1, 0.92]);
+      });
+      s.at([-0.055, 0.193, 0.253], () => s.chest(0.145, 0.046, 0.085, "can")).at([-0.235, 0.193, 0.253], () => s.chest(0.17, 0.04, 0.08, 0.55));
+      s.at([0.2, 0.193, -0.253], () => s.chest(0.16, 0.042, 0.085, 0.55), PI).at([-0.305, 0.193, -0.27], () => s.muffler(0.16, 0.024));
+      s.at([-0.02, 0.193, -0.285], () => s.spade(0.2)).at([-0.035, 0.193, -0.222], () => s.rods(0.25, hi ? 3 : 1, "ash", 0.0045)).at([-0.01, 0.193, -0.254], () => s.axe(0.14));
+      s.rope([[0.325, 0.212, -0.196], [0.23, 0.236, -0.193], [0, 0.246, -0.1915], [-0.25, 0.24, -0.192], [-0.41, 0.214, -0.196]]);
+      s.c(0.55).both((e) => s.weld([[0.226, 0.2615, e * 0.184], [-0.452, 0.2615, e * 0.184]], 0.004, [0, 0.7, e * 0.7]).weld([[0.226, 0.2615, e * 0.184], [0.411, 0.187, e * 0.19]], 0.004, [0.2, 0.7, e * 0.7]));
+      s.weld([[0.227, 0.2615, -0.18], [0.227, 0.2615, 0.18]], 0.004, [0.3, 1, 0]);
     });
-    part("turret", { at: [-0.02, 0.288, 0], mv: "aim" }, (s) => {
-      s.push().size(1.1, 1, 0.98);
-      s.lathe(0, 0, 0, [0.05, [0, 0.165], 0.85, [0.02, 0.19], [0.055, 0.185], [0.095, 0.155], [0.125, 0.1], [0.135, 0]], 18, "y");
-      s.pop();
-      // Blende, Suchscheinwerfer
-      s.c(0.4).lid(0.185, 0.02, 0, 0.07, 0.1, 0.17, 0.02).c("mil").box(0.17, 0.075, 0.12, 0.07, 0.065, 0.075, { bev: 0.012 });
-      s.c("lamp").dec(0.207, 0.108, 0.12, 0.052, 0.045, "x");
-      // Kuppel, Luken
-      s.lathe(-0.05, 0.105, 0.08, [0.4, [0, 0.066], [0.045, 0.062]], 10, "y").hatch(-0.05, 0.15, 0.08, 0.05, 1);
-      s.c("glass").rep(3, (i) => s.box(-0.05 + cos(i - 1) * 0.062, 0.125, 0.08 + sin(i - 1) * 0.062, 0.02, 0.018, 0.026));
-      s.hatch(-0.04, 0.115, -0.075, 0.05, 0.5).mg(0, 0.15, -0.075);
-      // Staukorb
-      s.c("gun").box(-0.24, 0.02, 0, 0.1, 0.012, 0.24).box(-0.285, 0.03, 0, 0.01, 0.05, 0.24);
-      s.roll(-0.235, 0.058, 0, 0.23, 0.03).jerry(-0.215, 0.03, -0.142);
-      s.whip(-0.17, 0.08, 0.13, 0.34);
+    running(part, { z, w, roads: [-0.3, -0.158, -0.016, 0.126, 0.286], r: 0.066, drive: [-0.42, 0.116, 0.05], idle: [0.405, 0.118, 0.048], n: 48, dip: 0.03, cog: "wheel",
+      road: (s) => s.disk(0.066, "wheel", { k: 0, holes: 5, w: 0.056, n: 8 }), wheel: (s) => s.disk(0.048, "wheel", { k: 5, w: 0.05, n: 7, rub: 0.06 }) });
+    const tur = part("turret", { at: [0.02, 0.268, 0], par: hull, mv: "aim" }, (s) => {
+      // Gusskuppel: vorn etwas länger, unten kaum eingezogen
+      s.cast([[0.2, 0.04], [0.178, 0.1], [0.11, 0.156], [0, 0.178], [-0.09, 0.164], [-0.165, 0.112], [-0.198, 0.04]],
+        [0.35, [0, 0.9], 0.62, [0.025, 1], [0.056, 0.985], [0.086, 0.925], [0.111, 0.81], [0.13, 0.62], 0.78, [0.141, 0.42], [0.146, 0.16]], 16);
+      s.digits(214, -0.06, 0.064, 1, 0.054).digits(214, -0.06, 0.064, -1, 0.054).c(0.7);
+      const body = [...s.faces],
+        ray = (t, y) => s.probe([cos(t) * 0.5, y, sin(t) * 0.5], [-cos(t), 0, -sin(t)], body);
+      s.seam([-0.02, 0.3, -0.14], [-0.02, 0.3, 0.14], 9, [0, -1, 0]).seam([0.17, 0.3, 0], [-0.02, 0.3, 0], 6, [0, -1, 0]);
+      // Kuppel mit Luke, zweite Luke mit schwerem MG, Lüfter, Winkelspiegel
+      s.at([-0.045, 0.125, -0.076], () => s.cupola(0.056, 0.034, 0.7, hi ? 5 : 3)).at([-0.045, 0.158, -0.076], () => s.port(0.038, 0.95));
+      s.at([-0.03, 0.123, 0.078], () => s.lathe(0, 0, 0, [0.5, [0, 0.055], [0.018, 0.051], [0.018, 0.04]], N(8), "y", { open: 1 })).at([-0.03, 0.133, 0.078], () => s.port(0.036, 0.9));
+      s.at([0.026, 0.138, 0.078], () => s.lathe(0, 0, 0, ["iron", [0, 0.017], [0.012, 0.01], [0.03, 0.008]], N(5), "y", { open: 1 }).at([0, 0.028, 0], () => s.gun50(1)));
+      s.on([0.1, 0.4, -0.06], [0, -1, 0], () => s.lathe(0, -0.004, 0, [0.75, [0, 0.026], [0.013, 0.024], [0.022, 0]], N(7), "y"));
+      for (const q of [-0.115, 0.02]) s.on([0.04 - q * 0.2, 0.4, q], [0, -1, 0], () => s.scope(0.5, 0.024, 0.018));
+      // Griffstangen rundum
+      s.c(0.45).both((e) => {
+        for (const [a, b] of [[0.8, 1.3], [1.5, 2.1], [2.25, 2.7]]) {
+          const [p, m, q] = [a, (a + b) / 2, b].map((t) => ray(e * t, 0.08));
+          s.tube([p[0], add(p[0], p[1], 0.017), add(m[0], m[1], 0.019), add(q[0], q[1], 0.017), q[0]], 0.0036, 3, { cap: false });
+        }
+      });
+      // Suchscheinwerfer neben der Kanone; Schnorchel, Plane und Packsack am Heck
+      s.c("iron").slab(0.135, 0.05, 0.105, 0.03, 0.024, 0.02).at([0.145, 0.05, 0.108], () => s.beam(0.027, 0.5));
+      s.at([-0.202, 0.04, -0.02], () => s.bale(0.19, 0.025)).lathe(-0.215, 0.034, 0, [0.3, [-0.15, 0.0135], [-0.148, 0.016], [0.148, 0.016], [0.15, 0.0135]], N(6), "z", { both: 1 });
+      s.on([-0.13, 0.4, -0.125], [0, -1, 0.1], () => s.at([0, -0.002, 0], () => s.mount(0.5)));
     });
-    part("gun", { at: [0.2, 0.072, 0], par: 1, mv: "recoil" }, barrel([0.3, [0, 0.04], [0.09, 0.037], "gun", [0.1, 0.028],
-      [0.22, 0.026], "white", [0.22, 0.036], [0.29, 0.036], "gun", [0.3, 0.025], [0.4, 0.024], [0.4, 0.038], [0.46, 0.038],
-      "pit"]));
-    return { muz: [[2, 0.46, 0, 0]] };
+    part("whip", { at: [-0.13, 0.13, -0.122], par: tur, mv: "whip" }, (s) => s.whip(0, 0, 0, 0.36, 0));
+    const gun = part("gun", { at: [0.17, 0.074, 0], par: tur, mv: "recoil" }, (s) => {
+      // Staubschutz aus Segeltuch in Falten, Rohr, Rauchabsauger, Mündung
+      s.lathe(0, 0, 0, ["tarp2", [-0.03, 0.05], [0.012, 0.053], [0.024, 0.043], [0.037, 0.047], [0.048, 0.036], [0.062, 0.036], "iron", [0.066, 0.03], [0.075, 0.03]], N(9), "x", { open: 1 });
+      s.lathe(0, 0, 0, [0.62, [0.07, 0.0225], [0.238, 0.0205], "white", [0.252, 0.0204], 0.62, [0.37, 0.0185], 0.45, [0.38, 0.0275], [0.452, 0.0275], [0.462, 0.02], "iron", [0.49, 0.0198], [0.49, 0.0125], "pit", [0.45, 0.0115], [0.45, 0]], N(8), "x", { open: 1 });
+    });
+    return { muz: [[gun, 0.49, 0, 0]] };
   };
 
   // Leichter Panzer: klein, Keilbug, hohe Laufrollen, Turm weit hinten mit dünner, langer Kanone
   M.L = (part) => {
-    part("hull", (s) => {
-      gear(s, { x0: -0.42, x1: 0.42, h: 0.175, z: 0.2, w: 0.095, n: 20, k: 5, r: 0.07, R: 0.062, a: 0.05, b: 0.08 });
-      s.c(0.4).side([[0.46, 0.13], [0.06, 0.275], [-0.4, 0.25], [-0.45, 0.13]], -0.165, 0.165, { bev: 0.016 });
-      // Keilbug: Trimmbrett, Fahrerluke, Kühler
-      s.push().move(0.26, 0.2, 0).turn("z", -0.348);
-      s.c("mil").lid(0.1, 0.004, 0, 0.12, 0.014, 0.27, 0.005).c(0.75).lid(-0.07, 0.004, -0.07, 0.12, 0.022, 0.11, 0.008);
-      s.c("glass").box(-0.005, 0.01, -0.07, 0.016, 0.028, 0.07).grille(-0.07, 0.006, 0.075, 0.13, 0.11, 4);
-      s.pop();
-      s.mir(() => s.eye(0.4, 0.215, 0.2, 0.024));
-      // Ersatzrad, Kanister, Plane, Auspuff
-      s.push().move(-0.428, 0.192, 0.05).turn("z", PI - 0.395)
-        .lathe(0, 0, 0, ["rub", [0, 0.075], [0.028, 0.07], [0.034, 0.052], "mil", [0.024, 0.044], [0.03, 0.012]], 10).pop();
-      s.jerry(-0.36, 0.196, 0.205).jerry(-0.32, 0.196, 0.205).jerry(-0.28, 0.196, 0.205, "mil")
-        .roll(-0.14, 0.222, 0.2, 0.18, 0.026, "x");
-      s.pipe(-0.12, 0.222, -0.205, 0.22, 0.02).c("mil").lid(0.1, 0.196, -0.2, 0.2, 0.045, 0.07);
-      s.c("white").dec(-0.36, 0.2575, 0, 0.045, 0.31);
+    const hi = fein(),
+      z = 0.205,
+      w = 0.078;
+    let seat;
+    const hull = part("hull", { mv: "hull" }, (s) => {
+      shade(s, -0.42, 0.43, 0, 0.16, z, w);
+      s.wedge([[0.37, 0.045, 0.155, 0.2], [-0.35, 0.045, 0.155, 0.15], [-0.425, 0.1, 0.155, 0.3], [-0.43, 0.176, 0.155, ""], [0.4, 0.176, 0.155, 0.5], [0.455, 0.132, 0.155, 0.28]], 0.15);
+      s.wedge([[0.4, 0.176, 0.155, ""], [-0.43, 0.176, 0.155, 0.35], [-0.405, 0.236, 0.15, 0.72], [-0.33, 0.264, 0.15, 0.78], [0.05, 0.264, 0.15, 0.62]], 0.42);
+      fender(s, [[0.458, 0.118], [0.447, 0.152], [0.41, 0.18], [-0.4, 0.18], [-0.44, 0.163], [-0.455, 0.128]], 0.155, 0.248, 0.36, 0.24);
+      // Bug: Kühler rechts, Fahrer links, Schwallbrett aus Holz, Haken, Licht
+      const deck = (x, q, f) => s.on([x, 0.5, q], [0, -1, 0], f);
+      deck(0.185, 0.072, () => s.louvre(0.16, 0.115, hi ? 6 : 4, 0.62));
+      deck(0.13, -0.07, () => s.port(0.038, 0.85));
+      for (const q of [-0.1, -0.068, -0.036]) deck(0.19, q, () => s.scope(0.5, 0.02, 0.016));
+      deck(0.325, 0, () => s.c("ash").rep(3, (i) => s.slab((i - 1) * 0.027, 0, 0, 0.0245, 0.011, 0.27)).c("iron").both((e) => s.slab(0, 0, e * 0.09, 0.088, 0.0135, 0.01)));
+      s.both((e) => s.at([0.405, 0.18, e * 0.205], () => s.beam(0.018, 0.45, 1)));
+      for (const e of [-0.1, 0.1]) s.on([0.6, 0.15, e], [-1, 0, 0], () => s.shackle(1), DIR.y);
+      // Rechts: Kiste, Kanister im Gestell, Plane
+      s.at([0.24, 0.18, 0.203], () => s.chest(0.13, 0.044, 0.078, 0.6));
+      for (const [i, x] of [0.105, 0.066, 0.027].entries()) s.at([x, 0.182, 0.203], () => s.can(i == 1 ? 0.5 : "can"));
+      s.c("iron").slab(0.066, 0.18, 0.238, 0.124, 0.03, 0.005).slab(0.066, 0.18, 0.168, 0.124, 0.03, 0.005);
+      s.at([-0.13, 0.18, 0.203], () => s.bale(0.21, 0.03, "x")).at([-0.33, 0.18, 0.203], () => s.chest(0.11, 0.04, 0.074, "can"));
+      // Links: Auspuff mit Schutzblech, Spaten, Axt, Kiste
+      s.at([0.0, 0.18, -0.205], () => s.muffler(0.22, 0.024)).c(0.4).slab(0.0, 0.184, -0.236, 0.15, 0.036, 0.005);
+      s.at([0.24, 0.18, -0.203], () => s.chest(0.12, 0.036, 0.074, 0.6), PI);
+      s.at([-0.26, 0.18, -0.222], () => s.spade(0.19)).at([-0.27, 0.18, -0.183], () => s.axe(0.15));
+      s.c(0.55).both((e) => s.weld([[0.05, 0.2635, e * 0.15], [-0.33, 0.2635, e * 0.15]], 0.004, [0, 0.7, e * 0.7]).weld([[0.05, 0.2635, e * 0.15], [0.4, 0.176, e * 0.155]], 0.004, [0.2, 0.7, e * 0.7]));
+      // Heck: Ersatzrad, Kanister, Rückleuchten
+      s.pose([-0.418, 0.17, 0.045], [0, 0, -1], [-1, 0, 0], () => s.lathe(0, 0, 0, ["tyre", [0, 0.05], [0.006, 0.064], [0.028, 0.064], [0.036, 0.05], "wheel", [0.026, 0.043], [0.022, 0.022], [0.032, 0.018]], N(10), "y"));
+      s.c("iron").slab(-0.44, 0.105, -0.075, 0.045, 0.006, 0.075, "").at([-0.44, 0.111, -0.058], () => s.can(0.5)).at([-0.44, 0.111, -0.095], () => s.can());
+      s.c("#a5342a").both((e) => s.slab(-0.436, 0.176, e * 0.205, 0.012, 0.013, 0.022, "f"));
     });
-    part("turret", { at: [-0.13, 0.262, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, ["pit", [0, 0.115], [0.014, 0.115]], 14, "y");
-      s.c(0.9).lid(0, 0.012, 0, 0.29, 0.1, 0.25, 0.018, [0.8, 0.78], 0.07);
-      s.c("mil").box(0.14, 0.03, 0, 0.05, 0.07, 0.11, { bev: 0.012 });
-      s.c("pit").dec(-0.045, 0.1135, 0.0, 0.1, 0.1).bust(-0.045, 0.09, 0, 0.1);
-      s.lathe(-0.045, 0.11, 0, ["mil", [0, 0.066], [0.02, 0.066], [0.02, 0.05], [0, 0.05]], 10, "y", { open: 1 });
-      s.c(0.5).box(-0.115, 0.118, 0, 0.012, 0.09, 0.1, { lean: [-0.02, 0] });
-      s.mir(() => s.rep(2, (i) => s.lathe(0.06 + i * 0.036, 0.075, 0.105, ["gun", [0, 0.013], [0.05, 0.013], "pit"], 5, "z")));
-      s.whip(-0.1, 0.1, -0.07, 0.36, -0.06);
+    running(part, { z, w, roads: [-0.262, -0.127, 0.008, 0.143, 0.278], r: 0.064, drive: [0.387, 0.117, 0.044], idle: [-0.383, 0.1, 0.046], n: 46, dip: 0.024, cog: "wheel",
+      road: (s) => s.disk(0.064, "wheel", { k: 6, w: 0.05, n: 8 }), wheel: (s) => s.disk(0.046, "wheel", { k: 0, holes: 5, w: 0.044, n: 7, rub: 0.08 }) });
+    const tur = part("turret", { at: [-0.14, 0.265, 0], par: hull, mv: "aim" }, (s) => {
+      // Wiege mit Drehzapfen, darüber der schwingende Oberturm mit langem Heck
+      s.lathe(0, 0, 0, [0.3, [0, 0.118], [0.012, 0.116], 0.55, [0.02, 0.104], [0.044, 0.09]], N(12), "y");
+      s.c(0.6).both((e) => s.slab(0.005, 0.016, e * 0.087, 0.15, 0.074, 0.032, "b", [0.62, 0.8]).c(0.75).lathe(0.005, 0.062, e * 0.098, [[0, 0.026], [0.008 * e, 0.026], [0.012 * e, 0.018]], N(8), "z").c(0.6));
+      s.wedge([[0.165, 0.03, 0.058, 0.6], [0.176, 0.064, 0.062, 0.82], [0.09, 0.126, 0.068, 0.95], [-0.13, 0.132, 0.074, 0.9], [-0.215, 0.114, 0.07, 0.5], [-0.226, 0.054, 0.066, 0.3], [-0.1, 0.028, 0.072, 0.3]], 0.72);
+      const top = (x, q, f) => s.on([x, 0.5, q], [0, -1, 0], f);
+      s.c(0.7).both((e) => s.weld([[0.09, 0.1255, e * 0.068], [-0.13, 0.1315, e * 0.074], [-0.215, 0.1135, e * 0.07]], 0.0035, [0, 0.7, e * 0.7]));
+      // Kommandant in der Kuppel, Luke des Ladeschützen mit MG
+      top(-0.062, -0.034, () => {
+        s.cupola(0.042, 0.022, 0.75, hi ? 5 : 0).c("pit").lathe(0, 0.0225, 0, [[0, 0.034]], N(8), "y");
+        s.at([-0.004, 0.024, 0], () => (seat = s.spot()));
+        s.pose([-0.047, 0.034, 0], [0.25, 0.968, 0], [-0.968, 0.25, 0], () => s.lathe(0, 0, 0, [0.9, [0, 0.036], [0.006, 0.034], [0.01, 0]], N(8), "y"));
+      });
+      top(-0.05, 0.042, () => s.port(0.026, 0.95));
+      top(0.03, 0.036, () => s.gun50(0.82, 0));
+      top(0.045, -0.034, () => s.scope(0.5, 0.026, 0.024));
+      top(-0.17, 0.02, () => s.flap(0.05, 0.075, 0.95));
+      // Nebelwerfer, Zusatzkisten am Heck, Bügel
+      s.both((e) => s.at([0.075, 0.052, e * 0.088], () => (e > 0 ? s.smoke(3) : s.push().size(1, 1, -1).smoke(3).pop())));
+      s.at([-0.238, 0.05, 0], () => s.bale(0.12, 0.022)).c("iron").both((e) => s.slab(-0.235, 0.046, e * 0.042, 0.04, 0.006, 0.006, ""));
+      s.digits(37, -0.145, 0.088, 1, 0.042).digits(37, -0.145, 0.088, -1, 0.042);
+      top(-0.185, -0.045, () => s.mount(0.5));
     });
-    part("gun", { at: [0.16, 0.067, 0], par: 1, mv: "recoil" }, barrel(["gun", [0, 0.026], [0.12, 0.024], "steel",
-      [0.13, 0.016], [0.4, 0.014], "gun", [0.4, 0.023], [0.45, 0.021], "pit"], 8));
-    return { muz: [[2, 0.45, 0, 0]] };
+    part("crew", { at: seat, par: tur, live: 1 }, (s) => crew(s, { look: 0.25 }));
+    part("whip", { at: [-0.187, 0.13, -0.046], par: tur, mv: "whip" }, (s) => s.whip(0, 0, 0, 0.34, 0));
+    const gun = part("gun", { at: [0.165, 0.062, 0], par: tur, mv: "recoil" }, (s) => {
+      s.lathe(0, 0, 0, ["tarp2", [-0.02, 0.034], [0.012, 0.035], [0.02, 0.028], [0.031, 0.03], [0.042, 0.021], "iron", [0.05, 0.019]], N(8), "x", { open: 1 });
+      s.lathe(0, 0, 0, [0.62, [0.045, 0.0165], [0.13, 0.0155], 0.5, [0.134, 0.0125], [0.37, 0.0112], "white", [0.385, 0.0112], "iron", [0.4, 0.0112],
+        [0.402, 0.0185], [0.416, 0.0185], [0.42, 0.012], [0.43, 0.012], [0.434, 0.0195], [0.45, 0.0195], [0.45, 0.009], "pit", [0.42, 0.008], [0.42, 0]], N(7), "x", { open: 1 });
+    });
+    return { muz: [[gun, 0.45, 0, 0]] };
   };
 
-  // Schwerer Panzer: breit, eckig, Doppelrohr, dicke Schürzen
+  // Schwerer Panzer: breit, eckig, Doppelrohr, dicke Schürzen, Räumschild
   M.M = (part) => {
-    part("hull", (s) => {
-      gear(s, { x0: -0.55, x1: 0.44, h: 0.24, z: 0.335, w: 0.17, n: 22, k: 6, r: 0.07, R: 0.09 });
-      s.c(0.25).side([[0.5, 0.18], [0.3, 0.365], [-0.52, 0.35], [-0.58, 0.18]], -0.27, 0.27, { bev: 0.022 });
-      s.mir(() => {
-        s.rep(4, (i) => s.c(i == 3 ? 0.6 : "mil")
-          .box(-0.42 + i * 0.245, 0.1, 0.436, 0.232, 0.17, 0.03, { bev: 0.01, lean: [0, -0.016] }));
-        s.c("mil").lid(-0.1, 0.258, 0.345, 0.5, 0.055, 0.13, 0.014).eye(0.4, 0.3, 0.33, 0.028);
-        s.lathe(-0.44, 0.35, 0.21, ["#6f5545", [0, 0.034], [0.13, 0.034], [0.13, 0.026], "pit", [0.11, 0.022]], 8, "y");
-      });
-      // Bugpanzerung mit Kettengliedern, Räumschild
-      s.push().move(0.4, 0.272, 0).turn("z", -0.747);
-      s.rep(5, (i) => s.c("link").lid(-0.01, 0, -0.18 + i * 0.09, 0.09, 0.022, 0.078, 0.008));
-      s.pop();
-      s.c("gun").side([[0.5, 0.04], [0.55, 0.03], [0.535, 0.12], [0.56, 0.2], [0.51, 0.19]], -0.3, 0.3);
-      s.c(0.7).lid(0.2, 0.36, 0.1, 0.12, 0.022, 0.13, 0.008).c("glass").box(0.275, 0.348, 0.1, 0.02, 0.03, 0.09);
-      s.grille(-0.4, 0.3565, 0, 0.17, 0.3, 5);
-    });
-    part("turret", { at: [-0.07, 0.362, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, ["pit", [0, 0.2], [0.014, 0.2]], 12, "y");
-      s.c(0.85).ext([[0.27, 0.1], [0.17, 0.2], [-0.1, 0.23], [-0.31, 0.19], [-0.31, -0.19], [-0.1, -0.23], [0.17, -0.2],
-        [0.27, -0.1]], 0.012, 0.165, { top: [0.86, 0.8], bev: 0.02 });
-      s.c("mil").box(0.235, 0.022, 0, 0.09, 0.12, 0.25, { bev: 0.02 });
-      s.mir(() => {
-        s.c(0.3).box(-0.06, 0.03, 0.222, 0.2, 0.085, 0.02, { lean: [0, -0.02] });
-      });
-      s.lathe(-0.1, 0.155, 0.09, [0.4, [0, 0.075], [0.045, 0.07]], 10, "y").hatch(-0.1, 0.2, 0.09, 0.056, 1);
-      s.c("glass").rep(4, (i) => s.box(-0.1 + cos(i * 0.8 - 1.2) * 0.07, 0.173, 0.09 + sin(i * 0.8 - 1.2) * 0.07, 0.022, 0.02, 0.03));
-      s.hatch(-0.09, 0.164, -0.09, 0.056, 0.5).mg(-0.03, 0.17, -0.09);
-      s.lathe(0.09, 0.16, 0, ["mil", [0, 0.045], [0.018, 0.045], [0.032, 0.02]], 8, "y");
-      // Heckkorb
-      s.c("gun").box(-0.35, 0.03, 0, 0.08, 0.012, 0.34).box(-0.385, 0.04, 0, 0.01, 0.055, 0.34);
-      s.roll(-0.345, 0.068, 0.06, 0.2, 0.032).jerry(-0.345, 0.042, -0.08, "mil").jerry(-0.345, 0.042, -0.145);
-      s.whip(-0.24, 0.15, 0.13, 0.34).whip(-0.24, 0.15, -0.13, 0.26);
-    });
-    part("guns", { at: [0.27, 0.085, 0], par: 1, mv: "recoil" }, (s) =>
-      s.mir(() =>
-        s.lathe(0, 0, 0.062,
-          [0.25, [0, 0.045], [0.1, 0.043], "gun", [0.11, 0.032], [0.34, 0.029], [0.34, 0.044], [0.44, 0.047], "pit"], 9),
-      ));
-    return { muz: [[2, 0.44, 0, 0.062], [2, 0.44, 0, -0.062]] };
-  };
-
-  // Panzerjäger: kein Turm, flacher Keil mit sehr langem Rohr, Tarnnetz und Zweige
-  M.J = (part) => {
-    part("hull", (s) => {
-      gear(s, { x0: -0.56, x1: 0.34, h: 0.19, z: 0.235, w: 0.125, k: 6, r: 0.06 });
-      s.c(0.3).side([[0.38, 0.15], [0.25, 0.215], [-0.56, 0.235], [-0.59, 0.15]], -0.21, 0.21);
-      s.c(0.8).box(-0.12, 0.212, 0, 0.72, 0.15, 0.56, { top: [0.52, 0.66], lean: [-0.1, 0], bev: 0.018 });
-      skirts(s, -0.52, 0.26, 0.1, 0.1, 0.305, 4);
-      // Dach: Luken, Scherenfernrohr
-      s.hatch(-0.15, 0.361, 0.09, 0.055, 1).hatch(-0.27, 0.361, -0.085, 0.05, 0.4);
-      s.c("gun").box(-0.13, 0.361, -0.1, 0.05, 0.02, 0.05).bar([-0.14, 0.37, -0.115], [-0.14, 0.45, -0.13], 0.009)
-        .bar([-0.14, 0.37, -0.085], [-0.14, 0.45, -0.07], 0.009);
-      s.c("glass").box(-0.135, 0.445, -0.132, 0.024, 0.022, 0.02).box(-0.135, 0.445, -0.068, 0.024, 0.022, 0.02);
-      // Motordeck, Heck
-      s.grille(-0.51, 0.2385, 0, 0.09, 0.3, 4);
-      s.roll(-0.585, 0.215, 0, 0.3, 0.03).pipe(-0.46, 0.235, -0.255, 0.14, 0.024);
-      s.mir(() => s.eye(0.31, 0.235, 0.24));
-      // Tarnnetz über der rechten Flanke und dem Heck
-      s.camo(
-        (u, v) => {
-          const x = mix(0.1, -0.52, u),
-            z = 0.36 * v;
-          return [x, 0.246 + 0.15 * Math.min(1, (0.28 - z) / 0.095, (x + 0.48) / 0.073, (0.24 - x) / 0.273), z];
-        },
-        8,
-        4,
-      );
-    });
-    part("gun", { at: [0.06, 0.29, 0], mv: "recoil" }, barrel(["mil", [-0.02, 0.085], [0.05, 0.075], [0.09, 0.045], 0.5,
-      [0.1, 0.037], [0.17, 0.035], "gun", [0.18, 0.029], [0.34, 0.027], "white", [0.34, 0.036], [0.41, 0.036], "gun",
-      [0.42, 0.026], [0.49, 0.025], [0.49, 0.044], [0.52, 0.044], [0.52, 0.03], [0.535, 0.03], [0.535, 0.044], [0.57, 0.044],
-      "pit"]));
-    return { muz: [[1, 0.57, 0, 0]] };
-  };
-
-  // Flakpanzer: offener Turm mit vier steilen Rohren nebeneinander, hinten ein Radar
-  M.F = (part) => {
-    part("hull", (s) => {
-      gear(s, { x0: -0.44, x1: 0.44, h: 0.185, z: 0.215, w: 0.11, n: 20, k: 5, r: 0.062, R: 0.066 });
-      skirts(s, -0.35, 0.35, 0.115, 0.08, 0.284, 2);
-      s.c(0.35).side([[0.47, 0.15], [0.3, 0.275], [-0.43, 0.275], [-0.47, 0.15]], -0.185, 0.185, { bev: 0.016 });
-      s.c(0.8).lid(0.24, 0.273, 0.08, 0.11, 0.024, 0.11, 0.008).c("glass").box(0.3, 0.262, 0.08, 0.02, 0.03, 0.08);
-      s.mir(() => s.eye(0.43, 0.23, 0.215, 0.024));
-      s.c("mil").lid(0.08, 0.206, 0.235, 0.26, 0.055, 0.075).lid(-0.22, 0.206, 0.235, 0.2, 0.045, 0.075);
-      s.c("olive").lid(0.14, 0.206, -0.235, 0.12, 0.07, 0.075).lid(0.0, 0.206, -0.235, 0.12, 0.07, 0.075);
-      s.pipe(-0.2, 0.228, -0.24, 0.2, 0.022).grille(-0.36, 0.279, 0, 0.1, 0.28, 3);
-      s.c("wood").box(-0.49, 0.19, 0, 0.03, 0.05, 0.4);
-    });
-    part("turret", { at: [-0.02, 0.275, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, ["pit", [0, 0.19], [0.012, 0.19], "mil", [0.012, 0.2], [0.035, 0.2]], 14, "y");
-      s.mir(() => {
-        const q = [[-0.17, 0.03], [0.13, 0.03], [0.2, 0.1], [0.12, 0.215], [-0.09, 0.2], [-0.2, 0.11]];
-        s.c(0.85).side(q, 0.17, 0.2, { bev: 0.009 }).c(0.1).box(-0.02, 0.09, 0.202, 0.13, 0.05, 0.012);
-      });
-      s.c(0.45).box(0.16, 0.035, 0, 0.02, 0.07, 0.33, { lean: [0.02, 0] });
-      // Lafette, Richtschütze, Munition
-      s.c("gun").box(0, 0.035, 0, 0.16, 0.05, 0.1).lathe(0.02, 0.14, -0.168, ["gun", [0, 0.036], [0.336, 0.036]], 8, "z");
-      s.bust(-0.12, 0.075, 0, 0.1).c("olive").lid(-0.1, 0.035, 0.115, 0.1, 0.08, 0.06).lid(-0.1, 0.035, -0.115, 0.1, 0.08, 0.06);
-      s.c("gun").box(-0.21, 0.03, 0, 0.03, 0.18, 0.03, { top: [0.7, 0.7] }).whip(-0.15, 0.1, 0.16, 0.3);
-    });
-    part("guns", { at: [0.02, 0.14, 0], par: 1, mv: "recoil", ax: [cos(0.7), sin(0.7), 0] }, (s) => {
-      s.turn("z", 0.7).mir(() => {
-        for (const z of [0.045, 0.118]) {
-          s.c("gun").box(-0.03, -0.028, z, 0.16, 0.056, 0.042);
-          s.lathe(0.04, 0, z, ["gun", [0, 0.022], [0.16, 0.02], "steel", [0.16, 0.013], [0.33, 0.012], "white", [0.33, 0.016],
-            [0.36, 0.016], "gun", [0.36, 0.014], [0.41, 0.025], "pit"], 7);
+    const hi = fein(),
+      z = 0.332,
+      w = 0.13;
+    const hull = part("hull", { mv: "hull" }, (s) => {
+      shade(s, -0.56, 0.47, 0, 0.21, z, w);
+      s.wedge([[0.44, 0.05, 0.255, 0.18], [-0.5, 0.05, 0.255, 0.12], [-0.575, 0.12, 0.255, 0.25], [-0.59, 0.238, 0.255, ""], [0.45, 0.238, 0.255, ""], [0.53, 0.185, 0.255, 0.3]], 0.12);
+      // Bug zwischen den Ketten, darüber der breite Oberbau
+      s.wedge([[0.53, 0.185, 0.255, ""], [0.45, 0.238, 0.255, ""], [0.26, 0.238, 0.255, ""], [0.24, 0.352, 0.255, 0.7]], 0.3);
+      s.wedge([[0.3, 0.238, 0.405, ""], [-0.59, 0.238, 0.405, 0.3], [-0.565, 0.33, 0.372, 0.6], [-0.5, 0.352, 0.36, 0.72], [0.235, 0.352, 0.36, 0.55]], 0.4);
+      fender(s, [[0.548, 0.118], [0.54, 0.165], [0.505, 0.205], [0.42, 0.232], [0.285, 0.238]], 0.255, 0.405, 0.34, 0.22);
+      // Schürzen: fünf dicke Platten je Seite, verschraubt; die letzte ist dünn und ausgeschnitten
+      s.both((e) => {
+        for (let i = 0; i < 5; i++) {
+          const x = 0.248 - i * 0.176,
+            a = i == 4 ? 0.135 : 0.092;
+          s.c([0.5, 0.42, 0.5, 0.42, "can"][i]).slab(x, a, e * 0.424, 0.166, 0.235 - a, i == 4 ? 0.014 : 0.026, "", [1, 0.8], [0, -e * 0.006]);
+          if (hi) for (const q of [-0.06, 0.06]) s.c("iron").rivets([x + q, 0.212, e * 0.4365], [x + q, 0.118, e * 0.4375], 1, 0.0062, [0, 0, e]);
         }
       });
+      // Räumschild: gewölbt, blanke Schneide, Warnstreifen an den Ecken
+      const B = [[0.592, 0.012], [0.572, 0.05], [0.565, 0.1], [0.574, 0.155], [0.595, 0.195]];
+      for (let i = 1; i < 5; i++) s.c(i == 1 ? "bright" : i == 4 ? "haz" : "iron").plate([[...B[i - 1], -0.4], [...B[i - 1], 0.4], [...B[i], 0.4], [...B[i], -0.4]], [1, i > 2 ? 0.4 : -0.2, 0]);
+      for (let i = 1; i < 5; i++) s.c(0.2).plate([[B[i - 1][0] - 0.016, B[i - 1][1], -0.4], [B[i - 1][0] - 0.016, B[i - 1][1], 0.4], [B[i][0] - 0.016, B[i][1], 0.4], [B[i][0] - 0.016, B[i][1], -0.4]], DIR["-x"]);
+      s.plate([[B[4][0], B[4][1], -0.4], [B[4][0], B[4][1], 0.4], [B[4][0] - 0.016, B[4][1], 0.4], [B[4][0] - 0.016, B[4][1], -0.4]], DIR.y);
+      s.both((e) => {
+        s.c("haz").side([...B.map(([x, y]) => [x + 0.002, y]), ...B.map(([x, y]) => [x - 0.05, y * 0.86 + 0.012]).reverse()], e > 0 ? 0.392 : -0.402, e > 0 ? 0.402 : -0.392);
+        s.c("iron").tube([[0.545, 0.08, e * 0.2], [0.4, 0.115, e * 0.243]], 0.017, hi ? 6 : 4).tube([[0.548, 0.152, e * 0.13], [0.49, 0.2, e * 0.13]], 0.011, 5);
+        if (hi) for (let i = 0; i < 4; i++) s.c("pit").plate([[0.5978, 0.194, e * (0.13 + i * 0.07)], [0.5978, 0.194, e * (0.155 + i * 0.07)], [0.5768, 0.1565, e * (0.135 + i * 0.07)], [0.5768, 0.1565, e * (0.11 + i * 0.07)]], [1, -0.5, 0]);
+      });
+      // Bugplatte: Reserveglieder in zwei Reihen, Licht, Fahrerluke mit Winkelspiegeln
+      const deck = (x, q, f) => s.on([x, 0.7, q], [0, -1, 0], f);
+      for (const q of [-0.13, 0.13]) deck(0.36, q, () => s.at([0, 0, 0], () => s.links(hi ? 5 : 3, 0.085, 0.036), PI / 2));
+      s.both((e) => s.at([0.43, 0.231, e * 0.335], () => s.beam(0.021, 0.45)));
+      s.at([0.155, 0.352, 0], () => s.port(0.048, 0.85, 6));
+      for (const q of [-0.045, 0, 0.045]) s.at([0.218, 0.352, q], () => s.scope(0.55, 0.024, 0.02), q * -8);
+      s.c(0.5).both((e) => s.coaming([[0.222, 0.352, e * 0.07], [0.2, 0.352, e * 0.34]], 0.018, 0.007));
+      // Seiten: Kisten vorn, dicke Auspuffrohre am Heck, Werkzeug
+      s.both((e) => s.at([0.12, 0.352, e * 0.31], () => s.chest(0.13, 0.034, 0.075, 0.6), e > 0 ? 0 : PI));
+      s.at([-0.32, 0.352, 0.325], () => s.spade(0.2)).at([-0.32, 0.352, -0.32], () => s.axe(0.16));
+      // Schleppseil und Haltegriffe an den Flanken
+      s.both((e) => {
+        s.rope([[0.235, 0.268, e * 0.402], [0.12, 0.302, e * 0.393], [-0.1, 0.306, e * 0.391], [-0.32, 0.302, e * 0.393], [-0.46, 0.27, e * 0.401]], 0.0065);
+        for (const x of [0.06, -0.24]) s.c("iron").slab(x, 0.293, e * 0.392, 0.012, 0.024, 0.02, "");
+      });
+      s.at([-0.445, 0.352, 0], () => s.louvre(0.14, 0.36, hi ? 7 : 4, 0.62));
+      s.at([-0.565, 0.255, 0.115], () => s.keg(0.2, 0.05, "can")).at([-0.565, 0.255, -0.115], () => s.bale(0.2, 0.046, "z", "tarp2", 6));
+      s.both((e) => s.lathe(-0.53, 0.3, e * 0.31, ["hot", [0, 0.036], [0.1, 0.036], [0.112, 0.029], [0.112, 0.023], "pit", [0.09, 0.02], [0.09, 0]], N(8), "y"));
+      s.c(0.55).both((e) => s.weld([[0.235, 0.3515, e * 0.36], [-0.5, 0.3515, e * 0.36]], 0.005, [0, 0.8, e * 0.6]).weld([[0.24, 0.3515, e * 0.255], [0.45, 0.2375, e * 0.255]], 0.005, [0.5, 0.8, 0]));
     });
-    radar(part, -0.21, 0.235, 0, 0.22, 0.095, 1, 1.6);
-    return { muz: [0.045, 0.118, -0.045, -0.118].map((z) => [2, 0.45 * cos(0.7), 0.45 * sin(0.7), z]) };
+    running(part, { z, w, roads: [-0.4, -0.253, -0.106, 0.041, 0.188, 0.335], r: 0.068, drive: [-0.508, 0.135, 0.056], idle: [0.462, 0.13, 0.054], n: 46, dip: 0.02, cog: "wheel",
+      road: (s) => s.disk(0.068, "wheel", { k: 0, holes: 0, w: 0.09, n: 8, rub: 0.14 }), wheel: (s) => s.disk(0.054, "wheel", { k: 0, w: 0.08, n: 7, rub: 0.06 }) });
+    const tur = part("turret", { at: [-0.075, 0.354, 0], par: hull, mv: "aim" }, (s) => {
+      const top = (x, q, f, y) => s.on([x, 0.6, q], [0, -1, 0], f);
+      s.lathe(0, 0, 0, [0.25, [0, 0.215], [0.012, 0.212]], N(12), "y", { open: 1 });
+      // Keilförmige Front, breite Flanken, Heck mit Gegengewicht
+      s.c(0.62).ext([[0.265, 0.1], [0.18, 0.205], [-0.1, 0.235], [-0.31, 0.19], [-0.31, -0.19], [-0.1, -0.235], [0.18, -0.205], [0.265, -0.1]], 0.012, 0.155, { top: [0.86, 0.78] });
+      // Vorgesetzte Panzerplatten mit Luftspalt
+      s.both((e) => {
+        for (const [a, b, c, d] of [[0.262, 0.118, 0.19, 0.206], [0.162, 0.218, 0.03, 0.234], [0.012, 0.236, -0.092, 0.25]]) {
+          const u = unitv([d - b, 0, a - c]),
+            P = (x, q, y, o) => [x * (1 - y * 0.45) + u[0] * o, 0.026 + y, e * (q * (1 - y * 1.1) + u[2] * o)];
+          s.c(0.5).shell([[P(a, b, 0, 0.012), P(c, d, 0, 0.012), P(c, d, 0.095, 0.012), P(a, b, 0.095, 0.012)], [P(a, b, 0, 0.036), P(c, d, 0, 0.036), P(c, d, 0.095, 0.03), P(a, b, 0.095, 0.03)]], { cap: [0, 1] });
+        }
+      });
+      s.digits(505, -0.19, 0.082, 1, 0.056).digits(505, -0.19, 0.082, -1, 0.056);
+      // Kommandantenkuppel, Luke mit schwerem MG, Rundblickfernrohr, Lüfter
+      top(-0.09, 0.085, () => s.cupola(0.066, 0.036, 0.72, hi ? 7 : 4).at([0, 0.035, 0], () => s.port(0.046, 0.95, 6)));
+      top(-0.1, -0.085, () => s.port(0.048, 0.92, 6));
+      top(-0.015, -0.09, () => s.lathe(0, 0, 0, ["iron", [0, 0.018], [0.014, 0.01], [0.034, 0.009]], 6, "y", { open: 1 }).at([0, 0.032, 0], () => s.gun50(1.15)));
+      top(0.09, 0.085, () => s.c(0.55).slab(0, 0, 0, 0.042, 0.04, 0.046, "b", [0.8, 0.86]).c("opt").plate([[0.0205, 0.012, -0.015], [0.0205, 0.012, 0.015], [0.0182, 0.031, 0.015], [0.0182, 0.031, -0.015]], DIR.x));
+      top(0.075, -0.02, () => s.lathe(0, 0, 0, [0.5, [0, 0.036], [0.012, 0.035], [0.022, 0.026], [0.027, 0]], N(8), "y"));
+      s.c(0.7).weld([[0.21, 0.1565, -0.075], [0.15, 0.1565, -0.155], [-0.085, 0.1565, -0.18]], 0.0045).weld([[0.21, 0.1565, 0.075], [0.15, 0.1565, 0.155], [-0.085, 0.1565, 0.18]], 0.0045);
+      // Nebelwerfer, Heckkorb mit Gepäck, zwei Antennenfüße
+      s.both((e) => s.push().size(1, 1, e).at([-0.215, 0.115, 0.196], () => s.smoke(3, 0.0125)).pop());
+      s.c("iron").slab(-0.352, 0.03, 0, 0.09, 0.006, 0.34).tube([[-0.31, 0.092, -0.165], [-0.395, 0.092, -0.165], [-0.395, 0.092, 0.165], [-0.31, 0.092, 0.165]], 0.0045, 4);
+      for (const q of hi ? [-0.165, -0.083, 0, 0.083, 0.165] : [-0.165, 0.165]) s.bar([-0.395, 0.034, q], [-0.395, 0.092, q], 0.0035, 3);
+      s.at([-0.35, 0.036, 0.07], () => s.bale(0.18, 0.034)).at([-0.352, 0.036, -0.055], () => s.can(0.5)).at([-0.352, 0.036, -0.093], () => s.can());
+      s.c("can").slab(-0.352, 0.036, -0.14, 0.07, 0.05, 0.045, "b");
+      top(-0.245, 0.115, () => s.mount(0.5));
+    });
+    part("whip", { at: [-0.245, 0.17, 0.115], par: tur, mv: "whip" }, (s) => s.whip(0, 0, 0, 0.32, 0));
+    const gun = part("guns", { at: [0.25, 0.082, 0], par: tur, mv: "recoil" }, (s) => {
+      // Gemeinsame Blende, zwei schwere Rohre
+      s.shell([[-0.05, 0.05, 0.125], [0.025, 0.052, 0.122], [0.055, 0.034, 0.1]].map(([x, h, q]) => [[x, -h, -q], [x, -h, q], [x, h * 0.4, q * 1.04], [x, h, q * 0.86], [x, h, -q * 0.86], [x, h * 0.4, -q * 1.04]]), { cap: [0, 1], paint: () => 0.5 });
+      s.both((e) => s.lathe(0, 0, e * 0.062, ["tarp2", [0.04, 0.043], [0.058, 0.044], [0.066, 0.037], [0.082, 0.037], 0.6, [0.086, 0.0285], [0.2, 0.0265], 0.45, [0.206, 0.034], [0.262, 0.034], [0.27, 0.0255], 0.6, [0.352, 0.0245], "white", [0.366, 0.0245], "iron", [0.38, 0.0245],
+        [0.384, 0.038], [0.448, 0.036], [0.452, 0.019], "pit", [0.41, 0.017], [0.41, 0]], N(8), "x", { open: 1 }));
+      if (hi) s.both((e) => s.both((k) => { for (const x of [0.4, 0.428]) s.c("pit").slab(x, -0.012, e * 0.062 + k * 0.0375, 0.012, 0.024, 0.002, ""); }));
+    });
+    return { muz: [[gun, 0.45, 0, 0.062], [gun, 0.45, 0, -0.062]] };
   };
 
+  // Panzerjäger: kein Turm, flacher Keil mit sehr langem Rohr, Tarnnetz über der Flanke
+  M.J = (part) => {
+    const hi = fein(),
+      z = 0.238,
+      w = 0.1;
+    const hull = part("hull", { mv: "hull" }, (s) => {
+      shade(s, -0.57, 0.35, 0, 0.18, z, w);
+      s.wedge([[0.3, 0.05, 0.18, 0.2], [-0.47, 0.05, 0.18, 0.15], [-0.565, 0.11, 0.18, 0.3], [-0.58, 0.205, 0.18, ""], [0.32, 0.205, 0.18, 0.55], [0.39, 0.155, 0.18, 0.28]], 0.14);
+      // Kasematte mit schrägen Wänden, dahinter das Motordeck
+      s.c(0.62).slab(-0.055, 0.205, 0, 0.69, 0.168, 0.57, "b", [0.55, 0.59], [-0.065, 0]);
+      s.wedge([[-0.36, 0.205, 0.285, ""], [-0.605, 0.205, 0.285, 0.3], [-0.588, 0.262, 0.25, 0.62], [-0.36, 0.262, 0.25, ""]], 0.42);
+      fender(s, [[0.398, 0.115], [0.39, 0.158], [0.352, 0.192], [0.29, 0.206], [-0.58, 0.206], [-0.612, 0.17]], 0.18, 0.3, 0.36, 0.24);
+      const roof = (x, q, f) => s.on([x, 0.7, q], [0, -1, 0], f);
+      // Schürzen an einer Schiene, eine verbeult, eine ersetzt
+      s.both((e) => {
+        s.c("iron").tube([[0.25, 0.194, e * 0.312], [-0.54, 0.194, e * 0.312]], 0.0045, 3);
+        for (let i = 0; i < 5; i++) {
+          if (e > 0 && i == 3) continue;
+          const x = 0.17 - i * 0.157,
+            t = [0.006, -0.012, 0.004, 0.02, -0.006][i] * e;
+          s.c([0.5, 0.4, "can", 0.45, 0.5][(i + (e > 0 ? 0 : 2)) % 5]).slab(x, 0.082, e * (0.316 + abs(t)), 0.15, 0.112, 0.007, "", [1, 1], [0, -t]);
+        }
+      });
+      // Bug: Reserveglieder, Haken, Licht, Optik des Fahrers
+      s.at([0.352, 0.183, 0], () => s.push().turn("z", -0.62).at([0, 0, 0], () => s.links(hi ? 5 : 3, 0.07, 0.036), PI / 2).pop());
+      for (const q of [-0.13, 0.13]) s.on([0.7, 0.13, q], [-1, 0, 0], () => s.shackle(1), DIR.y);
+      s.at([0.345, 0.195, -0.24], () => s.beam(0.021, 0.45, 1));
+      s.on([0.5, 0.29, -0.13], [-1, 0, 0], () => s.c(0.45).slab(0, 0, 0, 0.018, 0.016, 0.062, "b", [0.6, 0.9]).c("opt").slab(0.0095, 0.002, 0, 0.002, 0.009, 0.046, ""));
+      s.on([0.5, 0.275, 0.17], [-1, 0, 0], () => s.lathe(0, 0, 0, [0.5, [0, 0.027], [0.008, 0.025], [0.016, 0.014]], N(7), "y").c("gun").tube([[0, 0.01, 0], [0.018, 0.06, 0]], 0.0052, 5));
+      // Dach: Kuppel, offene Luke mit Scherenfernrohr, MG mit Schild, Lüfter
+      roof(-0.22, 0.07, () => s.cupola(0.054, 0.024, 0.8, hi ? 6 : 4).at([0, 0.0235, 0], () => s.port(0.038, 0.98)));
+      roof(-0.13, -0.075, () => {
+        s.lathe(0, 0, 0, [0.6, [0, 0.05], [0.012, 0.047], [0.012, 0.037], "pit", [0.003, 0.037], [0.003, 0]], N(9), "y");
+        s.pose([-0.052, 0.022, 0], [0.2, 0.98, 0], [-0.98, 0.2, 0], () => s.lathe(0, 0, 0, [0.85, [0, 0.04], [0.006, 0.038], [0.01, 0]], N(9), "y"));
+        s.c("gun").both((e) => s.tube([[0.008, -0.01, e * 0.006], [0.01, 0.034, e * 0.016], [0.012, 0.092, e * 0.022]], 0.0062, 5).slab(0.017, 0.084, e * 0.022, 0.016, 0.014, 0.014, "").c("opt").slab(0.0258, 0.0865, e * 0.022, 0.002, 0.009, 0.0095, "").c("gun"));
+        s.slab(0.008, 0.024, 0, 0.012, 0.01, 0.034, "");
+      });
+      roof(-0.262, -0.075, () => s.gun50(0.95));
+      roof(-0.04, 0.05, () => s.lathe(0, 0, 0, [0.7, [0, 0.03], [0.01, 0.028], [0.019, 0]], N(7), "y"));
+      roof(-0.02, -0.05, () => s.scope(0.6, 0.026, 0.02));
+      s.c(0.75).both((e) => s.weld([[0.066, 0.373, e * 0.166], [-0.308, 0.373, e * 0.166]], 0.0045, [0, 0.7, e * 0.6]));
+      // Motordeck: Gitter, Kisten, Laufrolle als Ersatz, Balken, Auspuff
+      s.at([-0.485, 0.262, 0], () => s.louvre(0.15, 0.26, hi ? 7 : 4, 0.6));
+      s.pose([-0.372, 0.31, 0.125], [0, 1, 0], [-1, 0, 0], () => s.lathe(0, 0, 0, ["tyre", [0, 0.058], [0.022, 0.056], [0.023, 0.049], "wheel", [0.012, 0.042], [0.012, 0.02], [0.024, 0.016]], N(9), "y"));
+      s.at([-0.41, 0.262, -0.06], () => s.chest(0.08, 0.05, 0.13, "can"), PI);
+      s.at([-0.54, 0.206, 0.265], () => s.muffler(0.13, 0.022));
+      s.at([-0.609, 0.15, -0.01], () => s.log(0.4, 0.022)).c("iron").both((e) => s.slab(-0.6, 0.144, e * 0.12, 0.054, 0.006, 0.01, "").slab(-0.609, 0.148, e * 0.12, 0.05, 0.05, 0.008, "br"));
+      // Links: Werkzeug und Kanister auf der Abdeckung
+      s.at([-0.5, 0.206, -0.268], () => s.can()).at([-0.46, 0.206, -0.268], () => s.can(0.5));
+      s.pose([0.0, 0.29, -0.226], [1, 0, 0], unitv([0, 0.575, -0.818]), () => s.at([0.07, 0.002, 0.024], () => s.spade(0.2)).at([0.05, 0.002, -0.014], () => s.axe(0.16)));
+      s.digits(71, -0.2, 0.31, -1, 0.062);
+      // Tarnnetz: vom Dach über die rechte Schräge
+      s.netting((u, v) => {
+        const a = Math.min(1, v / 0.32),
+          b = Math.max(0, (v - 0.32) / 0.68),
+          wob = sin(u * 9) * 0.006 * b;
+        return [mix(0.06, -0.3, u) + (0.5 - u) * 0.16 * b + sin(v * 7) * 0.008, 0.38 - b * 0.142 + wob, mix(0.095, 0.176, a) + b * 0.1 + (b > 0.9 ? 0.012 : 0) + wob];
+      }, hi ? 10 : 7, hi ? 6 : 4, 110);
+    });
+    running(part, { z, w, roads: [-0.432, -0.286, -0.14, 0.006, 0.152], r: 0.067, drive: [-0.522, 0.122, 0.048], idle: [0.288, 0.118, 0.05], n: 46, dip: 0.022, cog: "wheel",
+      road: (s) => s.disk(0.067, "wheel", { k: 0, holes: 6, w: 0.06, n: 9 }), wheel: (s) => s.disk(0.05, "wheel", { k: 5, w: 0.05, n: 7, rub: 0.06 }) });
+    const gun = part("gun", { at: [0.126, 0.282, 0], par: hull, mv: "recoil" }, (s) => {
+      // Gussblende, langes Rohr mit Abschussringen, Tarnstreifen, Doppelkammerbremse
+      s.lathe(0, 0, 0, [0.5, [-0.05, 0.074], [0.0, 0.082], [0.035, 0.074], [0.066, 0.05], [0.09, 0.0385], [0.112, 0.036]], N(10), "x", { open: 1 });
+      s.lathe(0, 0, 0, [0.62, [0.108, 0.026], [0.245, 0.0235], 0.5, [0.25, 0.0195], [0.35, 0.0182], "white", [0.352, 0.0185], [0.36, 0.0185], 0.5, [0.36, 0.018], [0.368, 0.018], "white", [0.368, 0.0184], [0.376, 0.0184], 0.5, [0.376, 0.0178],
+        [0.428, 0.0174], "iron", [0.429, 0.019], [0.435, 0.03], [0.444, 0.03], [0.449, 0.02], [0.46, 0.02], [0.465, 0.031], [0.482, 0.0315], [0.487, 0.026], [0.487, 0.013], "pit", [0.45, 0.012], [0.45, 0]], N(8), "x", { open: 1 });
+      s.netting((u, v) => [0.125 + u * 0.115, cos(v * 5 + 0.6) * 0.031 - u * 0.002, sin(v * 5 + 0.6) * 0.031], hi ? 4 : 3, hi ? 7 : 5, 34);
+    });
+    return { muz: [[gun, 0.487, 0, 0]] };
+  };
   // Artillerie: lange, steile Haubitze auf offener Plattform, Erdsporn am Heck
   M.A = (part) => {
-    part("hull", (s) => {
-      gear(s, { x0: -0.5, x1: 0.4, h: 0.185, z: 0.22, w: 0.12, k: 6, r: 0.058, R: 0.068, f: 0.2 });
-      s.c(0.4).side([[0.44, 0.14], [0.32, 0.29], [0.06, 0.31], [0.02, 0.205], [-0.49, 0.205], [-0.52, 0.14]], -0.19, 0.19,
-        { bev: 0.014 });
-      s.c("mil").dec(-0.23, 0.208, 0, 0.5, 0.35).c("wood").rep(6, (i) => s.dec(-0.44 + i * 0.083, 0.211, 0, 0.066, 0.33));
-      s.mir(() => {
-        s.c(0.8).box(-0.24, 0.2, 0.225, 0.5, 0.1, 0.016, { lean: [0, 0.03] }).c("pit").dec(-0.24, 0.252, 0.251, 0.14, 0.02, "z");
-        s.eye(0.41, 0.23, 0.215, 0.024);
+    const hi = fein(),
+      z = 0.222,
+      w = 0.098,
+      tilt = 0.5;
+    let seat;
+    const hull = part("hull", { mv: "hull" }, (s) => {
+      shade(s, -0.5, 0.42, 0, 0.17, z, w);
+      s.wedge([[0.37, 0.05, 0.168, 0.2], [-0.42, 0.05, 0.168, 0.15], [-0.5, 0.1, 0.168, 0.3], [-0.505, 0.19, 0.168, ""], [0.39, 0.19, 0.168, 0.55], [0.445, 0.145, 0.168, 0.28]], 0.14);
+      // Vorbau mit Fahrer und Motor, dahinter die Plattform mit Bohlen
+      s.wedge([[0.39, 0.19, 0.168, ""], [0.02, 0.19, 0.168, 0.4], [0.035, 0.302, 0.156, 0.78], [0.27, 0.29, 0.156, 0.62]], 0.45);
+      fender(s, [[0.456, 0.122], [0.445, 0.162], [0.405, 0.192], [-0.47, 0.198], [-0.508, 0.18], [-0.52, 0.142]], 0.168, 0.274, 0.36, 0.24);
+      s.c(0.25).slab(-0.24, 0.188, 0, 0.52, 0.01, 0.336, "b");
+      s.c("ash").rep(hi ? 9 : 6, (i) => s.slab(-0.465 + i * (hi ? 0.0535 : 0.0855), 0.198, 0, hi ? 0.049 : 0.08, 0.008, 0.33, "b"));
+      const top = (x, q, f) => s.on([x, 0.6, q], [0, -1, 0], f);
+      // Fahrer schaut heraus, Deckel nach vorn geklappt; Gitter, Klappe, Werkzeug
+      top(0.13, 0.085, () => {
+        s.lathe(0, 0, 0, [0.6, [0, 0.052], [0.012, 0.049], [0.012, 0.04], "pit", [0.003, 0.04], [0.003, 0]], N(8), "y");
+        s.at([-0.004, 0.0, 0], () => (seat = s.spot()));
+        s.pose([-0.05, 0.028, 0], [0.25, 0.968, 0], [-0.968, 0.25, 0], () => s.lathe(0, 0, 0, [0.9, [0, 0.042], [0.006, 0.04], [0.01, 0]], N(8), "y"));
       });
-      s.hatch(0.14, 0.305, 0.095, 0.05, 0.9).c("glass").box(0.205, 0.297, 0.095, 0.02, 0.03, 0.08)
-        .grille(0.16, 0.311, -0.085, 0.16, 0.13, 5);
-      s.c("mil").lid(0.2, 0.203, -0.24, 0.24, 0.05, 0.07).pipe(0.08, 0.235, -0.24, 0.16, 0.02);
-      s.c("wood").box(0.17, 0.207, 0.24, 0.26, 0.014, 0.02).c("gun").box(0.03, 0.205, 0.24, 0.05, 0.012, 0.055);
-      // Erdsporn
-      s.mir(() => s.c("gun").side([[-0.49, 0.14], [-0.51, 0.19], [-0.61, 0.09], [-0.6, 0.05]], 0.13, 0.155));
-      s.c("gun").side([[-0.6, 0.1], [-0.575, 0.1], [-0.59, 0.03], [-0.625, 0], [-0.64, 0.01], [-0.61, 0.04]], -0.22, 0.22);
-      // Bereitgestellte Munition
-      s.rep(3, (i) => s.lathe(-0.45 + i * 0.055, 0.21, -0.155,
-        ["brass", [0, 0.021], [0.075, 0.021], "olive", [0.08, 0.018], [0.11, 0.013], [0.13, 0]], 7, "y"));
-      s.c("olive").lid(-0.43, 0.21, 0.15, 0.13, 0.06, 0.07);
-    });
-    part("mount", { at: [-0.2, 0.21, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, ["gun", [0, 0.12], [0.025, 0.12]], 12, "y");
-      s.mir(() => {
-        s.c(0.5).side([[-0.1, 0.02], [0.1, 0.02], [0.07, 0.2], [-0.02, 0.22], [-0.07, 0.17]], 0.056, 0.08, { bev: 0.006 });
-        // zweiteiliger Schild
-        s.c(0.95).side([[0.09, 0.02], [0.105, 0.02], [0.08, 0.3], [0.065, 0.3]], 0.062, 0.19).c(0.2)
-          .dec(0.0985, 0.15, 0.13, 0.05, 0.03, "x");
+      for (const q of [0.05, 0.085, 0.12]) top(0.21, q, () => s.scope(0.5, 0.02, 0.016));
+      top(0.15, -0.075, () => s.louvre(0.15, 0.13, hi ? 6 : 4, 0.68));
+      s.at([0.335, 0.243, 0.0], () => s.push().turn("z", -0.695).at([0, 0, 0], () => s.links(hi ? 5 : 3, 0.07, 0.036), PI / 2).pop());
+      s.both((e) => {
+        s.at([0.415, 0.19, e * 0.222], () => s.beam(0.021, 0.5));
+        s.on([0.8, 0.165, e * 0.11], [-1, 0, 0], () => s.shackle(1), DIR.y);
+        s.c("#a5342a").slab(-0.512, 0.166, e * 0.24, 0.012, 0.016, 0.026, "f");
+        // Niedrige Klappwände an der Plattform mit Griffen und Scharnieren
+        s.c(0.72).slab(-0.235, 0.2, e * 0.262, 0.44, 0.078, 0.01, "", [0.97, 1], [0, e * 0.014]);
+        if (hi) for (const x of [-0.4, -0.235, -0.07]) s.c("iron").slab(x, 0.198, e * 0.269, 0.034, 0.018, 0.008, "").c(0.55).slab(x + 0.08, 0.202, e * 0.27, 0.01, 0.07, 0.006, "i", [1, 1], [0, e * 0.012]);
       });
-      s.lathe(0, 0.165, -0.1, ["gun", [0, 0.034], [0.2, 0.034]], 8, "z", { both: 1 });
-      s.lathe(-0.02, 0.1, 0.09, ["steel", [0, 0.03], [0.012, 0.03]], 9, "z");
+      s.at([0.29, 0.19, -0.222], () => s.chest(0.13, 0.044, 0.08, 0.6), PI).at([0.16, 0.19, -0.224], () => s.muffler(0.12, 0.022));
+      s.at([0.27, 0.19, 0.24], () => s.spade(0.18)).at([0.1, 0.194, 0.222], () => s.chest(0.12, 0.05, 0.078, "can"));
+      s.digits(64, -0.237, 0.241, 1, 0.044).digits(64, -0.237, 0.241, -1, 0.044);
+      // Erdsporn: zwei Arme, Schaufel mit Zähnen, Zylinder
+      s.both((e) => {
+        s.c("iron").side([[-0.485, 0.115], [-0.49, 0.17], [-0.545, 0.15], [-0.612, 0.09], [-0.6, 0.05]], e > 0 ? 0.118 : -0.138, e > 0 ? 0.138 : -0.118);
+        s.c(0.45).tube([[-0.505, 0.178, e * 0.07], [-0.56, 0.128, e * 0.07]], 0.012, 5).c("bright").tube([[-0.56, 0.128, e * 0.07], [-0.598, 0.094, e * 0.07]], 0.007, 5);
+      });
+      const D = [[-0.592, 0.118], [-0.606, 0.08], [-0.612, 0.045], [-0.6, 0.018]];
+      for (let i = 1; i < 4; i++) s.c([0, 0.6, 0.45, "bright"][i]).shell([-0.21, 0.21].map((q) => [[...D[i - 1], q], [...D[i], q], [D[i][0] - 0.014, D[i][1], q], [D[i - 1][0] - 0.014, D[i - 1][1], q]]), { paint: () => [0, "haz", 0.45, "bright"][i] });
+      // Bereitgestellte Munition links, Kartuschen und Kiste rechts
+      s.c(0.4).slab(-0.44, 0.206, -0.19, 0.12, 0.03, 0.07, "b");
+      for (const [x, q] of [[-0.475, -0.175], [-0.44, -0.175], [-0.405, -0.175], [-0.457, -0.205], [-0.422, -0.205]].slice(0, hi ? 5 : 2)) s.lathe(x, 0.208, q, ["brass", [0, 0.0155], [0.055, 0.0155], "olive", [0.057, 0.0145], [0.085, 0.0135], [0.108, 0.006], [0.114, 0]], hi ? 8 : 5, "y");
+      s.at([-0.05, 0.206, 0.2], () => s.chest(0.12, 0.05, 0.07, "ash"));
+      if (hi) for (const x of [-0.42]) s.lathe(x, 0.228, 0.205, ["can", [-0.04, 0.019], [0.03, 0.019], "brass", [0.032, 0.0175], [0.04, 0.0175]], hi ? 8 : 5, "z", { both: 1 });
+      top(0.07, -0.13, () => s.mount(0.5));
     });
-    part("gun", { at: [0, 0.165, 0], par: 1, mv: "recoil", ax: [cos(0.5), sin(0.5), 0] }, (s) => {
-      s.turn("z", 0.5);
-      s.c("gun").box(-0.13, -0.042, 0, 0.12, 0.084, 0.084, { bev: 0.012 }).c("mil")
-        .box(0.06, -0.072, 0, 0.3, 0.036, 0.06, { bev: 0.008 });
-      s.lathe(0.0, 0.05, 0, ["mil", [-0.1, 0.02], [0.26, 0.02], "steel", [0.26, 0.012], [0.3, 0.012]], 7, "x", { both: 1 });
-      s.lathe(-0.07, 0, 0, ["gun", [0, 0.045], [0.28, 0.042], [0.29, 0.034], [0.5, 0.031], "white", [0.5, 0.039], [0.55, 0.039],
-        "gun", [0.55, 0.03], [0.7, 0.028], [0.7, 0.05], [0.74, 0.05], [0.74, 0.034], [0.755, 0.034], [0.755, 0.05],
-        [0.79, 0.05], "pit"], 10);
+    part("crew", { par: hull, live: 1 }, (s) => {
+      s.at(seat, () => crew(s, { look: -0.15 }));
+      // Ladeschütze steht bereit, eine Granate im Arm
+      s.at([-0.37, 0.206, 0.09], () => {
+        s.both((e) => s.limb(["trouser", [0, 0.125, e * 0.017, 0.019], [0.006, 0.066, e * 0.02, 0.0145], "boot", [0, 0.042, e * 0.021, 0.013], [0, 0.004, e * 0.022, 0.0115], [0.02, 0.004, e * 0.024, 0.009]], 5));
+        s.at([0, 0.142, 0], () => crew(s, { hat: "helm", v: 0.92, coat: 0.55, lite: 1, hands: [[0.042, 0.0, -0.024], [0.042, 0.006, 0.03]] }));
+        s.push().move(0.05, 0.142, -0.05).turn("y", 0.35).lathe(0, 0, 0, ["brass", [-0.02, 0.0135], [0.045, 0.0135], "olive", [0.048, 0.0135], [0.075, 0.011], [0.1, 0]], hi ? 8 : 5, "z", { both: 1 }).pop();
+      }, -0.5);
     });
-    return { muz: [[2, 0.72 * cos(0.5), 0.72 * sin(0.5), 0]] };
+    running(part, { z, w, roads: [-0.35, -0.208, -0.066, 0.076, 0.218], r: 0.064, drive: [0.378, 0.124, 0.048], idle: [-0.446, 0.112, 0.048], n: 46, dip: 0.022, cog: "wheel",
+      road: (s) => s.disk(0.064, "wheel", { k: 0, holes: hi ? 5 : 0, w: 0.06, n: 8 }), wheel: (s) => s.disk(0.048, "wheel", { k: 0, holes: 5, w: 0.05, n: 7, rub: 0.07 }) });
+    const tur = part("mount", { at: [-0.2, 0.206, 0], par: hull, mv: "aim" }, (s) => {
+      s.lathe(0, 0, 0, ["iron", [0, 0.128], [0.012, 0.126], 0.4, [0.016, 0.114], [0.026, 0.11]], N(11), "y");
+      // Wangen der Lafette, Schild aus vier Platten mit Sehklappe und Streben
+      s.both((e) => {
+        s.c(0.55).side([[-0.1, 0.024], [0.1, 0.024], [0.07, 0.19], [0.0, 0.215], [-0.06, 0.18]], e > 0 ? 0.056 : -0.076, e > 0 ? 0.076 : -0.056);
+        s.lathe(0, 0.165, e * 0.078, ["iron", [0, 0.032], [e * 0.012, 0.029]], N(7), "z");
+        const P = (x, y, q, d) => [x - d - (y - 0.02) * 0.12, y, e * q];
+        for (const [a, b, h, x0, x1] of [[0.05, 0.135, 0.3, 0.118, 0.112], [0.137, 0.215, 0.272, 0.112, 0.078]]) s.c(0.78).shell([0, 0.009].map((d) => [P(x0, 0.03, a, d), P(x1, 0.03, b, d), P(x1, b > 0.2 ? h - 0.05 : h - 0.018, b, d), P(x0, h, a, d)]), { paint: (i) => (i < 0 ? 0.85 : 0.5) });
+        s.c(0.42).slab(0.106, 0.15, e * 0.1, 0.012, 0.034, 0.05, "", [1, 1], [-0.004, 0]).c("pit").slab(0.112, 0.16, e * 0.1, 0.004, 0.008, 0.036, "");
+        s.c("iron").tube([[0.092, 0.2, e * 0.17], [-0.01, 0.06, e * 0.08]], 0.005, 4);
+        if (hi) s.lathe(-0.035, 0.1, e * 0.082, ["iron", [0, 0.026], [e * 0.006, 0.026], [e * 0.006, 0.019], [0, 0.019]], N(7), "z", { open: 1 }).c("iron").bar([-0.035, 0.1, e * 0.066], [-0.035, 0.1, e * 0.088], 0.005, 4);
+      });
+      // Richtschütze auf seinem Sitz, Rundblickfernrohr
+      s.c("iron").tube([[-0.05, 0.02, -0.12], [-0.06, 0.05, -0.12]], 0.007, 4).c("leather").slab(-0.062, 0.05, -0.12, 0.05, 0.01, 0.05, "");
+      s.c("iron").bar([0.02, 0.16, -0.082], [0.02, 0.215, -0.082], 0.006, 5).c("gun").slab(0.024, 0.21, -0.082, 0.026, 0.018, 0.018, "").c("opt").slab(0.0375, 0.213, -0.082, 0.002, 0.012, 0.012, "");
+    });
+    part("gunner", { par: tur, live: 1 }, (s) => {
+      s.at([-0.062, 0.092, -0.12], () => crew(s, { hat: "helm", v: 0.92, coat: 0.55, lite: 1, hands: [[0.042, 0.004, -0.02], [0.038, 0.008, 0.03]] }));
+      s.both((e) => s.limb(["trouser", [-0.05, 0.07, -0.12 + e * 0.016, 0.017], [-0.002, 0.066, -0.12 + e * 0.02, 0.0135], "boot", [0.0, 0.03, -0.12 + e * 0.02, 0.012], [0.004, 0.018, -0.12 + e * 0.02, 0.01]], 5));
+    });
+    const gun = part("gun", { at: [0, 0.165, 0], par: tur, mv: "recoil", ax: [cos(tilt), sin(tilt), 0], sp: 0.065, elev: [tilt, 1, tilt] }, (s) => {
+      s.turn("z", tilt);
+      // Verschluss mit Keil und Ladeschale, Wiege, zwei Bremszylinder
+      s.c("gun").slab(-0.09, -0.044, 0, 0.13, 0.088, 0.088, "", [0.94, 0.9]).c("iron").slab(-0.157, -0.03, 0, 0.01, 0.06, 0.064, "f").c("pit").plate(ring("x", 0, 0, 0, 0.022, -0.1625, hi ? 9 : 6), DIR["-x"]);
+      s.c("iron").tube([[-0.13, 0.03, 0.048], [-0.15, 0.03, 0.07], [-0.19, 0.012, 0.07]], 0.005, 4);
+      s.c(0.5).slab(0.09, -0.078, 0, 0.32, 0.034, 0.062, "", [0.98, 0.9]);
+      for (const [y, r, l] of [[0.054, 0.02, 0.27], [-0.05, 0.016, 0.31]]) s.lathe(0, y, 0, [0.62, [-0.1, r * 0.8], [-0.095, r], [l - 0.02, r], "iron", [l - 0.018, r * 1.12], [l, r * 1.12], "bright", [l, r * 0.55], [l + 0.045, r * 0.55]], N(6), "x", { both: 1 });
+      // Rohr in Stufen, weißer Ring, Mündungsbremse mit drei Kammern
+      s.lathe(-0.07, 0, 0, [0.62, [0, 0.046], [0.27, 0.0435], [0.285, 0.036], 0.5, [0.29, 0.0335], [0.48, 0.0305], "white", [0.482, 0.031], [0.52, 0.0305], 0.5, [0.522, 0.0298], [0.7, 0.0275],
+        "iron", [0.704, 0.044], [0.732, 0.047], [0.736, 0.031], [0.75, 0.031], [0.754, 0.047], [0.78, 0.049], [0.784, 0.031], [0.794, 0.031], [0.798, 0.045], [0.812, 0.044], [0.812, 0.023], "pit", [0.77, 0.021], [0.77, 0]], N(9), "x", { open: 1 });
+      s.c("tarp2").slab(0.215, 0.032, 0, 0.02, 0.012, 0.05, "").c("iron").slab(0.215, -0.05, 0, 0.022, 0.09, 0.012, "t");
+    });
+    part("whip", { at: [0.07, 0.302, -0.13], par: hull, mv: "whip" }, (s) => s.whip(0, 0, 0, 0.26, 0));
+    return { muz: [[gun, 0.74 * cos(tilt), 0.74 * sin(tilt), 0]] };
   };
 
   // Brückenleger: gefaltete Scherenbrücke, von oben eine breite Leiter
   M.B = (part) => {
-    part("hull", (s) => {
-      gear(s, { x0: -0.48, x1: 0.46, h: 0.195, z: 0.225, w: 0.13, k: 6, r: 0.06 });
-      s.c(0.4).side([[0.49, 0.16], [0.32, 0.275], [-0.45, 0.265], [-0.5, 0.16]], -0.2, 0.2, { bev: 0.016 });
-      s.mir(() => s.eye(0.46, 0.245, 0.24, 0.024));
-      s.lathe(0.18, 0.262, 0, [0.7, [0, 0.09], [0.05, 0.085]], 12, "y").hatch(0.18, 0.31, 0, 0.065, 1);
-      s.c("glass").rep(3, (i) => s.box(0.18 + cos(i - 1) * 0.085, 0.285, sin(i - 1) * 0.085, 0.022, 0.02, 0.032));
-      s.grille(-0.34, 0.271, 0, 0.16, 0.12, 4);
-      // Hebearm und Zylinder
-      s.c("haz").side([[0.42, 0.2], [0.5, 0.19], [0.58, 0.36], [0.53, 0.39]], -0.07, 0.07, { bev: 0.01 });
-      s.mir(() => {
-        s.bar([0.1, 0.27, 0.075], [0.5, 0.345, 0.04], 0.016, 6).c("steel").bar([0.3, 0.3075, 0.057], [0.52, 0.349, 0.04], 0.009, 5);
-        s.c("gun").box(-0.42, 0.26, 0.19, 0.04, 0.09, 0.05).box(0.28, 0.25, 0.19, 0.04, 0.09, 0.05);
+    const hi = fein(),
+      z = 0.222,
+      w = 0.104;
+    let seat;
+    const hull = part("hull", { mv: "hull" }, (s) => {
+      shade(s, -0.48, 0.46, 0, 0.17, z, w);
+      s.wedge([[0.41, 0.05, 0.166, 0.2], [-0.41, 0.05, 0.166, 0.15], [-0.485, 0.105, 0.166, 0.3], [-0.495, 0.195, 0.166, ""], [0.42, 0.195, 0.166, 0.5], [0.485, 0.145, 0.166, 0.28]], 0.14);
+      s.wedge([[0.42, 0.195, 0.166, ""], [-0.495, 0.195, 0.166, 0.4], [-0.47, 0.262, 0.16, 0.66], [0.28, 0.262, 0.16, 0.58]], 0.42);
+      fender(s, [[0.492, 0.122], [0.482, 0.165], [0.44, 0.192], [-0.46, 0.198], [-0.5, 0.18], [-0.512, 0.142]], 0.166, 0.276, 0.36, 0.24);
+      const top = (x, q, f) => s.on([x, 0.3, q], [0, -1, 0], f);
+      // Kommandant schaut zwischen den Spuren heraus
+      top(0.02, 0, () => {
+        s.cupola(0.06, 0.03, 0.75, hi ? 6 : 3).c("pit").lathe(0, 0.0305, 0, [[0, 0.05]], N(8), "y");
+        s.at([0, 0.05, 0], () => (seat = s.spot()));
       });
-      // Zwei Lagen Fahrspuren
-      s.mir(() => {
-        const lay = (y, a, b, v) => {
-          s.c(v).side([[a, y + 0.02], [a + 0.06, y], [b, y], [b, y + 0.058], [a, y + 0.034]], 0.105, 0.275, { bev: 0.006 });
-          s.c("pit").rep(6, (i) => s.dec(mix(a + 0.12, b - 0.08, i / 5), y + 0.028, 0.2765, 0.085, 0.026, "z"));
-        };
-        lay(0.35, -0.6, 0.55, "mil");
-        lay(0.42, -0.56, 0.55, 0.9);
-        s.c("steel").rep(11, (i) => s.box(-0.42 + i * 0.09, 0.478, 0.19, 0.026, 0.008, 0.13));
-        s.c("haz").dec(-0.53, 0.468, 0.19, 0.045, 0.13).dec(0.53, 0.4795, 0.19, 0.035, 0.16);
-        s.lathe(0.565, 0.41, 0.1, ["gun", [0, 0.042], [0.18, 0.042]], 9, "z", { both: 1 });
+      top(0.16, 0.0, () => s.port(0.045, 0.85, 7));
+      for (const q of [-0.045, 0, 0.045]) top(0.225, q, () => s.scope(0.5, 0.022, 0.018));
+      top(-0.34, 0, () => s.louvre(0.16, 0.24, hi ? 7 : 4, 0.62));
+      top(-0.17, 0.06, () => s.flap(0.09, 0.08, 0.76));
+      s.at([0.353, 0.231, 0], () => s.push().turn("z", -0.445).at([0, 0, 0], () => s.links(hi ? 5 : 3, 0.07, 0.036), PI / 2).pop());
+      s.both((e) => {
+        s.at([0.445, 0.194, e * 0.22], () => s.beam(0.02, 0.5, 1));
+        s.on([0.8, 0.165, e * 0.12], [-1, 0, 0], () => s.shackle(1), DIR.y);
+        s.at([0.26, 0.196, e * 0.22], () => s.chest(0.16, 0.05, 0.084, 0.6), e > 0 ? 0 : PI);
+        s.c("#a5342a").slab(-0.504, 0.166, e * 0.24, 0.012, 0.016, 0.026, "f");
+        // Stützböcke der Brücke
+        s.c("haz").side([[-0.44, 0.262], [-0.36, 0.262], [-0.38, 0.352], [-0.42, 0.352]], e > 0 ? 0.13 : -0.15, e > 0 ? 0.15 : -0.13);
+        s.c(0.4).slab(0.17, 0.262, e * 0.145, 0.05, 0.088, 0.026, "b", [0.7, 1]);
       });
-      s.c("gun").rep(3, (i) => s.box(-0.4 + i * 0.36, 0.425, 0, 0.035, 0.03, 0.23));
+      s.at([-0.12, 0.196, 0.222], () => s.rods(0.26, 3, "ash", 0.005)).at([-0.35, 0.196, 0.222], () => s.keg(0.08, 0.034, "can"));
+      s.at([-0.02, 0.196, -0.222], () => s.muffler(0.2, 0.024)).at([-0.29, 0.196, -0.24], () => s.spade(0.19)).at([-0.29, 0.196, -0.2], () => s.axe(0.15));
+      s.digits(5, 0.38, 0.12, 1, 0.04);
+      // Verlegearm vorn: zwei Schwingen mit Querrohr, dicke Zylinder
+      s.both((e) => {
+        s.c("haz").side([[0.4, 0.2], [0.46, 0.178], [0.548, 0.3], [0.572, 0.392], [0.53, 0.4], [0.505, 0.325]], e > 0 ? 0.062 : -0.09, e > 0 ? 0.09 : -0.062);
+        s.lathe(0.432, 0.2, e * 0.092, ["iron", [0, 0.02], [e * 0.008, 0.018]], N(6), "z");
+        s.c(0.45).tube([[0.24, 0.272, e * 0.112], [0.39, 0.308, e * 0.112]], 0.018, hi ? 8 : 5).c("bright").tube([[0.39, 0.308, e * 0.112], [0.525, 0.342, e * 0.112]], 0.0095, hi ? 6 : 4);
+      });
+      s.c("iron").tube([[0.525, 0.342, -0.12], [0.525, 0.342, 0.12]], 0.012, 6);
+      s.c(0.3).slab(0.49, 0.205, 0, 0.02, 0.04, 0.13, "");
     });
+    running(part, { z, w, roads: [-0.36, -0.222, -0.084, 0.054, 0.192, 0.33], r: 0.06, drive: [-0.44, 0.122, 0.048], idle: [0.424, 0.118, 0.048], n: 46, dip: 0.022, cog: "wheel",
+      road: (s) => s.disk(0.06, "wheel", { k: 0, holes: 0, w: 0.064, n: 8, rub: 0.15 }), wheel: (s) => s.disk(0.048, "wheel", { k: 0, holes: 5, w: 0.05, n: 7, rub: 0.07 }) });
+    // Brücke: zwei Lagen, vorn mit Bolzen verbunden, hinten auf den Böcken
+    part("span", { par: hull }, (s) => {
+      const lay = (y, h, a, b, v, up) => s.both((e) => {
+        const z0 = 0.108,
+          z1 = 0.276,
+          n = 7;
+        // Hauptträger außen und innen mit Fachwerk, dazwischen die Fahrbahn; das freie Ende läuft flach aus
+        const P = up ? [[a, y + h * 0.62], [a + 0.1, y], [b, y], [b, y + h], [a, y + h]] : [[a, y], [b, y], [b, y + h], [a + 0.1, y + h], [a, y + h * 0.38]];
+        for (const [q, d, o] of [[z1, 1, v], [z0, -1, v * 0.7]]) {
+          s.c(o).side(P, Math.min(e * q, e * (q - d * 0.012)), Math.max(e * q, e * (q - d * 0.012)));
+          if (d > 0 || hi) for (let i = 0; i < n; i++) {
+            const l = (b - a - 0.18) / n,
+              x = a + 0.12 + i * l,
+              T = [[x + 0.012, y + h * (i % 2 ? 0.2 : 0.8)], [x + l - 0.012, y + h * (i % 2 ? 0.2 : 0.8)], [x + l / 2, y + h * (i % 2 ? 0.82 : 0.18)]];
+            s.c("pit").plate(T.map(([u, t]) => [u, t, e * (q + d * 0.0008)]), [0, 0, e * d]);
+          }
+        }
+        s.c(v * 0.9).slab((a + b) / 2 + 0.03, y + (up ? h - 0.012 : 0.004), e * 0.192, b - a - 0.07, 0.008, 0.146, "");
+      });
+      lay(0.352, 0.056, -0.6, 0.55, 0.45, 0);
+      lay(0.418, 0.056, -0.57, 0.55, 0.85, 1);
+      s.both((e) => {
+        // Trittleisten, Schrammbord, Warnstreifen an den Enden
+        const n = hi ? 19 : 11;
+        s.c("iron").rep(n, (i) => s.slab(-0.45 + (i * 0.92) / (n - 1), 0.473, e * 0.192, 0.014, 0.0065, 0.14, "b"));
+        s.c(0.95).both((k) => s.slab(0.0, 0.474, e * 0.192 + k * 0.079, 1.0, 0.009, 0.012, "b"));
+        for (let i = 0; i < 4; i++) s.c(i % 2 ? "pit" : "haz").slab(-0.542, 0.4745, e * (0.128 + i * 0.042), 0.05, 0.002, 0.042, "b").slab(0.522, 0.4745, e * (0.128 + i * 0.042), 0.045, 0.002, 0.042, "b");
+        // Scharniere mit dicken Bolzen
+        s.lathe(0.565, 0.413, e * 0.1, ["iron", [0, 0.046], [e * 0.03, 0.046], [e * 0.034, 0.036], [e * 0.146, 0.036], [e * 0.15, 0.046], [e * 0.182, 0.046], "bright", [e * 0.184, 0.018], [e * 0.196, 0.016]], N(8), "z", { both: 1 });
+        // Zylinder, der die Schere öffnet
+        s.c(0.6).tube([[0.18, 0.445, e * 0.085], [0.38, 0.452, e * 0.085]], 0.013, hi ? 7 : 5).c("bright").tube([[0.38, 0.452, e * 0.085], [0.53, 0.442, e * 0.085]], 0.0075, 5);
+      });
+      // Querverband zwischen den Spuren
+      for (const x of [-0.46, -0.22, 0.14, 0.5]) for (const y of [0.372, 0.438]) s.c(y > 0.4 ? 0.7 : 0.4).tube([[x, y, -0.108], [x, y, 0.108]], 0.0095, 5, { cap: false });
+      s.c("iron").both((e) => s.bar([-0.46, 0.438, e * 0.105], [-0.22, 0.438, -e * 0.105], 0.0055, 4));
+    });
+    part("crew", { at: seat, par: hull, live: 1 }, (s) => crew(s, { look: 0.3 }));
+    part("whip", { at: [-0.13, 0.262, -0.075], par: hull, mv: "whip" }, (s) => s.mount(0.5).whip(0, 0.02, 0, 0.3, 0));
   };
 
+  // Flakpanzer: vier steile Rohre nebeneinander zwischen zwei gepanzerten Wangen, hinten ein drehendes Radar
+  M.F = (part) => {
+    const hi = fein(),
+      z = 0.212,
+      w = 0.086,
+      up = 0.7;
+    const hull = part("hull", { mv: "hull" }, (s) => {
+      shade(s, -0.46, 0.44, 0, 0.17, z, w);
+      s.wedge([[0.4, 0.045, 0.162, 0.2], [-0.41, 0.045, 0.162, 0.15], [-0.465, 0.09, 0.162, 0.3], [-0.475, 0.19, 0.162, ""], [0.405, 0.19, 0.162, 0.5], [0.475, 0.14, 0.162, 0.28]], 0.14);
+      s.wedge([[0.405, 0.19, 0.162, ""], [-0.475, 0.19, 0.162, 0.4], [-0.462, 0.278, 0.158, 0.72], [0.262, 0.278, 0.158, 0.6]], 0.42);
+      fender(s, [[0.482, 0.112], [0.472, 0.152], [0.435, 0.184], [-0.45, 0.19], [-0.485, 0.17], [-0.494, 0.13]], 0.162, 0.262, 0.36, 0.24);
+      const deck = (x, q, f) => s.on([x, 0.7, q], [0, -1, 0], f);
+      // Bug: Fahrerluke, Winkelspiegel, Reserveglieder, Licht
+      deck(0.215, 0.078, () => s.port(0.036, 0.85));
+      for (const q of [0.05, 0.105]) deck(0.262, q, () => s.scope(0.5, 0.022, 0.018));
+      deck(0.222, -0.07, () => s.flap(0.06, 0.09, 0.8));
+      deck(0.345, 0, () => s.at([0, 0, 0], () => s.links(hi ? 6 : 4, 0.07, 0.036), PI / 2));
+      s.both((e) => s.at([0.43, 0.185, e * 0.212], () => s.beam(0.018, 0.45)));
+      for (const q of [-0.105, 0.105]) s.on([0.7, 0.16, q], [-1, 0, 0], () => s.shackle(0.9), DIR.y);
+      // Rechts: Munitionskisten, dahinter Ersatzrohre; links: Auspuff, Kiste, Kanister
+      s.at([0.275, 0.187, 0.214], () => s.chest(0.13, 0.048, 0.078, "can")).at([0.135, 0.187, 0.214], () => s.chest(0.13, 0.048, 0.078, 0.6));
+      for (const q of [0.196, 0.225]) s.lathe(-0.15, 0.203, q, ["gun", [-0.2, 0.0115], [-0.05, 0.0115], "iron", [-0.05, 0.0085], [0.16, 0.0075], "gun", [0.16, 0.011], [0.19, 0.013], "pit"], N(6), "x", { both: 1 });
+      s.c("iron").rep(3, (i) => s.slab(-0.29 + i * 0.13, 0.188, 0.21, 0.01, 0.03, 0.066, "b", [1, 0.9]));
+      s.c(0.6).slab(-0.41, 0.187, 0.214, 0.1, 0.044, 0.078, "b", [0.96, 0.92]);
+      s.at([0.245, 0.187, -0.214], () => s.chest(0.16, 0.042, 0.078, 0.6), PI);
+      for (const i of [0, 1]) s.at([0.118 - i * 0.04, 0.187, -0.214], () => s.can(i ? 0.5 : "can"));
+      s.at([-0.14, 0.187, -0.214], () => s.muffler(0.18, 0.024)).at([-0.36, 0.187, -0.214], () => s.spade(0.18));
+      deck(-0.385, 0, () => s.louvre(0.12, 0.25, hi ? 6 : 4, 0.6));
+      s.at([-0.498, 0.142, 0], () => s.bale(0.26, 0.026));
+      s.c(0.55).both((e) => s.weld([[0.262, 0.2775, e * 0.158], [-0.462, 0.2775, e * 0.158]], 0.004, [0, 0.7, e * 0.7]).weld([[0.262, 0.2775, e * 0.158], [0.405, 0.19, e * 0.162]], 0.004, [0.3, 0.7, e * 0.6]));
+    });
+    running(part, { z, w, roads: [-0.31, -0.186, -0.062, 0.062, 0.186, 0.31], r: 0.055, drive: [-0.425, 0.11, 0.044], idle: [0.415, 0.106, 0.043], n: 50, dip: 0.022, cog: "wheel",
+      road: (s) => s.disk(0.055, "wheel", { k: 0, holes: 5, w: 0.05, n: 8 }), wheel: (s) => s.disk(0.043, "wheel", { k: 4, w: 0.045, n: 7, rub: 0.07 }) });
+    const tur = part("turret", { at: [-0.03, 0.28, 0], par: hull, mv: "aim" }, (s) => {
+      s.lathe(0, 0, 0, [0.3, [0, 0.2], [0.012, 0.198], 0.5, [0.012, 0.18], [0.03, 0.17]], N(12), "y");
+      // Boden der Wanne, Wangen mit Luken, Rückwand
+      s.c("iron").plate(ring("y", 0, 0, 0, 0.17, 0.031, 10), DIR.y);
+      const W = [[0.165, 0.03], [0.205, 0.085], [0.115, 0.172], [-0.15, 0.178], [-0.215, 0.115], [-0.205, 0.03]];
+      s.both((e) => {
+        const P = (i, q) => [W[i][0], W[i][1], e * (q + (i == 2 || i == 3 ? -0.012 : 0) * (q > 0.15 ? 1 : 0))];
+        for (let i = 0; i < 6; i++) {
+          const k = (i + 1) % 6;
+          s.c([0.6, 0.85, 0.95, 0.8, 0.5, 0.2][i]).plate([P(i, 0.118), P(i, 0.206), P(k, 0.206), P(k, 0.118)], [W[k][1] - W[i][1], W[i][0] - W[k][0], 0]);
+        }
+        s.c(0.7).plate(W.map((_, i) => P(i, 0.206)), [0, 0, e]).c(0.25).plate(W.map((_, i) => P(i, 0.118)), [0, 0, -e]);
+        s.c("iron").both((k) => s.slab(0.02 + k * 0.055, 0.075, e * 0.208, 0.012, 0.045, 0.01, ""));
+      });
+      s.digits(8, -0.12, 0.098, 1, 0.062).digits(8, -0.12, 0.098, -1, 0.062);
+      s.c(0.55).slab(-0.2, 0.03, 0, 0.018, 0.1, 0.236, "b", [1, 1], [-0.012, 0]).c(0.5).slab(0.165, 0.03, 0, 0.014, 0.052, 0.236, "b", [1, 1], [0.012, 0]);
+      const top = (x, q, f) => s.on([x, 0.6, q], [0, -1, 0], f);
+      top(-0.03, 0.158, () => s.port(0.028, 0.98));
+      top(0.06, 0.158, () => s.scope(0.5, 0.022, 0.018));
+      top(-0.05, -0.158, () => s.louvre(0.12, 0.055, 4, 0.85));
+      // Optisches Visier auf der linken Wange, Nebelwerfer
+      top(0.065, -0.16, () => s.lathe(0, 0, 0, ["iron", [0, 0.018], [0.018, 0.013]], 6, "y", { open: 1 }).c(0.75).slab(0, 0.016, 0, 0.05, 0.036, 0.044, "").c("opt").slab(0.0255, 0.022, 0, 0.002, 0.024, 0.032, ""));
+      s.both((e) => s.push().size(1, 1, e).at([0.1, 0.095, 0.206], () => s.smoke(2, 0.0115, 0.036)).pop());
+      // Richtkanonier zwischen den Wangen, Gurtzuführungen
+      s.c("leather").slab(-0.16, 0.03, 0, 0.014, 0.095, 0.075, "b", [1, 0.8]);
+      s.c("can").both((e) => s.slab(-0.02, 0.032, e * 0.095, 0.1, 0.052, 0.04, "b"));
+      // Mast des Radars
+      s.c(0.45).slab(-0.215, 0.1, 0, 0.05, 0.075, 0.09, "b", [0.7, 0.7]).lathe(-0.215, 0.17, 0, ["iron", [0, 0.022], [0.012, 0.016], [0.06, 0.014]], N(6), "y");
+      top(-0.17, 0.165, () => s.mount(0.5));
+    });
+    part("crew", { at: [-0.128, 0.085, 0], par: tur, live: 1 }, (s) => crew(s, { hat: "helm", v: 0.9, coat: 0.5, hands: [[0.05, 0.03, -0.03], [0.05, 0.03, 0.03]] }));
+    part("whip", { at: [-0.17, 0.178, 0.165], par: tur, mv: "whip" }, (s) => s.whip(0, 0, 0, 0.28, 0));
+    const guns = part("guns", { at: [0.03, 0.13, 0], par: tur, mv: "recoil", ax: [cos(up), sin(up), 0], sp: 0.05, elev: [0.06, 1.2, up] }, (s) => {
+      s.turn("z", up);
+      s.lathe(0, 0, 0, ["iron", [-0.115, 0.026], [0.115, 0.026]], N(7), "z", { both: 1 });
+      s.both((e) => {
+        for (const q of [0.03, 0.082]) {
+          s.c("gun").slab(-0.025, -0.026, e * q, 0.15, 0.054, 0.038, "", [0.96, 0.8]).c("iron").slab(-0.085, -0.018, e * q, 0.04, 0.036, 0.026, "f");
+          s.lathe(0.045, 0, e * q, ["iron", [0, 0.0195], [0.012, 0.0195], hi ? "gun" : "iron", [0.014, 0.0168], [0.15, 0.0158], "iron", [0.152, 0.0092], [0.34, 0.0082], "white", [0.342, 0.0105], [0.362, 0.0105], "iron", [0.364, 0.0095], [0.4, 0.0185], [0.4, 0.0135], "pit", [0.375, 0.006], [0.375, 0]], hi ? 8 : 6, "x", { open: 1 });
+          if (hi) s.c("brass").plate([[-0.012, 0.02, e * (q + 0.018)], [0.022, 0.02, e * (q + 0.018)], [0.022, -0.012, e * (q + 0.026)], [-0.012, -0.012, e * (q + 0.026)]], [0, 0.5, e], 1);
+        }
+      });
+      s.c(0.5).slab(0.098, -0.028, 0, 0.012, 0.056, 0.2, "", [1, 1]);
+    });
+    // Radar: gewölbtes Gitter mit Strahler
+    part("radar", { at: [-0.215, 0.23, 0], par: tur, mv: "spin", sp: 1.6 }, (s) => {
+      const n = hi ? 8 : 5,
+        X = (a) => 0.045 - cos(a) * 0.06,
+        P = (i, y) => {
+          const a = (i / n - 0.5) * 2.1;
+          return [X(a) - y * y * 3, y, sin(a) * 0.128];
+        };
+      s.c(0.85);
+      for (let i = 0; i < n; i++) s.plate([P(i, -0.036), P(i + 1, -0.036), P(i + 1, 0.036), P(i, 0.036)], DIR.x, 1);
+      s.c("iron");
+      for (const y of hi ? [-0.038, 0, 0.038] : [-0.038, 0.038]) s.tube(Array.from({ length: n + 1 }, (_, i) => add(P(i, y), [-0.003, 0, 0])), 0.0038, 3);
+      if (hi) for (let i = 0; i <= n; i += 2) s.tube([P(i, -0.038), P(i, 0), P(i, 0.038)].map((p) => add(p, [-0.004, 0, 0])), 0.0032, 3);
+      s.tube([[-0.018, -0.036, 0], [0.05, -0.03, 0], [0.085, 0, 0]], 0.0048, 4).c("white").slab(0.083, -0.011, 0, 0.016, 0.022, 0.026, "");
+      s.lathe(-0.012, -0.065, 0, ["iron", [0, 0.016], [0.035, 0.012]], 6, "y");
+    });
+    return { muz: [0.03, 0.082, -0.03, -0.082].map((q) => [guns, 0.445 * cos(up), 0.445 * sin(up), q]) };
+  };
   // ---------- Räder ----------
-  /** Räder als ein Teil: Stollenreifen, Felge, Nabe, von beiden Seiten gleich. xs: Achsen, r Radius, w Breite, bei ±z. */
-  function wheels(part, xs, r, w, z, n) {
-    const half = [[w * 0.32, r], [w / 2, r * 0.72], "mil", [w * 0.3, r * 0.6], [w * 0.4, r * 0.2]],
-      back = ["mil", [-w * 0.4, r * 0.2], [-w * 0.3, r * 0.6], "rub", [-w / 2, r * 0.72], [-w * 0.32, r]],
-      at = xs.flatMap((x) => [[x, r, z], [x, r, -z]]);
-    part("wheels", { at, mv: "roll", sp: r }, (s) => s.lathe(0, 0, 0, [...back, ...half], n, "z", { both: 1 }), { ground: -r });
+  /**
+   * Räder: Vorderachsen lenken, alle rollen. front, back = [x, …] der Achsen, r Radius, w Breite, bei ±z; o wie bei tyre().
+   */
+  function wheels(part, front, back, r, z, v, o) {
+    const at = (l) => l.flatMap((x, i) => [[x, r, z, 0, (i * PI) / 2], [x, r, -z, 1, ((i + 1) * PI) / 2]]),
+      a = part("front", { at: at(front), mv: "roll", sp: r, steer: 1 }, (s) => s.tyre(r, v, o), { ground: false });
+    part("wheels", { at: at(back), mv: "roll", sp: r }, a);
   }
+  /** Räder werfen Schatten auf den Aufbau, obwohl sie eigene Teile sind. */
+  const dim = (s, xs, r, z, w) => s.veil(() => s.both((e) => xs.forEach((x) => s.slab(x, r * 0.3, e * z, r * 1.7, r * 1.5, w, ""))));
+  /** Achsen mit Ausgleichsgetriebe. */
+  const axles = (s, xs, y, z) => xs.forEach((x) => s.c("iron").tube([[x, y, -z], [x, y, z]], 0.011, 4).lathe(x, y, 0.01, ["wheel", [-0.032, 0.012], [-0.014, 0.03], [0.014, 0.03], [0.032, 0.012]], 7, "z"));
 
   // Spähwagen: vier große, weit abstehende Räder, schmaler Bug, Schütze im Drehkranz, Wimpel
   M.R = (part) => {
-    part("hull", (s) => {
+    const hi = fein(),
+      X = [0.3, -0.28],
+      r = 0.112;
+    const hull = part("hull", { mv: "hull", sp: 0.6 }, (s) => {
+      dim(s, X, r, 0.245, 0.085);
       s.fold(
         [
           [0.5, 0.16, 0.05, 0.2, 0.085, 0.222, 0.06],
-          [0.32, 0.1, 0.1, 0.2, 0.165, 0.282, 0.12],
-          [0.15, 0.09, 0.1, 0.21, 0.175, 0.3, 0.135],
-          [0.06, 0.09, 0.1, 0.21, 0.175, 0.385, 0.115],
-          [-0.2, 0.09, 0.1, 0.21, 0.175, 0.385, 0.115],
-          [-0.28, 0.09, 0.1, 0.21, 0.175, 0.31, 0.135],
+          [0.32, 0.1, 0.1, 0.2, 0.16, 0.282, 0.12],
+          [0.15, 0.09, 0.1, 0.21, 0.172, 0.3, 0.135],
+          [0.06, 0.09, 0.1, 0.21, 0.172, 0.385, 0.115],
+          [-0.2, 0.09, 0.1, 0.21, 0.172, 0.385, 0.115],
+          [-0.28, 0.09, 0.1, 0.21, 0.17, 0.31, 0.135],
           [-0.46, 0.13, 0.09, 0.21, 0.15, 0.29, 0.115],
         ],
-        "mud", 0.2, 0.55, 0.9,
+        0.1, 0.22, 0.52, 0.8,
       );
-      s.c("glass").slope([0.14, 0.31], [0.074, 0.372], 0.012, 0.105).slope([0.14, 0.31], [0.074, 0.372], -0.105, -0.012);
-      s.mir(() => {
-        for (const x of [0.3, -0.28])
-          s.c("mil").side([[x - 0.14, 0.195], [x - 0.085, 0.25], [x + 0.085, 0.25], [x + 0.14, 0.195], [x + 0.135, 0.18],
-            [x + 0.08, 0.234], [x - 0.08, 0.234], [x - 0.135, 0.18]], 0.16, 0.3);
-        s.eye(0.42, 0.262, 0.2, 0.032).whip(-0.43, 0.285, 0.1, 0.4, -0.05);
-        s.c("glass").plate([[0.0, 0.31, 0.1475], [-0.12, 0.31, 0.1475], [-0.12, 0.355, 0.1315], [0.0, 0.355, 0.1315]], DIR.z);
+      const top = (x, q, f) => s.on([x, 0.6, q], [0, -1, 0], f),
+        flank = (x, y, e, f) => s.on([x, y, e * 0.6], [0, 0, -e], f);
+      // Geteilte Frontscheibe mit Klappblenden darüber, Türen mit Fenster und Griff
+      const W = (u, q) => [mix(0.143, 0.068, u), mix(0.3066, 0.3774, u), q];
+      s.both((e) => {
+        s.pane([W(0.1, e * 0.01), W(0.1, e * 0.12), W(0.86, e * 0.106), W(0.86, e * 0.01)], [0.69, 0.73, 0], 0.45);
+        s.push().move(0.056, 0.387, e * 0.058).turn("z", 0.3).c(0.62).slab(0.022, 0, 0, 0.05, 0.007, 0.094, "").pop();
+        flank(-0.015, 0.3, e, () => {
+          s.c(0.6).slab(0, 0, 0, 0.15, 0.006, 0.15, "b", [0.97, 0.97]);
+          s.pane([[-0.055, 0.006, -0.062], [0.055, 0.006, -0.062], [0.055, 0.006, -0.008], [-0.055, 0.006, -0.008]].map(([x, y, q]) => [x, y, q * e]), DIR.y, 0.42);
+          s.c("iron").grab([-0.052, 0.006, 0.022 * e], [-0.022, 0.006, 0.022 * e], 0.009);
+          for (const q of [-0.035, 0.05]) s.at([0.075, 0.003, q * e], () => s.hinge(0.024));
+        });
+        flank(-0.24, 0.27, e, () => s.louvre(0.07, 0.075, 4, 0.55));
       });
-      for (const x of [0.3, -0.28]) s.c("mud").box(x, 0.085, 0, 0.05, 0.05, 0.42);
-      s.jerry(0.05, 0.14, 0.195).jerry(0.01, 0.14, 0.195, "mil").jerry(-0.03, 0.14, 0.195).c("mil")
-        .box(0.01, 0.125, 0.195, 0.13, 0.016, 0.07);
-      s.c("mil").lid(0.01, 0.13, -0.2, 0.15, 0.085, 0.06).c("wood").box(0.0, 0.255, -0.17, 0.2, 0.014, 0.018);
-      // Bug: Winde und Haken, Heck: Ersatzrad, Plane
-      s.c("gun").box(0.5, 0.115, 0, 0.05, 0.035, 0.26)
-        .lathe(0.5, 0.16, -0.05, ["steel", [0, 0.026], [0.1, 0.026]], 7, "z", { both: 1 });
-      s.lathe(-0.37, 0.3, 0,
-        ["rub", [0, 0.09], [0.035, 0.09], [0.055, 0.075], [0.058, 0.055], "mil", [0.045, 0.045], [0.05, 0.015]], 12, "y");
-      s.roll(-0.48, 0.24, 0, 0.24, 0.032);
-      s.c("white").slope([0.46, 0.238], [0.4, 0.258], -0.055, 0.055);
+      X.forEach((x, i) => s.arch(x, r, 0.142, 0.16, 0.298, 0.42, i ? 0.35 : 0.15, i ? PI - 0.15 : PI - 0.35));
+      axles(s, X, r, 0.21);
+      // Motorhaube: Gitter, Winkel, weißer Balken; Bug mit Rammbügel, Winde und Haken
+      top(0.235, 0, () => s.louvre(0.1, 0.17, hi ? 5 : 3, 0.66));
+      top(0.395, 0, () => s.c("white").slab(0, 0, 0, 0.055, 0.0025, 0.13, "b"));
+      s.c("iron").slab(0.505, 0.105, 0, 0.05, 0.036, 0.3, "");
+      s.lathe(0.532, 0.148, 0, ["iron", [-0.05, 0.028], [-0.042, 0.028], "ash", [-0.042, 0.019], [0.042, 0.019], "iron", [0.042, 0.028], [0.05, 0.028]], N(6), "z", { both: 1 });
+      s.c("iron").both((e) => {
+        s.tube([[0.532, 0.13, e * 0.1], [0.552, 0.19, e * 0.1], [0.528, 0.252, e * 0.1]], 0.0062, 5);
+        s.at([0.534, 0.112, e * 0.13], () => s.shackle(0.9));
+        s.at([0.376, 0.231, e * 0.238], () => s.beam(0.022, 0.5, 1));
+        s.c("#a5342a").slab(-0.418, 0.176, e * 0.262, 0.012, 0.018, 0.03, "f").c("iron");
+      });
+      s.tube([[0.528, 0.252, -0.1], [0.528, 0.252, 0.1]], 0.0062, 5).tube([[0.552, 0.19, -0.1], [0.552, 0.19, 0.1]], 0.0062, 5);
+      s.rope([[0.5, 0.232, -0.06], [0.42, 0.262, -0.095], [0.33, 0.29, -0.095]], 0.0055);
+      // Links Kanister im Gestell, rechts Kiste und Werkzeug
+      s.c("iron").slab(0.01, 0.118, -0.21, 0.15, 0.008, 0.075, "").slab(0.01, 0.145, -0.246, 0.15, 0.022, 0.005, "");
+      for (const [i, x] of [0.055, 0.01, -0.035].entries()) s.at([x, 0.126, -0.212], () => s.can(i == 1 ? 0.5 : "can"));
+      s.at([0.01, 0.12, 0.208], () => s.chest(0.16, 0.076, 0.07, 0.58));
+      s.at([0.01, 0.198, 0.206], () => s.spade(0.17));
+      // Heck: Ersatzrad, Plane, Auspuff, Kiste
+      s.push().move(-0.36, 0.342, 0.0).turn("x", -PI / 2).tyre(0.094, "wheel", { w: 0.062, k: 10 }).pop();
+      s.at([-0.478, 0.226, 0], () => s.bale(0.26, 0.03, "z", "tarp2")).at([-0.4, 0.108, -0.135], () => s.muffler(0.12, 0.02));
+      s.c("iron").slab(-0.468, 0.12, 0, 0.03, 0.032, 0.28, "");
+      top(-0.436, -0.09, () => s.mount(0.45));
+      s.digits(12, -0.025, 0.254, 1, 0.038).digits(12, -0.025, 0.254, -1, 0.038);
+      s.c(0.7).both((e) => s.weld([[0.06, 0.3855, e * 0.114], [-0.2, 0.3855, e * 0.114]], 0.0035, [0, 0.8, e * 0.5]));
     });
-    wheels(part, [0.3, -0.28], 0.112, 0.09, 0.245, 12);
-    part("ring", { at: [-0.07, 0.385, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, ["mil", [0, 0.1], [0.025, 0.1], [0.025, 0.078], "pit", [0.004, 0.078]], 12, "y");
-      s.bust(-0.035, 0.0, 0, 0.1).c(0.35)
-        .mir(() => s.plate([[0.1, 0.02, 0.02], [0.07, 0.02, 0.1], [0.055, 0.13, 0.09], [0.085, 0.13, 0.02]], [1, 0.3, 0.4], 1));
-      s.c("gun").box(0.055, 0.02, 0, 0.02, 0.055, 0.02).c("olive").box(0.03, 0.05, 0.045, 0.07, 0.055, 0.045);
+    wheels(part, [X[0]], [X[1]], r, 0.245, "wheel", { w: 0.086, n: 9, k: 13 });
+    const tur = part("ring", { at: [-0.07, 0.385, 0], par: hull, mv: "aim" }, (s) => {
+      s.lathe(0, 0, 0, [0.4, [0, 0.104], [0.012, 0.102], 0.7, [0.016, 0.098], [0.024, 0.094], [0.024, 0.078], "pit", [0.006, 0.076], [0.006, 0]], N(11), "y").bolts(0.024, 0.086, 10, 0.0045);
+      // Schild aus drei Platten mit Sehschlitz
+      const S = [[0.062, -0.108], [0.104, -0.044], [0.104, 0.044], [0.062, 0.108]];
+      for (const i of [0, 2]) s.c(0.72).shell([[...[0, 1].map((j) => [S[i + j][0], 0.022, S[i + j][1]]), ...[1, 0].map((j) => [S[i + j][0] - 0.02, 0.142 - (i ? j : 1 - j) * 0.022, S[i + j][1] * 0.94])], [...[0, 1].map((j) => [S[i + j][0] - 0.008, 0.022, S[i + j][1]]), ...[1, 0].map((j) => [S[i + j][0] - 0.028, 0.142 - (i ? j : 1 - j) * 0.022, S[i + j][1] * 0.94])]], { paint: (k) => (k < 0 ? 0.72 : 0.5) });
+      s.c(0.72).slab(0.1, 0.022, 0, 0.008, 0.052, 0.09, "", [1, 1], [-0.007, 0]);
+      s.c("can").slab(0.02, 0.026, 0.072, 0.06, 0.044, 0.034, "b").slab(-0.03, 0.026, -0.076, 0.05, 0.038, 0.03, "b");
     });
-    part("gun", { at: [0.05, 0.09, 0], par: 2, mv: "recoil" }, barrel(["gun", [-0.075, 0.02], [0.05, 0.022], [0.05, 0.017],
-      [0.18, 0.016], "steel", [0.18, 0.01], [0.27, 0.01], "gun", [0.27, 0.016], [0.31, 0.018], "pit"], 7));
-    pennant(part, -0.475, 0.63, 0.1);
-    return { muz: [[3, 0.31, 0, 0]] };
+    part("crew", { at: [-0.036, 0.024, 0], par: tur, live: 1 }, (s) => crew(s, { hat: "helm", v: 0.92, coat: 0.5, hands: [[0.052, 0.052, -0.02], [0.052, 0.052, 0.02]] }));
+    const gun = part("gun", { at: [0.048, 0.012, 0], par: tur, mv: "recoil" }, (s) => s.gun50(1.5, 0));
+    part("whip", { at: [-0.436, 0.292, -0.09], par: hull, mv: "whip", two: 1 }, (s) =>
+      s.whip(0, 0, 0, 0.34, 0).col([230, 0, 0], "flag").plate([[0, 0.335, 0], [0, 0.262, 0], [-0.15, 0.288, 0], [-0.15, 0.31, 0]], DIR.z));
+    return { muz: [[gun, 0.285, 0.081, 0]] };
   };
 
-  // Transportpanzer: acht Räder, langes Bootsheck, große Dachluken, kein Turm
+  // Transportpanzer: acht Räder, langer Bootsrumpf, offene Dachluken mit Mannschaft, kein Turm
   M.G = (part) => {
-    part("hull", (s) => {
+    const hi = fein(),
+      X = [0.37, 0.135, -0.135, -0.37],
+      r = 0.09;
+    let seat;
+    const hull = part("hull", { mv: "hull", sp: 0.6 }, (s) => {
+      dim(s, X, r, 0.25, 0.07);
       s.fold(
         [
-          [0.6, 0.2, 0.08, 0.225, 0.13, 0.24, 0.11],
-          [0.42, 0.1, 0.12, 0.215, 0.205, 0.31, 0.16],
-          [0.29, 0.09, 0.12, 0.215, 0.21, 0.375, 0.165],
-          [-0.47, 0.09, 0.12, 0.215, 0.21, 0.375, 0.165],
-          [-0.55, 0.13, 0.11, 0.22, 0.19, 0.345, 0.15],
+          [0.6, 0.2, 0.08, 0.226, 0.13, 0.242, 0.11],
+          [0.42, 0.1, 0.12, 0.215, 0.202, 0.31, 0.16],
+          [0.29, 0.09, 0.12, 0.215, 0.206, 0.375, 0.165],
+          [-0.47, 0.09, 0.12, 0.215, 0.206, 0.375, 0.165],
+          [-0.555, 0.13, 0.11, 0.22, 0.19, 0.345, 0.15],
         ],
-        "mud", 0.15, 0.5, 0.8,
+        0.1, 0.2, 0.5, 0.74,
       );
-      // Schwallbrett, Fenster, Kuppel
-      s.push().move(0.51, 0.279, 0).turn("z", -0.37).c("mil").lid(0, 0, 0, 0.12, 0.012, 0.26, 0.005).c("haz")
-        .dec(0.045, 0.0135, 0, 0.02, 0.25).pop();
-      s.c("glass").slope([0.405, 0.32], [0.315, 0.363], 0.025, 0.12).slope([0.405, 0.32], [0.315, 0.363], -0.12, -0.025);
-      s.lathe(0.19, 0.372, 0.075, [0.4, [0, 0.07], [0.04, 0.066]], 10, "y").hatch(0.19, 0.412, 0.075, 0.052, 1);
-      s.c("glass").rep(3, (i) => s.box(0.19 + cos(i - 1) * 0.066, 0.388, 0.075 + sin(i - 1) * 0.066, 0.022, 0.018, 0.03));
-      s.hatch(0.2, 0.374, -0.08, 0.05, 1).eye(0.26, 0.4, -0.01, 0.026);
-      // Mannschaftsluken, weißes Band, Lüfter
-      s.mir(() => {
-        for (const x of [-0.08, -0.3]) s.c(1).lid(x, 0.374, 0.078, 0.2, 0.02, 0.13, 0.008).c("gun")
-          .box(x, 0.39, 0.135, 0.12, 0.014, 0.014).box(x + 0.05, 0.392, 0.05, 0.05, 0.012, 0.012);
-        s.eye(0.5, 0.245, 0.17, 0.026);
-        // Schießscharten
-        s.rep(4, (i) => s.lathe(0.2 - i * 0.165, 0.29, 0.183, ["mil", [0, 0.024], [0.012, 0.022], "pit"], 7, "z"));
-        s.c("mil").lid(-0.12, 0.205, 0.225, 0.62, 0.014, 0.05, 0.004);
-        s.lathe(-0.56, 0.13, 0.12, ["gun", [-0.02, 0.05], [0.02, 0.05]], 8, "x", { open: 1 }).c("brass")
-          .box(-0.56, 0.12, 0.12, 0.01, 0.02, 0.085).box(-0.56, 0.0875, 0.12, 0.01, 0.085, 0.02);
+      const top = (x, q, f) => s.on([x, 0.7, q], [0, -1, 0], f),
+        flank = (x, y, e, f) => s.on([x, y, e * 0.6], [0, 0, -e], f);
+      // Bug: Schwallbrett mit Warnkante, Scheiben mit Klappen, Lichter, Haken
+      top(0.505, 0, () => {
+        s.c(0.6).slab(0, 0.004, 0, 0.125, 0.01, 0.27, "b", [0.97, 0.98]).c("haz").slab(0.05, 0.014, 0, 0.02, 0.0025, 0.25, "b");
+        s.c("iron").both((e) => s.tube([[-0.058, 0.01, e * 0.09], [-0.09, 0.008, e * 0.09]], 0.005, 4).slab(0, 0.013, e * 0.07, 0.1, 0.005, 0.008));
       });
-      s.c("white").dec(-0.19, 0.3785, 0, 0.032, 0.33).grille(0.06, 0.376, 0, 0.09, 0.09, 3);
-      s.roll(-0.46, 0.402, 0, 0.26, 0.03);
-      s.pipe(-0.05, 0.345, -0.2, 0.36, 0.022).ring(-0.38, 0.29, 0.186, 0.05);
-      s.c("wood").box(-0.02, 0.225, 0.226, 0.3, 0.014, 0.02);
+      const W = (u, q) => [mix(0.41, 0.305, u), mix(0.315, 0.3675, u), q];
+      s.both((e) => {
+        s.pane([W(0.12, e * 0.018), W(0.12, e * 0.132), W(0.86, e * 0.136), W(0.86, e * 0.018)], [0.447, 0.894, 0], 0.45);
+        s.push().move(0.29, 0.377, e * 0.078).turn("z", 0.22).c(0.62).slab(0.028, 0, 0, 0.056, 0.007, 0.112, "").pop();
+        s.at([0.486, 0.272, e * 0.158], () => s.beam(0.02, 0.45, 1));
+        s.on([0.8, 0.215, e * 0.075], [-1, 0, 0], () => s.shackle(0.9), DIR.y);
+      });
+      X.forEach((x) => s.arch(x, r, 0.114, 0.2, 0.29, 0.4, 0.42, PI - 0.42));
+      axles(s, X, r, 0.215);
+      // Kuppel links vorn, Fahrerluke, Lüfter
+      top(0.185, 0.078, () => s.cupola(0.056, 0.034, 0.72, hi ? 6 : 3).at([0, 0.033, 0], () => s.port(0.04, 0.95, 7)));
+      top(0.19, -0.078, () => s.port(0.045, 0.92, 7));
+      for (const q of [-0.11, -0.078, -0.046]) top(0.252, q, () => s.scope(0.5, 0.02, 0.018));
+      top(0.07, 0, () => s.louvre(0.085, 0.2, 4, 0.68));
+      // Vordere Luken zu, hintere offen: drei Mann schauen heraus
+      s.both((e) => top(-0.06, e * 0.076, () => {
+        s.flap(0.15, 0.13, 0.86, 0.012).c("iron").slab(0, 0.012, e * 0.045, 0.1, 0.006, 0.01);
+      }));
+      top(-0.265, 0, () => {
+        s.c("pit").dec(0, 0.002, 0, 0.21, 0.25);
+        s.c(0.6).slab(0.11, 0, 0, 0.012, 0.014, 0.27).slab(-0.11, 0, 0, 0.012, 0.014, 0.27);
+        s.both((e) => s.c(0.86).push().move(0, 0.006, e * 0.137).turn("x", e * 0.5).slab(0, 0, 0, 0.2, 0.092, 0.011, "").c(0.6).slab(0, 0.02, -e * 0.0065, 0.15, 0.05, 0.004, "").pop());
+        seat = s.spot();
+      });
+      // Weißes Band hinter den Luken, Plane, Kisten
+      top(-0.4, 0, () => s.c("white").slab(0, 0, 0, 0.022, 0.002, 0.32, "b"));
+      s.at([-0.465, 0.375, 0.03], () => s.bale(0.22, 0.029)).at([-0.462, 0.375, -0.12], () => s.chest(0.07, 0.04, 0.06, "can"), PI / 2);
+      s.both((e) => {
+        // Schießscharten, Handläufe, Trittbrett, Rückleuchten
+        for (const x of [0.17, 0.02, -0.13, -0.28]) flank(x, 0.318, e, () => {
+          s.lathe(0, 0, 0, [0.62, [0, 0.022], [0.009, 0.02], "pit", [0.009, 0.012], [0.004, 0]], N(6), "y");
+          if (hi) s.c(0.7).slab(0, 0.004, -e * 0.026, 0.034, 0.006, 0.012, "b");
+        });
+        flank(-0.05, 0.352, e, () => s.c("iron").grab([-0.16, 0, 0], [0.16, 0, 0], 0.016, DIR.y, 0.004));
+        s.c("#a5342a").slab(-0.548, 0.236, e * 0.166, 0.014, 0.02, 0.028, "f");
+        // Wasserstrahl: Ring mit Schraube
+        s.lathe(-0.56, 0.128, e * 0.118, ["iron", [-0.024, 0.052], [0.03, 0.052], "pit", [-0.02, 0.046]], N(8), "x", { open: 1 }).c("brass");
+        for (let i = 0; i < 3; i++) s.push().move(-0.565, 0.128, e * 0.118).turn("x", (i * TAU) / 3 + 0.4).plate([[0.006, 0.006, -0.006], [-0.006, 0.006, 0.006], [-0.01, 0.043, 0.02], [0.008, 0.043, -0.012]], DIR["-x"], 1).pop();
+      });
+      s.at([-0.06, 0.226, 0.222], () => s.spade(0.18)).at([0.255, 0.226, 0.215], () => s.axe(0.13));
+      flank(0.02, 0.265, -1, () => s.at([0.1, 0.002, 0], () => s.muffler(0.24, 0.022)));
+      s.c("#d8d2c2").lathe(-0.43, 0.29, 0.188, [[-0.01, 0.034], [0, 0.045], [0.01, 0.034], [0, 0.026]], N(8), "z", { open: 1 });
       // Hecktüren
-      s.c(0.3).mir(() => s.box(-0.545, 0.2, 0.065, 0.014, 0.13, 0.11)).c("gun").box(-0.556, 0.25, 0.03, 0.01, 0.03, 0.01)
-        .box(-0.556, 0.25, -0.03, 0.01, 0.03, 0.01);
+      s.on([-0.9, 0.262, 0], [1, 0, 0], () => {
+        s.both((e) => s.c(0.36).slab(0, 0, e * 0.062, 0.12, 0.008, 0.116, "b", [0.97, 0.97]).c("iron").slab(0, 0.008, e * 0.018, 0.03, 0.006, 0.008).at([0.03, 0.004, e * 0.118], () => s.hinge(0.03, "x")).at([-0.03, 0.004, e * 0.118], () => s.hinge(0.03, "x")));
+      }, DIR.y);
+      s.digits(31, -0.205, 0.262, 1, 0.05).digits(31, -0.4, 0.262, -1, 0.05);
+      top(-0.43, -0.06, () => s.mount(0.5));
+      s.c(0.66).both((e) => s.weld([[0.29, 0.3752, e * 0.164], [-0.47, 0.3752, e * 0.164]], 0.004, [0, 0.8, e * 0.5]));
     });
-    wheels(part, [0.37, 0.135, -0.135, -0.37], 0.09, 0.072, 0.25, 9);
+    wheels(part, X.slice(0, 2), X.slice(2), r, 0.25, "wheel", { w: 0.072, k: 10 });
+    part("crew", { at: seat, par: hull, live: 1 }, (s) => {
+      const man = (x, y, z, yaw, look, h, lite) => s.at([x, y, z], () => crew(s, { hat: "helm", v: 0.95, coat: 0.5, look, lite, hands: [[h, 0.02, -0.075 + h], [h, 0.02, 0.075 - h]] }), yaw);
+      man(0.05, -0.006, -0.056, 0.1, -0.5, 0.045, 1);
+      man(0.045, -0.012, 0.06, -0.15, 0.6, 0.045);
+      man(-0.052, -0.004, 0, 0.4, 0.2, 0.035, 1);
+    });
+    part("whip", { at: [-0.43, 0.376, -0.06], par: hull, mv: "whip" }, (s) => s.whip(0, 0, 0, 0.26, 0));
   };
-
-  /** Lastwagen: Rahmen, Pritsche, Tank, Stoßstange. */
-  function lorry(s) {
-    s.c("pit").box(-0.03, 0.1, 0, 1.06, 0.045, 0.15).box(0.36, 0.07, 0, 0.05, 0.04, 0.34).box(-0.2, 0.07, 0, 0.05, 0.04, 0.34)
-      .box(-0.4, 0.07, 0, 0.05, 0.04, 0.34);
-    s.c("mil").box(0.555, 0.1, 0, 0.03, 0.05, 0.42, { bev: 0.008 }).c(0.35).lid(-0.26, 0.178, 0, 0.62, 0.026, 0.42, 0.006);
-    s.mir(() => {
-      s.c("mil").side([[-0.54, 0.13], [-0.52, 0.195], [-0.08, 0.195], [-0.06, 0.13], [-0.05, 0.13], [-0.07, 0.205],
-        [-0.53, 0.205], [-0.55, 0.13]], 0.15, 0.24);
-      s.c("lamp").box(-0.555, 0.165, 0.17, 0.012, 0.022, 0.03);
+  const TRUCK = { x: [0.36, -0.2, -0.4], r: 0.09, z: 0.2, w: 0.076 };
+  /** Lastwagen: Rahmen, Achsen, Pritsche, Radkästen, Tank und Staukästen, Stoßstange, Stützen. */
+  function lorry(s, bed = 0.4) {
+    const { x: X, r, z, w } = TRUCK,
+      hi = fein();
+    dim(s, X, r, z, w);
+    s.c("iron").both((e) => s.slab(-0.02, 0.096, e * 0.066, 1.08, 0.04, 0.02, ""));
+    axles(s, X, r, 0.165);
+    s.c("iron").tube([[0.3, 0.1, 0.01], [-0.18, 0.1, 0.01]], 0.0085, 4, { cap: false });
+    // Pritsche mit Bohlen, Rungen und Bordkante
+    s.c(0.3).slab(-0.255, 0.172, 0, 0.65, 0.014, 0.43, "b").c("ash").slab(-0.255, 0.186, 0, 0.634, 0.008, 0.41, "b");
+    s.c(bed).both((e) => {
+      s.slab(-0.255, 0.166, e * 0.219, 0.654, 0.036, 0.01, "");
+      if (hi) for (let i = 0; i < 6; i++) s.slab(-0.55 + i * 0.118, 0.164, e * 0.226, 0.014, 0.04, 0.006, "i");
     });
-    s.lathe(0.02, 0.135, 0.165, ["mil", [0, 0.045], [0.14, 0.045]], 8, "x", { both: 1 }).c("mil")
-      .box(0.09, 0.09, -0.17, 0.14, 0.08, 0.08);
+    for (const x of X.slice(1)) s.arch(x, r, 0.112, 0.15, 0.242, 0.34, 0.55, PI - 0.55);
+    // Rechts Tank mit Bändern, links Staukasten; Druckluftkessel
+    s.lathe(0.0, 0.12, 0.168, [0.5, [-0.075, 0.03], [-0.07, 0.044], [0.07, 0.044], [0.075, 0.03]], N(7), "x", { both: 1 });
+    for (const x of [-0.042, 0.042]) s.lathe(x, 0.12, 0.168, ["iron", [-0.005, 0.0465], [0.005, 0.0465]], N(7), "x", { open: 1 });
+    s.at([0.0, 0.082, -0.178], () => s.chest(0.15, 0.076, 0.07, 0.5), PI);
+    // Heck: Leuchten, Haken, Schmutzfänger
+    s.both((e) => {
+      s.c("#a5342a").slab(-0.578, 0.178, e * 0.17, 0.01, 0.018, 0.034, "f").c("lamp").slab(-0.578, 0.178, e * 0.132, 0.01, 0.018, 0.022, "f");
+      s.c("pit").slab(-0.516, 0.05, e * 0.2, 0.006, 0.09, 0.076, "");
+      s.at([-0.575, 0.112, e * 0.1], () => s.push().turn("y", PI).shackle(0.9).pop());
+      s.c("iron").slab(-0.548, 0.06, e * 0.226, 0.026, 0.13, 0.026, "").slab(-0.548, 0.052, e * 0.226, 0.058, 0.01, 0.05, "");
+    });
+    return s;
   }
+  /** Spiegel am Ausleger. */
+  const mirror = (s, x, y, z, e) => s.c("iron").tube([[x, y, e * z], [x + 0.018, y + 0.012, e * (z + 0.03)], [x + 0.018, y - 0.03, e * (z + 0.03)]], 0.003, 3).c("gun").slab(x + 0.014, y - 0.034, e * (z + 0.032), 0.008, 0.042, 0.022, "");
 
   // Flugabwehrraketen: Frontlenker, vier weiße Raketen mit Flossen nebeneinander, Radarschüssel
   M.S = (part) => {
-    part("hull", (s) => {
+    const hi = fein(),
+      tilt = 0.42;
+    const hull = part("hull", { mv: "hull", sp: 0.6 }, (s) => {
       lorry(s);
-      s.c(0.75).box(0.42, 0.13, 0, 0.24, 0.13, 0.41, { bev: 0.016 });
-      s.cabin(0.405, 0.258, 0, 0.21, 0.1, 0.38, 0.95, { top: [0.8, 0.9], lean: [-0.02, 0] });
-      s.c("pit").dec(0.5415, 0.185, 0, 0.2, 0.06, "x").c("steel").rep(3, (i) => s.dec(0.544, 0.165 + i * 0.02, 0, 0.19, 0.008, "x"));
-      s.mir(() => s.eye(0.545, 0.185, 0.15, 0.028).c("gun").box(0.5, 0.3, 0.222, 0.012, 0.045, 0.03));
-      s.c("white").dec(0.39, 0.3785, 0, 0.09, 0.05).c("mil").lid(0.18, 0.2, 0, 0.17, 0.19, 0.36, 0.014);
-      s.c("pit").dec(0.18, 0.3, 0.1815, 0.12, 0.1, "z").c(0.3).lid(0.18, 0.389, -0.1, 0.12, 0.02, 0.1, 0.006);
-      s.mir(() => s.c("mil").box(-0.5, 0.05, 0.21, 0.03, 0.15, 0.03).lid(-0.5, 0, 0.21, 0.07, 0.04, 0.07, 0.01));
+      // Fahrerhaus: Kasten mit schräger Front, Scheiben, Tür, Dachluke
+      s.wedge([[0.548, 0.11, 0.198, 0.25], [0.3, 0.11, 0.198, 0.4], [0.3, 0.262, 0.204, 0.4], [0.306, 0.372, 0.178, 0.92], [0.49, 0.366, 0.176, 0.6], [0.548, 0.262, 0.204, 0.66]], 0.6);
+      const W = (u, q) => [mix(0.548, 0.49, u), mix(0.262, 0.366, u), q * (1 - u * 0.13)];
+      s.both((e) => {
+        s.pane([W(0.1, e * 0.008), W(0.1, e * 0.19), W(0.88, e * 0.19), W(0.88, e * 0.008)], [0.87, 0.49, 0], 0.45);
+        s.on([0.418, 0.3, e * 0.6], [0, 0, -e], () => s.pane([[-0.062, 0, -0.045], [0.07, 0, -0.045], [0.04, 0, 0.04], [-0.062, 0, 0.04]].map(([x, y, q]) => [x, y, -q * e]), DIR.y, 0.45));
+        // Tür, Griff, Tritt, Radlauf, Scheinwerfer, Spiegel
+        s.c(0.7).slab(0.418, 0.212, e * 0.2025, 0.15, 0.05, 0.005, "").c("iron").slab(0.366, 0.238, e * 0.2065, 0.03, 0.006, 0.006, "");
+        s.c("iron").slab(0.3, 0.075, e * 0.185, 0.05, 0.008, 0.05, "");
+        s.at([0.552, 0.138, e * 0.15], () => s.beam(0.024, 0.75, 1));
+        mirror(s, 0.5, 0.33, 0.186, e);
+      });
+      s.arch(TRUCK.x[0], TRUCK.r, 0.114, 0.13, 0.242, 0.5, 0.35, PI - 0.35);
+      s.c("pit").slab(0.549, 0.186, 0, 0.005, 0.056, 0.2, "r").c("iron").rep(hi ? 4 : 2, (i) => s.slab(0.553, 0.19 + i * (hi ? 0.0135 : 0.027), 0, 0.005, 0.0065, 0.19, "r"));
+      s.c("iron").slab(0.565, 0.1, 0, 0.03, 0.036, 0.42, "").c("white").both((e) => s.slab(0.581, 0.104, e * 0.18, 0.002, 0.028, 0.03, ""));
+      for (const q of [-0.1, 0.1]) s.at([0.575, 0.124, q], () => s.shackle(0.8));
+      s.on([0.38, 0.6, -0.075], [0, -1, 0], () => s.port(0.044, 0.98, 7)).on([0.38, 0.6, 0.09], [0, -1, 0], () => s.c("white").slab(0, 0, 0, 0.09, 0.002, 0.08, "b"));
+      // Gerätekabine mit Lüftungsgitter, Leiter, Ersatzrad, Mast für das Radar
+      s.c(0.6).lid(0.19, 0.186, 0, 0.16, 0.2, 0.36, 0.012);
+      s.both((e) => s.on([0.19, 0.3, e * 0.6], [0, 0, -e], () => (e > 0 ? s.louvre(0.1, 0.1, 5, 0.5) : s.c(0.7).slab(0, 0, 0, 0.12, 0.005, 0.15, "b", [0.97, 0.97]).c("iron").grab([0.04, 0.005, -0.012], [0.04, 0.005, 0.02], 0.008))));
+      s.lathe(0.2, 0.386, 0.055, ["iron", [0, 0.034], [0.01, 0.032], [0.02, 0.018], [0.052, 0.016]], N(7), "y");
+      s.on([0.16, 0.6, -0.1], [0, -1, 0], () => s.louvre(0.08, 0.1, 4, 0.62));
+      s.c("iron").both((k) => s.bar([0.106, 0.19, 0.1 + k * 0.022], [0.106, 0.38, 0.1 + k * 0.022], 0.003, 3));
+      if (hi) for (let i = 0; i < 5; i++) s.bar([0.106, 0.215 + i * 0.034, 0.078], [0.106, 0.215 + i * 0.034, 0.122], 0.0026, 3);
+      s.digits(48, 0.43, 0.237, 1, 0.036).digits(48, 0.43, 0.237, -1, 0.036);
+      // Pritsche hinten: Kisten, Kabeltrommel
+      s.at([-0.51, 0.194, 0.15], () => s.chest(0.1, 0.05, 0.09, "can")).at([-0.51, 0.194, -0.15], () => s.lathe(0, 0.036, 0, ["ash", [-0.032, 0.036], [-0.024, 0.036], "iron", [-0.024, 0.026], [0.024, 0.026], "ash", [0.024, 0.036], [0.032, 0.036]], N(7), "z", { both: 1 }));
     });
-    wheels(part, [0.36, -0.2, -0.4], 0.09, 0.075, 0.2, 9);
-    part("launcher", { at: [-0.24, 0.203, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, ["gun", [0, 0.15], [0.02, 0.15], 0.4, [0.02, 0.135], [0.055, 0.12]], 12, "y");
-      s.mir(() => s.c(0.7).side([[-0.09, 0.05], [0.07, 0.05], [0.04, 0.16], [-0.03, 0.16]], 0.05, 0.075, { bev: 0.006 }));
-      s.move(0, 0.15, 0).turn("z", 0.42);
-      s.c("mil").box(0, 0, 0, 0.12, 0.03, 0.4, { bev: 0.008 }).box(-0.2, 0, 0, 0.05, 0.025, 0.4);
+    wheels(part, TRUCK.x.slice(0, 1), TRUCK.x.slice(1), TRUCK.r, TRUCK.z, "wheel", { w: TRUCK.w, k: 11 });
+    const tur = part("launcher", { at: [-0.24, 0.194, 0], par: hull, mv: "aim" }, (s) => {
+      s.lathe(0, 0, 0, ["iron", [0, 0.15], [0.014, 0.148], 0.45, [0.018, 0.136], [0.05, 0.12]], N(11), "y").bolts(0.018, 0.142, 14, 0.0045);
+      // Lafette: zwei Wangen, Zylinder, Querträger mit vier Schienen
+      s.both((e) => {
+        s.c(0.6).slab(-0.02, 0.05, e * 0.075, 0.15, 0.115, 0.022, "b", [0.42, 1], [0.0, 0]);
+        s.lathe(-0.02, 0.15, e * 0.09, ["iron", [0, 0.022], [e * 0.01, 0.02]], N(6), "z");
+      });
+      s.c(0.4).tube([[0.1, 0.05, 0], [0.135, 0.12, 0]], 0.014, hi ? 7 : 5).c("bright").tube([[0.135, 0.12, 0], [0.165, 0.18, 0]], 0.008, 5);
+      s.move(0, 0.16, 0).turn("z", tilt);
+      s.c(0.5).slab(0, 0, 0, 0.07, 0.03, 0.4, "", [0.9, 1]).slab(-0.19, 0.002, 0, 0.04, 0.026, 0.4, "").slab(0.17, 0.002, 0, 0.03, 0.024, 0.4, "");
+      s.c("iron").both((e) => s.slab(-0.01, 0.004, e * 0.03, 0.4, 0.02, 0.014, ""));
       for (const z of [-0.165, -0.055, 0.055, 0.165]) {
-        s.c("gun").box(-0.06, 0.026, z, 0.46, 0.02, 0.026);
-        s.lathe(0, 0.08, z, ["pit", [-0.34, 0.022], "white", [-0.34, 0.034], [0.06, 0.034], 0.8, [0.06, 0.035], [0.14, 0.035],
-          "white", [0.14, 0.034], [0.22, 0.03], "gun", [0.27, 0.022], [0.35, 0]], 7, "x", { both: 1 });
-        for (const a of [0.785, 2.356, 3.927, 5.498])
-          for (const [x, l, k] of [[-0.34, 0.13, 0.042], [0.0, 0.08, 0.03]]) {
-            const p = (t, r) => [t, 0.08 + sin(a) * r, z + cos(a) * r];
-            s.c(0.5).plate([p(x, 0.03), p(x + l, 0.03), p(x + l * 0.3, 0.034 + k), p(x, 0.034 + k)], [0, cos(a), -sin(a)], 1);
-          }
+        s.c("iron").slab(-0.045, 0.03, z, 0.46, 0.018, 0.022, "", [1, 0.6]);
+        for (const x of [-0.2, 0.08]) s.c(0.4).slab(x, 0.044, z, 0.02, 0.012, 0.05, "");
+        s.lathe(0, 0.083, z, ["pit", [-0.32, 0.0], [-0.34, 0.022], "iron", [-0.345, 0.03], "white", [-0.336, 0.034], [0.05, 0.034], 0.85, [0.052, 0.0345], [0.13, 0.0345], "white", [0.132, 0.034], [0.2, 0.0325], [0.255, 0.0245], "iron", [0.258, 0.0238], [0.312, 0.0125], [0.345, 0]], hi ? 10 : 7, "x", { open: 1 });
+        for (let i = 0; i < 4; i++) {
+          const a = PI / 4 + (i * PI) / 2,
+            p = (x, h, t) => [x, 0.083 + sin(a) * h + cos(a) * t, z + cos(a) * h - sin(a) * t];
+          for (const [x, l, k, v] of [[-0.336, 0.12, 0.044, 0.6], [-0.03, 0.085, 0.03, 0.42]]) s.c(v).shell([-0.0018, 0.0018].map((t) => [p(x, 0.03, t), p(x + l, 0.03, t), p(x + l * 0.42, 0.032 + k, t), p(x, 0.032 + k, t)]));
+        }
       }
     });
-    part("radar", { at: [0.2, 0.445, 0.06], mv: "spin", sp: 1.4 }, (s) => {
-      s.lathe(0, -0.055, 0, ["gun", [0, 0.022], [0.06, 0.016]], 7, "y").turn("z", 0.3);
-      s.lathe(0, 0.05, 0, [0.7, [-0.005, 0.02], [0.012, 0.07], [0.036, 0.1], "mil", [0.03, 0.094], [0.01, 0.06], [0.004, 0]],
-        11, "x", { both: 1 });
-      s.c("gun").bar([0, 0.05, 0], [0.075, 0.05, 0], 0.006).box(0.075, 0.038, 0, 0.018, 0.024, 0.024);
+    part("radar", { at: [0.2, 0.448, 0.055], par: hull, mv: "spin", sp: 1.4 }, (s) => {
+      s.c("iron").both((e) => s.bar([0, -0.012, e * 0.02], [0, 0.05, e * 0.034], 0.0055, 4)).slab(0, -0.016, 0, 0.034, 0.014, 0.06, "");
+      s.move(0, 0.052, 0).turn("z", 0.3);
+      const n = N(10);
+      s.lathe(0, 0, 0, [0.62, [-0.012, 0.018], [-0.004, 0.05], [0.014, 0.082], [0.034, 0.104], 0.9, [0.038, 0.102], [0.018, 0.076], [0.004, 0.044], [0.0, 0]], n, "x", { both: 1 });
+      s.c("iron");
+      if (hi) for (let i = 0; i < 6; i++) s.push().turn("x", (i / 6) * TAU).tube([[-0.014, 0.016, 0], [-0.007, 0.052, 0], [0.012, 0.086, 0]], 0.0035, 3, { cap: false }).pop();
+      for (let i = 0; i < 3; i++) s.push().turn("x", (i / 3) * TAU + 0.5).tube([[0.026, 0.084, 0], [0.098, 0.004, 0]], 0.0026, 3, { cap: false }).pop();
+      s.c("white").lathe(0, 0, 0, [[0.086, 0.011], [0.108, 0.013], "iron", [0.108, 0.008], [0.116, 0]], 6, "x", { both: 1 });
     });
-    return { muz: [-0.165, -0.055, 0.055, 0.165].map((z) => [2, 0.34 * cos(0.42) - 0.08 * sin(0.42),
-      0.15 + 0.34 * sin(0.42) + 0.08 * cos(0.42), z]) };
+    return { muz: [-0.165, -0.055, 0.055, 0.165].map((z) => [tur, 0.34 * cos(tilt) - 0.083 * sin(tilt), 0.16 + 0.34 * sin(tilt) + 0.083 * cos(tilt), z]) };
   };
 
   // Raketenwerfer: Haubenwagen mit Planendach, dahinter ein steiler Block aus zwölf Rohren
   M.W = (part) => {
-    part("hull", (s) => {
-      lorry(s);
-      s.c(0.8).box(0.42, 0.13, 0, 0.27, 0.145, 0.21, { bev: 0.022, top: [0.94, 0.8] });
-      s.c("pit").dec(0.5565, 0.2, 0, 0.13, 0.09, "x").c("steel").rep(4, (i) => s.dec(0.559, 0.17 + i * 0.022, 0, 0.125, 0.009, "x"));
-      s.c("pit").mir(() => s.rep(3, (i) => s.dec(0.36 + i * 0.045, 0.205, 0.1035, 0.026, 0.05, "z")));
-      s.c(0.55).box(0.2, 0.13, 0, 0.2, 0.15, 0.4, { bev: 0.014 });
-      s.cabin(0.195, 0.278, 0, 0.17, 0.085, 0.36, "sail", { top: [0.92, 0.92], lean: [-0.015, 0], post: 0.55 });
-      s.mir(() => {
-        s.c("mil").side([[0.22, 0.13], [0.27, 0.205], [0.42, 0.205], [0.5, 0.15], [0.505, 0.165], [0.425, 0.222],
-          [0.262, 0.222], [0.208, 0.135]], 0.1, 0.245);
-        s.eye(0.55, 0.2, 0.15, 0.03).c("white").box(0.55, 0.11, 0.215, 0.036, 0.034, 0.012);
-        s.c("mil").box(-0.52, 0.05, 0.2, 0.03, 0.15, 0.03).lid(-0.52, 0, 0.2, 0.07, 0.04, 0.07, 0.01);
+    const hi = fein(),
+      tilt = 0.52;
+    const hull = part("hull", { mv: "hull", sp: 0.6 }, (s) => {
+      lorry(s, 0.45);
+      // Motorhaube: gewölbt, Kühler mit Stäben, Lüftungsschlitze, Figur obenauf
+      const H = (x, w, y0, y1) => [[x, y0, -w], [x, y1 - 0.045, -w], [x, y1 - 0.012, -w * 0.72], [x, y1, -w * 0.3], [x, y1, w * 0.3], [x, y1 - 0.012, w * 0.72], [x, y1 - 0.045, w], [x, y0, w]];
+      s.shell([H(0.548, 0.088, 0.13, 0.272), H(0.5, 0.098, 0.128, 0.286), H(0.27, 0.118, 0.126, 0.302)], { paint: (i, j) => (i < 0 ? 0.35 : j == 7 ? 0.1 : j == 0 || j == 6 ? 0.62 : 0.85) });
+      s.c("pit").slab(0.549, 0.148, 0, 0.004, 0.098, 0.136, "r").c("iron");
+      s.rep(hi ? 6 : 4, (i) => s.slab(0.553, 0.146, (i / (hi ? 5 : 3) - 0.5) * 0.124, 0.006, 0.102, 0.007, "r"));
+      s.both((e) => {
+        s.on([0.4, 0.21, e * 0.6], [0, 0, -e], () => s.c("pit").dec(0, 0.0012, 0, 0.13, 0.05).c(0.5).rep(hi ? 6 : 3, (i) => s.slab((i / (hi ? 5 : 2) - 0.5) * 0.112, 0, 0, 0.014, 0.007, 0.05, "b", [0.5, 1])));
+        s.on([0.45, 0.6, e * 0.035], [0, -1, 0], () => s.c("iron").grab([-0.02, 0, 0], [0.02, 0, 0], 0.01));
       });
-      s.lathe(0.07, 0.3, 0.09, ["rub", [0, 0.088], [0.045, 0.088], [0.05, 0.05], "mil", [0.036, 0.04]], 10, "x", { both: 1 })
-        .c("mil").box(0.075, 0.2, 0, 0.03, 0.12, 0.3);
-      s.jerry(0.075, 0.2, -0.11).jerry(0.075, 0.2, -0.17, "mil");
+      // Kotflügel als Bogen, Trittbretter, große Scheinwerfer
+      s.arch(TRUCK.x[0], TRUCK.r, 0.12, 0.096, 0.25, 0.72, -0.05, PI - 0.5);
+      s.both((e) => {
+        s.c("iron").slab(0.185, 0.112, e * 0.215, 0.19, 0.01, 0.072, "").c("ash").slab(0.185, 0.122, e * 0.215, 0.17, 0.004, 0.06, "b");
+        s.at([0.452, 0.21, e * 0.176], () => s.beam(0.03, 0.72));
+        s.c("iron").tube([[0.5, 0.13, e * 0.14], [0.58, 0.115, e * 0.14]], 0.009, 5);
+      });
+      s.c("iron").slab(0.585, 0.098, 0, 0.022, 0.04, 0.43, "").c("white").both((e) => s.slab(0.597, 0.102, e * 0.19, 0.002, 0.032, 0.026, ""));
+      for (const q of [-0.09, 0.09]) s.at([0.592, 0.128, q], () => s.shackle(0.8));
+      // Fahrerhaus: Türen, geteilte Klappscheibe, Planendach mit Bügeln, Fahrer
+      s.wedge([[0.275, 0.128, 0.196, ""], [0.1, 0.128, 0.196, 0.4], [0.1, 0.285, 0.2, "pit"], [0.27, 0.285, 0.2, 0.62]], 0.55);
+      s.both((e) => {
+        s.c(0.66).slab(0.185, 0.148, e * 0.1985, 0.13, 0.128, 0.006, "").c("iron").slab(0.135, 0.245, e * 0.203, 0.03, 0.006, 0.006, "").at([0.25, 0.17, e * 0.2], () => s.hinge(0.022, "x")).at([0.25, 0.25, e * 0.2], () => s.hinge(0.022, "x"));
+        s.pane([[0.272, 0.288, e * 0.008], [0.272, 0.288, e * 0.186], [0.252, 0.368, e * 0.178], [0.252, 0.368, e * 0.008]], [0.97, 0.24, 0], 0.5, 0.008);
+        s.pane([[0.272, 0.288, e * 0.008], [0.272, 0.288, e * 0.186], [0.252, 0.368, e * 0.178], [0.252, 0.368, e * 0.008]].map(([x, y, q]) => [x - 0.006, y, q]), [-0.97, -0.24, 0], 0.4, 0.008);
+        s.c("iron").tube([[0.105, 0.285, e * 0.19], [0.112, 0.362, e * 0.178]], 0.0045, 4);
+        mirror(s, 0.262, 0.33, 0.19, e);
+      });
+      s.shell([[0.268, 0.368, 0.004], [0.205, 0.386, 0.012], [0.15, 0.382, 0.004], [0.094, 0.37, 0.0]].map(([x, y, b]) => [[x, y - 0.02, -0.196], [x, y, -0.182], [x, y + b, -0.07], [x, y + b, 0.07], [x, y, 0.182], [x, y - 0.02, 0.196], [x, y - 0.014, 0.17], [x, y - 0.012, -0.17]]), { g: 1, paint: () => "sail" });
+      s.at([0.155, 0.262, -0.09], () => crew(s, { hat: "helm", v: 0.9, coat: 0.45, look: 0.1, hands: [[0.065, 0.02, -0.03], [0.065, 0.02, 0.03]] }));
+      s.c("pit").plate([[0.1, 0.29, -0.19], [0.1, 0.29, 0.19], [0.108, 0.362, 0.18], [0.108, 0.362, -0.18]], DIR["-x"]);
+      // Zwischen Haus und Werfer: Ersatzrad, Kanister, Spaten
+      s.push().move(0.055, 0.288, 0.1).turn("y", -PI / 2).tyre(0.092, "wheel", { w: 0.062, k: 10 }).pop();
+      for (const [i, q] of [-0.06, -0.12].entries()) s.at([0.048, 0.194, q], () => s.can(i ? 0.5 : "can"));
+      s.at([-0.5, 0.194, 0.0], () => s.chest(0.1, 0.055, 0.2, "can"));
+      s.digits(26, 0.185, 0.21, 1, 0.05).digits(26, 0.185, 0.21, -1, 0.05);
     });
-    wheels(part, [0.36, -0.2, -0.4], 0.09, 0.075, 0.2, 9);
-    part("launcher", { at: [-0.27, 0.203, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, ["gun", [0, 0.15], [0.022, 0.15], "mil", [0.022, 0.13], [0.05, 0.12]], 12, "y");
-      s.mir(() => s.c("mil").side([[-0.13, 0.04], [0.06, 0.04], [0.09, 0.16], [0.0, 0.19]], 0.1, 0.13, { bev: 0.006 }));
-      s.move(0.0, 0.16, 0).turn("z", 0.52);
-      s.c(0.25).box(-0.14, -0.03, 0, 0.03, 0.26, 0.36, { bev: 0.008 }).box(0.14, -0.03, 0, 0.03, 0.26, 0.36, { bev: 0.008 });
+    wheels(part, TRUCK.x.slice(0, 1), TRUCK.x.slice(1), TRUCK.r, TRUCK.z, "wheel", { w: TRUCK.w, k: 11 });
+    const tur = part("launcher", { at: [-0.27, 0.194, 0], par: hull, mv: "aim" }, (s) => {
+      s.lathe(0, 0, 0, ["iron", [0, 0.15], [0.014, 0.148], 0.45, [0.018, 0.134], [0.045, 0.12]], N(11), "y").bolts(0.018, 0.142, 14, 0.0045);
+      s.both((e) => {
+        s.c(0.5).side([[-0.13, 0.04], [0.075, 0.04], [0.09, 0.15], [0.02, 0.2], [-0.06, 0.12]], e > 0 ? 0.108 : -0.13, e > 0 ? 0.13 : -0.108);
+        s.lathe(0.01, 0.165, e * 0.132, ["iron", [0, 0.026], [e * 0.01, 0.023]], N(7), "z");
+        s.c(0.4).tube([[0.1, 0.045, e * 0.06], [0.145, 0.13, e * 0.06]], 0.013, hi ? 7 : 5).c("bright").tube([[0.145, 0.13, e * 0.06], [0.175, 0.19, e * 0.06]], 0.0075, 5);
+      });
+      // Richtkanonier-Sitz und Kurbel links
+      s.c("iron").tube([[-0.06, 0.06, -0.13], [-0.06, 0.07, -0.19]], 0.006, 4).c("leather").slab(-0.06, 0.074, -0.19, 0.05, 0.012, 0.05, "");
+      s.c("iron").lathe(0.045, 0.125, -0.142, [[0, 0.024], [-0.005, 0.024], [-0.005, 0.017], [0, 0.017]], N(6), "z", { open: 1 }).c("opt").slab(0.05, 0.2, -0.142, 0.03, 0.022, 0.018, "").c("iron").bar([0.045, 0.16, -0.14], [0.05, 0.205, -0.142], 0.005, 4);
+      s.move(0.0, 0.165, 0).turn("z", tilt);
+      // Rahmen: drei Spanten umfassen alle Rohre, Längsholme
+      for (const x of [-0.2, 0.0, 0.2]) {
+        s.c(x ? 0.35 : 0.5).slab(x, -0.016, 0, 0.018, 0.012, 0.35, "").slab(x, 0.224, 0, 0.018, 0.01, 0.35, "").both((e) => s.slab(x, -0.016, e * 0.17, 0.018, 0.25, 0.01, ""));
+      }
+      s.c("iron").both((e) => s.slab(0, -0.03, e * 0.1, 0.46, 0.016, 0.02, ""));
       for (let r = 0; r < 3; r++)
         for (let c = 0; c < 4; c++) {
-          const y = 0.028 + r * 0.076,
-            z = (c - 1.5) * 0.08;
-          s.lathe(0, y, z, [r == 2 ? 0.9 : 0.5, [-0.27, 0.036], [0.27, 0.036], ...(r == 2 ? ["white", [0.285, 0.034]] : []),
-            "pit", [0.27, 0.028], "brass", [0.27, 0.024], [0.305, 0]], 6, "x");
-          s.c("pit").plate(ring("x", 0, y, z, 0.03, -0.272, 5), DIR["-x"]);
+          const y = 0.028 + r * 0.077,
+            z = (c - 1.5) * 0.081;
+          s.lathe(0, y, z, [[0.45, 0.62, 0.92][r], [-0.272, 0.034], [-0.266, 0.0375], [0.256, 0.0375], "white", [0.258, 0.0375], [0.274, 0.0365], "pit", [0.274, 0.0305], [0.262, 0.03], "brass", [0.262, 0.026], [0.284, 0.0225], [0.312, 0.009], [0.318, 0]], hi ? 9 : 6, "x", { open: 1 });
+          s.c("pit").plate(ring("x", 0, y, z, 0.03, -0.2725, hi ? 8 : 5), DIR["-x"]);
+          if (hi) s.c("iron").plate(ring("x", 0, y, z, 0.013, -0.274, 5), DIR["-x"]);
         }
     });
     return { muz: [0, 1, 2, 3, 4, 5].map((i) => {
-      const y = 0.028 + (i % 3) * 0.076;
-      return [2, 0.3 * cos(0.52) - y * sin(0.52), 0.16 + 0.3 * sin(0.52) + y * cos(0.52), (i - 2.5) * 0.05];
+      const y = 0.028 + (i % 3) * 0.077;
+      return [tur, 0.3 * cos(tilt) - y * sin(tilt), 0.165 + 0.3 * sin(tilt) + y * cos(tilt), (i - 2.5) * 0.05];
     }) };
   };
 
   // Skimmer: Luftkissen mit Schürze, zwei großen Mantelpropellern und Hubgebläse
   M.s = (part) => {
-    part("hull", (s) => {
-      // Umriss mit runden Ecken, k = Abstand vom Kern
-      const out = (k) =>
+    const hi = fein();
+    const hull = part("hull", (s) => {
+      // Umriss mit runden Ecken, k = Abstand vom Kern; die Schürze ist in Falten gelegt
+      const m = hi ? 9 : 4,
+        out = (k, fold = 0) =>
           [[0.36, 0.2], [-0.44, 0.25], [-0.44, -0.25], [0.36, -0.2]].flatMap(([x, z], j) =>
-            [0, 1, 2, 3].map((i) => {
-              const t = ((j + i / 3) * PI) / 2;
-              return [x + cos(t) * k * (j % 3 ? 0.75 : 1.25), z + sin(t) * k];
+            Array.from({ length: m }, (_, i) => {
+              const t = ((j + i / (m - 1)) * PI) / 2,
+                q = k * (1 + (i % 2 ? fold : -fold));
+              return [x + cos(t) * q * (j % 3 ? 0.75 : 1.25), z + sin(t) * q];
             }),
           ),
-        lift = (y, k) => out(k).map(([x, z]) => [x, y, z]);
-      s.c("rub").soft(() => s.loft([lift(0, 0.09), lift(0.03, 0.135), lift(0.075, 0.145), lift(0.115, 0.12),
-        lift(0.13, 0.08)], { cap: false }));
-      s.c("pit").soft(() => s.loft([lift(0.066, 0.147), lift(0.076, 0.149), lift(0.086, 0.145)], { cap: false }));
-      s.c(0.3).ext(out(0.115), 0.125, 0.16, { bev: 0.012 });
-      s.c("mil").ext(out(0.085), 0.158, 0.166);
-      // Aufbau, Brücke
-      s.c(0.75).lid(0.0, 0.164, 0, 0.42, 0.1, 0.36, 0.016, [0.94, 0.9], 0.05);
-      s.cabin(0.08, 0.262, 0, 0.19, 0.08, 0.25, 0.95, { top: [0.76, 0.9], lean: [-0.02, 0] });
-      // Hubgebläse
-      s.lathe(-0.11, 0.26, 0, [0.4, [0, 0.105], [0.03, 0.1], [0.03, 0.085], "pit", [0.004, 0.085]], 14, "y");
-      s.c("steel").rep(6, (i) => s.push().move(-0.11, 0.275, 0).turn("y", (i * PI) / 3)
-        .plate([[0.015, 0, -0.01], [0.082, 0.004, -0.018], [0.082, -0.004, 0.018], [0.015, 0, 0.01]], DIR.y).pop());
-      s.lathe(-0.11, 0.262, 0, ["mil", [0, 0.02], [0.02, 0.016]], 7, "y");
-      s.mir(() => {
-        // Mantel, Pylon, Leitwerk
-        s.lathe(-0.4, 0.33, 0.165,
-          [0.85, [-0.06, 0.13], [-0.02, 0.145], [0.055, 0.145], [0.065, 0.137], "pit", [0.05, 0.128], [-0.06, 0.124]], 16, "x",
-          { open: 1 });
-        s.c("mil").box(-0.4, 0.16, 0.165, 0.09, 0.05, 0.12, { top: [0.8, 0.5] })
-          .lathe(-0.4, 0.33, 0.165, ["gun", [-0.055, 0.026], [0.03, 0.03], [0.05, 0.016]], 8, "x", { both: 1 });
-        s.c("gun").box(-0.39, 0.2, 0.165, 0.03, 0.25, 0.012);
-        for (const z of [0.115, 0.215]) s.c(0.5).box(-0.51, 0.215, z, 0.07, 0.225, 0.012, { lean: [-0.015, 0] });
-        s.c("gun").box(-0.5, 0.165, 0.165, 0.03, 0.05, 0.12);
-        // Beiwerk am Rand
-        s.c("olive").lid(0.02, 0.165, 0.235, 0.12, 0.05, 0.08).c("mil").lid(0.16, 0.165, 0.235, 0.12, 0.04, 0.08);
-        s.eye(0.47, 0.185, 0.15, 0.024).ring(-0.17, 0.215, 0.186, 0.04);
-        s.c("haz").dec(-0.45, 0.1675, 0.29, 0.1, 0.05);
+        // zwischen den Ecken weitere Stützpunkte, damit auch die geraden Seiten Falten werfen
+        long = (k, fold) => {
+          const P = out(k, fold);
+          return P.flatMap((p, i) => {
+            const q = P[(i + 1) % P.length],
+              l = hypot(q[0] - p[0], q[1] - p[1]),
+              n = hi && l > 0.12 ? 2 * Math.round(l / 0.09) : l > 0.12 ? 2 : 1,
+              o = unitv([q[1] - p[1], 0, p[0] - q[0]]);
+            return Array.from({ length: n }, (_, u) => {
+              const g = u ? (u % 2 ? fold : -fold) * k * 0.8 : 0;
+              return [mix(p[0], q[0], u / n) + o[0] * g, mix(p[1], q[1], u / n) + o[2] * g];
+            });
+          });
+        },
+        lift = (y, k, fold = 0) => long(k, fold).map(([x, z]) => [x, y, z]);
+      s.c("rub").shell([lift(0.0, 0.082, 0.07), lift(0.018, 0.118, 0.055), lift(0.05, 0.142, 0.045), lift(0.082, 0.143, 0.03), lift(0.112, 0.124, 0.01)], { g: 1, cap: [0, 0] });
+      // Scheuerleiste, Bordwand, Deck
+      s.c("iron").shell([lift(0.108, 0.126), lift(0.108, 0.132), lift(0.12, 0.132), lift(0.12, 0.122)], { cap: [0, 0] });
+      s.c(0.5).shell([lift(0.118, 0.122), lift(0.158, 0.112)], { cap: [0, 0] }).c(0.75).shell([lift(0.158, 0.112), lift(0.165, 0.108), lift(0.165, 0.096)], { cap: [0, 0] });
+      s.c("deck").plate(lift(0.1625, 0.1), DIR.y);
+      const top = (x, q, f) => s.on([x, 0.8, q], [0, -1, 0], f);
+      // Bugrampe mit Warnkante, weiße Marken
+      s.c(0.6).slab(0.42, 0.163, 0, 0.1, 0.006, 0.24, "b").c("haz").slab(0.462, 0.169, 0, 0.012, 0.0015, 0.24, "b").c("white").slab(0.29, 0.1632, 0, 0.012, 0.0015, 0.46, "b");
+      // Aufbau mit Scheiben ringsum, Brücke
+      const C = (x, w, y) => [x, y, w];
+      s.wedge([[0.215, 0.163, 0.172, ""], [-0.235, 0.163, 0.18, 0.5], [-0.225, 0.256, 0.166, 0.72], [0.15, 0.256, 0.16, 0.6]], 0.62);
+      s.wedge([[0.152, 0.256, 0.128, ""], [-0.0, 0.256, 0.128, 0.7], [0.002, 0.338, 0.112, 0.95], [0.108, 0.338, 0.108, 0.7]], 0.8);
+      const W = (u, q) => [mix(0.152, 0.108, u), mix(0.256, 0.338, u), q * (1 - u * 0.15)];
+      s.both((e) => {
+        s.pane([W(0.16, e * 0.005), W(0.16, e * 0.12), W(0.86, e * 0.12), W(0.86, e * 0.005)], [0.88, 0.47, 0], 0.55);
+        s.on([0.07, 0.3, e * 0.6], [0, 0, -e], () => s.pane([[-0.058, 0, -0.028], [0.056, 0, -0.028], [0.034, 0, 0.028], [-0.058, 0, 0.028]].map(([x, y, q]) => [x, y, -q * e]), DIR.y, 0.55));
+        // Seite des Aufbaus: Bullaugen, Tür, Rettungsring, Handlauf
+        for (const x of [0.105, 0.045]) s.on([x, 0.212, e * 0.6], [0, 0, -e], () => s.lathe(0, 0, 0, [0.45, [0, 0.021], [0.005, 0.02], "glass", [0.005, 0.014], [0.003, 0]], N(7), "y"));
+        s.on([-0.045, 0.21, e * 0.6], [0, 0, -e], () => s.c(0.78).slab(0, 0, 0, 0.055, 0.005, 0.078, "b", [0.94, 0.95]).c("iron").slab(0.015, 0.005, 0, 0.008, 0.005, 0.014, "b"));
+        s.on([-0.155, 0.212, e * 0.6], [0, 0, -e], () => s.lathe(0, 0.006, 0, ["#d8d2c2", [-0.008, 0.026], [0, 0.036], [0.008, 0.026], [0, 0.018], [-0.008, 0.026]], N(8), "y", { open: 1 }).c("#c8683a").rep(hi ? 4 : 2, (i) => s.push().turn("y", (i / (hi ? 4 : 2)) * TAU + 0.6).slab(0.026, -0.0015, 0, 0.021, 0.0165, 0.012, "").pop()));
+        // Reling
+        s.c("iron");
+        const R = [[0.33, 0.235], [0.2, 0.262], [0.05, 0.276], [-0.1, 0.29], [-0.25, 0.302]];
+        for (const y of hi ? [0.19, 0.212] : [0.212]) s.tube(R.map(([x, q]) => [x, y, e * q]), 0.0026, 3);
+        for (const [x, q] of R) s.bar([x, 0.163, e * q], [x, 0.212, e * q], 0.0032, 3);
+        // Kisten, Taue, Lichter
+        s.at([-0.09, 0.163, e * 0.232], () => (e > 0 ? s.chest(0.13, 0.045, 0.062, "can") : s.bale(0.14, 0.024, "x")));
+        s.at([0.07, 0.163, e * 0.225], () => (e > 0 ? s.keg(0.05, 0.026, 0.5) : s.chest(0.1, 0.04, 0.055, "can")));
+        s.at([0.385, 0.165, e * 0.185], () => s.beam(0.02, 0.6));
+        s.c("haz").slab(-0.44, 0.164, e * 0.3, 0.13, 0.002, 0.035, "b");
+        // Mantelpropeller: Ring mit Lippe, Leitwerk, Nabe, Pylon
+        s.lathe(-0.4, 0.33, e * 0.165, [0.9, [-0.055, 0.128], [-0.058, 0.133], [-0.03, 0.144], "white", [-0.004, 0.1475], [0.008, 0.148], 0.9, [0.012, 0.148], [0.052, 0.149], 0.6, [0.062, 0.146], [0.066, 0.138], "pit", [0.056, 0.13], [-0.055, 0.126]], N(13), "x", { open: 1 });
+        s.c(0.5).slab(-0.4, 0.16, e * 0.165, 0.1, 0.05, 0.11, "b", [0.75, 0.45]).lathe(-0.4, 0.33, e * 0.165, ["gun", [-0.062, 0.012], [-0.05, 0.026], [0.02, 0.031], [0.05, 0.022], [0.062, 0]], N(7), "x", { both: 1 });
+        s.c("gun");
+        for (let i = 0; i < 4; i++) s.push().move(-0.375, 0.33, e * 0.165).turn("x", PI / 4 + (i * PI) / 2).slab(0, 0.026, 0, 0.034, 0.104, 0.008, "bt").pop();
+        for (const q of [0.108, 0.165, 0.222]) s.c(q == 0.165 ? 0.75 : 0.55).shell([-0.005, 0.005].map((t) => [[-0.462, 0.222, e * q + t], [-0.545, 0.222, e * q + t * 0.3], [-0.552, 0.436, e * q + t * 0.3], [-0.47, 0.436, e * q + t]]));
+        s.c("iron").slab(-0.5, 0.166, e * 0.165, 0.05, 0.056, 0.13, "b", [0.7, 1]).slab(-0.505, 0.436, e * 0.165, 0.05, 0.008, 0.13, "");
       });
-      s.lathe(0.02, 0.36, 0, ["gun", [0, 0.012], [0.12, 0.008]], 5, "y").c("white").box(0.02, 0.44, 0, 0.012, 0.022, 0.14);
-      s.c("white").dec(0.355, 0.1675, 0, 0.03, 0.44);
+      // Hubgebläse hinter der Brücke mit Schutzgitter
+      s.lathe(-0.115, 0.256, 0, [0.5, [0, 0.105], [0.026, 0.101], 0.8, [0.03, 0.098], [0.03, 0.086], "pit", [0.004, 0.084], [0.004, 0]], N(12), "y");
+      s.c("iron").rep(hi ? 8 : 6, (i) => s.push().move(-0.115, 0.268, 0).turn("y", (i * TAU) / (hi ? 8 : 6)).plate([[0.014, 0.004, -0.008], [0.08, 0.008, -0.022], [0.08, -0.004, 0.018], [0.014, -0.003, 0.008]], DIR.y).pop());
+      s.lathe(-0.115, 0.262, 0, ["gun", [0, 0.02], [0.018, 0.016], [0.024, 0]], N(6), "y");
+      if (hi) for (const r of [0.04, 0.066]) s.lathe(-0.115, 0.287, 0, ["iron", [0, r - 0.0025], [0.004, r]], 14, "y", { open: 1 });
+      if (hi) s.c("iron").rep(4, (i) => s.push().move(-0.115, 0.289, 0).turn("y", (i * PI) / 4 + 0.2).bar([-0.09, 0, 0], [0.09, 0, 0], 0.0025, 3).pop());
+      // Mast mit Radarbalken, Rettungsinsel, Antennenfuß, Nummer
+      s.lathe(0.03, 0.338, 0, ["iron", [0, 0.013], [0.05, 0.009], [0.13, 0.006]], 6, "y").c("white").slab(0.03, 0.4, 0, 0.016, 0.018, 0.13, "").c("iron").tube([[0.03, 0.445, -0.05], [0.03, 0.445, 0.05]], 0.003, 3);
+      top(-0.2, 0.1, () => s.c("white").lathe(0, 0.02, 0, [[-0.04, 0.014], [-0.034, 0.02], [0.034, 0.02], [0.04, 0.014]], N(6), "x", { both: 1 }));
+      top(0.055, 0.075, () => s.c("white").slab(0, 0, 0, 0.06, 0.002, 0.05, "b"));
+      s.digits(19, -0.2, 0.139, 1, 0.034).digits(19, -0.2, 0.139, -1, 0.034);
+      top(-0.205, -0.1, () => s.mount(0.6));
     });
     part("props", { at: [[-0.41, 0.33, 0.165], [-0.41, 0.33, -0.165]], mv: "spin", ax: [1, 0, 0], sp: 26 }, (s) => {
-      s.rep(4, (i) => s.push().turn("x", (i * PI) / 2).c("wood").box(0, 0.02, 0, 0.012, 0.1, 0.03, { top: [0.6, 0.8] }).pop());
+      for (let i = 0; i < 5; i++) s.push().turn("x", (i * TAU) / 5).c("ash").plate([[-0.012, 0.022, -0.008], [0.012, 0.022, 0.008], [0.006, 0.108, 0.02], [-0.006, 0.108, -0.014]], DIR.x, 1).c("haz").plate([[-0.006, 0.108, -0.014], [0.006, 0.108, 0.02], [0.004, 0.121, 0.017], [-0.004, 0.121, -0.012]], DIR.x, 1).pop();
+      s.lathe(-0.016, 0, 0, ["bright", [0, 0.026], [-0.03, 0.02], [-0.048, 0]], N(6), "x");
     });
-    part("turret", { at: [0.36, 0.166, 0], mv: "aim" }, (s) => {
-      s.lathe(0, 0, 0, [0.3, [0, 0.095], [0.02, 0.095], 0.9, [0.022, 0.085], [0.06, 0.078], [0.085, 0.05], [0.09, 0]], 12, "y");
-      s.c("mil").box(0.065, 0.025, 0, 0.05, 0.04, 0.09, { bev: 0.008 }).c("glass").box(-0.01, 0.08, 0.02, 0.03, 0.02, 0.03);
+    part("whip", { at: [-0.205, 0.258, -0.1], par: hull, mv: "whip" }, (s) => s.whip(0, 0, 0, 0.22, 0));
+    const tur = part("turret", { at: [0.33, 0.164, 0], par: hull, mv: "aim" }, (s) => {
+      s.lathe(0, 0, 0, ["iron", [0, 0.092], [0.01, 0.092], 0.6, [0.012, 0.086], [0.05, 0.081], 0.92, [0.076, 0.064], [0.092, 0.034], [0.095, 0]], N(11), "y").bolts(0.01, 0.088, 12, 0.004);
+      s.c(0.5).slab(0.07, 0.018, 0, 0.05, 0.05, 0.096, "", [0.7, 0.86], [-0.006, 0]);
+      s.on([-0.02, 0.6, 0.028], [0, -1, 0], () => s.port(0.026, 0.8, 6)).on([0.02, 0.6, -0.034], [0, -1, 0], () => s.scope(0.5, 0.02, 0.018));
+      s.both((e) => s.c("can").slab(0.03, 0.02, e * 0.088, 0.055, 0.038, 0.024, "b"));
     });
-    part("gun", { at: [0.085, 0.046, 0], par: 2, mv: "recoil" }, (s) => {
-      s.mir(() => s.lathe(0, 0, 0.022,
-        ["gun", [0, 0.015], [0.07, 0.014], "steel", [0.07, 0.009], [0.16, 0.009], "gun", [0.16, 0.013], [0.18, 0.013], "pit"],
-        6));
-    });
-    return { muz: [[3, 0.18, 0, 0.022], [3, 0.18, 0, -0.022]] };
+    const gun = part("gun", { at: [0.09, 0.046, 0], par: tur, mv: "recoil" }, (s) => s.both((e) => s.lathe(0, 0, e * 0.024, ["iron", [0, 0.0155], [0.02, 0.0155], "gun", [0.022, 0.0125], [0.062, 0.0118], "iron", [0.064, 0.0078], [0.135, 0.0072], [0.137, 0.0115], [0.162, 0.0125], [0.162, 0.0075], "pit", [0.15, 0.0065], [0.15, 0]], N(6), "x", { open: 1 })));
+    return { muz: [[gun, 0.162, 0, 0.024], [gun, 0.162, 0, -0.024]] };
   };
 
   // ---------- Werft und Hangar ----------
@@ -4449,13 +5891,13 @@ const Models = (() => {
     if (memo[k]) return memo[k];
     const u = UN[k] || {},
       parts = [],
-      /** Neues Teil: Name, Lage und Bewegung (darf fehlen), Bauanweisung für net(); ao wie bei done(). Liefert seine Nummer. */
+      /** Neues Teil: Name, Lage und Bewegung (darf fehlen), Bauanweisung für net() oder Nummer des Teils mit demselben Netz; ao wie bei done(). Liefert seine Nummer. */
       part = (id, o, f, ao) => {
         if (typeof o == "function") [o, f, ao] = [{}, o, f];
         if (o.mv == "spin") o.ax = o.ax || DIR.y;
         // Was schwimmt, fliegt oder über dem Rumpf schwebt, bekommt keine Verschattung vom Boden her
         const free = !u.land || o.mv == "recoil" || o.mv == "spin";
-        return parts.push({ id, ...o, mesh: net(f, ao || (free ? { ground: false } : {})) }) - 1;
+        return parts.push({ id, ...o, mesh: f >= 0 ? parts[f].mesh : net(f, ao || (free ? { ground: false } : {})) }) - 1;
       },
       m = { parts, ...M[k](part) },
       W = [];
@@ -4466,9 +5908,15 @@ const Models = (() => {
         o = p.par == null ? [0, 0, 0] : W[p.par];
       W[i] = L[0].map((v, j) => v + o[j]);
       for (const c of L)
-        for (let j = 0; j < 3; j++) {
-          lo[j] = Math.min(lo[j], p.mesh.box[0][j] + c[j] + o[j]);
-          hi[j] = Math.max(hi[j], p.mesh.box[1][j] + c[j] + o[j]);
+        for (let e = 0; e < 8; e++) {
+          // Exemplare dürfen gewendet und gedreht sein (siehe seat in army.js): Ecken einzeln umrechnen
+          const [x, y, z] = [0, 1, 2].map((j) => p.mesh.box[(e >> j) & 1][j]),
+            [u, a] = [c[3] ? -x : x, c[4] || 0],
+            q = [u * cos(a) - y * sin(a), u * sin(a) + y * cos(a), c[3] ? -z : z];
+          for (let j = 0; j < 3; j++) {
+            lo[j] = Math.min(lo[j], q[j] + c[j] + o[j]);
+            hi[j] = Math.max(hi[j], q[j] + c[j] + o[j]);
+          }
         }
     });
     m.muzzle = (m.muz || []).map(([i, ...q]) => q.map((v, j) => v + (i < 0 ? 0 : W[i][j])));

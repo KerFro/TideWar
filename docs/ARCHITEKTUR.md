@@ -514,9 +514,9 @@ Rundungen ab 8 Ecken feiner; `gl.js` setzt es je Güte, es gilt für Modelle, di
 `node tests/shot.mjs bild.png --url tests/dev/view.html --query "…" --until "window.frames_>10" --logs`. Ein Bild dauert zwei
 Sekunden, mehrere parallel sind in Ordnung. Fehler im Shader erscheinen mit Zeile und Quelltext in der Konsole.
 
-**Haushalt** (Karte 30 × 20, 1920 × 1080, RTX 4070): ultra ≤ 9 ms, high ≤ 5 ms, mid ≤ 3,3 ms, low ≤ 2,4 ms. Einheit ≤ 4000 Dreiecke
-bei `fine` 1 und ≤ 8 Teile, Infanteriefigur ≤ 600, Gebäude ≤ 4500, Baum ≤ 700, Boden ≤ 160 000. Aufbau einer Karte < 400 ms, aller
-Modelle < 900 ms.
+**Haushalt** (Karte 30 × 20, 1920 × 1080, RTX 4070): ultra ≤ 9 ms, high ≤ 5 ms, mid ≤ 3,3 ms, low ≤ 2,4 ms. Einheit ≤ 5000
+Dreiecke bei `fine` 1 und ≤ 9000 darüber, Infanteriefigur ≤ 800 und ≤ 1600, Gebäude ≤ 4500, Baum ≤ 700, Boden ≤ 160 000. Aufbau
+einer Karte < 400 ms, aller Modelle < 900 ms.
 
 ## 12. Modelle (`models.js`, `props.js`)
 
@@ -526,26 +526,46 @@ Modelle < 900 ms.
 {
   parts: [{
     id, mesh,                 // mesh = Shape….done()
-    at: [x, y, z],            // Lage im Elternteil; [[x,y,z], …] = mehrere Exemplare (Räder)
+    at: [x, y, z],            // Lage im Elternteil; [[x, y, z, w, a], …] = mehrere Exemplare (Räder, Kettenglieder),
+                              // w = 1: für die andere Seite gewendet, a = Winkel um z
+    to: [[x, y, z, w, a], …], // nur belt: Lage des nächsten Glieds, dorthin wandert jedes beim Fahren
     par: 0,                   // Nummer des Elternteils (kleiner als die eigene), fehlt = Wurzel
     mv, ax, sp, ph,           // Bewegung, siehe unten
     two: 1,                   // beidseitig zeichnen (Blätter, Tücher)
+    steer: 1,                 // roll: gelenktes Rad
+    elev: [lo, hi, ruhe],     // recoil: Rohr richtet sich zum Feuern auf, Neigungen im Bogenmaß
+    live: 1,                  // Besatzung: fehlt im Wrack
+    bone, who, when,          // Infanterie: Glied, an dem das Teil sitzt; Nummern der Männer; nur "calm" oder "fight"
     on: 1,                    // nur Props: 1 = nur zu sehen, solange Meridian den Bau hält, 0 = nur sonst; fehlt = immer
   }],
   len, h,                     // Länge und Höhe
   alt: 0,                     // Flughöhe über Grund
   muzzle: [[x, y, z], …],     // Mündungen in Ruhelage
-  squad: [[x, z], …],         // Infanterie: Aufstellung; parts beschreiben EINE Figur
+  squad: [[x, z, ruhe, gefecht], …], // Infanterie: Aufstellung und Haltungen; parts beschreiben EINE Figur
+  men: { hold, hold2, tip, run }, // Infanterie: linke Hand an der Waffe (Ruhe, Gefecht), Mündung, Haltung im Lauf
   smoke: [[x, y, z], …],      // nur Props: Mündungen für Rauch und Dampf
   lights: [[x, y, z, R, r, g, b, on], …], // nur Props: Lampen (Reichweite, Farbe), nachts an; on wie bei parts
   ray: [x, y, z, stärke],     // nur Props: Linse eines Leuchtfeuers; der Kegel kreist, solange Meridian den Bau hält
 }
 ```
 
-Bewegungen, die der Renderer ausführt: `spin` (dreht um `ax` mit `sp` rad/s: Rotor, Radar, Schraube) · `aim` (Turm, dreht um y
-zum Ziel) · `recoil` (Rohr, stößt beim Schuss entlang −x zurück) · `roll` (Rad, dreht beim Fahren um z, `sp` = Radius) ·
-`leg` (schwingt beim Gehen um z, `ph` 0 oder 1) · `sway` (pendelt um `ax`: Ausschlag `sp`, Phase `ph`) · `wave` (hebt und neigt sich
-wellenförmig, Phase `ph`: Leviathan) · `jaw` (öffnet sich beim Angriff um z) · `burn` (Triebwerksflamme, wächst mit der Fahrt).
+Bewegungen, die der Renderer ausführt: `spin` (dreht um `ax` mit `sp` rad/s: Rotor, Radar, Schraube) · `aim` (Turm, dreht um y zum
+Ziel) · `recoil` (Rohr, stößt beim Schuss entlang −x oder gegen `ax` zurück) · `roll` (Rad, dreht beim Fahren um z, `sp` = Radius)
+· `belt` (Kettenglied, wandert von `at` nach `to`, `sp` = Teilung) · `hull` (Aufbau, nickt und wankt auf seiner Federung, `sp` =
+Federweg, das Laufwerk bleibt am Boden) · `whip` (Antenne, biegt sich im Fahrtwind und schlägt nach) · `sway` (pendelt um `ax`:
+Ausschlag `sp`, Phase `ph`) · `wave` (hebt und neigt sich wellenförmig, Phase `ph`: Leviathan) · `jaw` (öffnet sich beim Angriff
+um z) · `burn` (Triebwerksflamme, wächst mit der Fahrt).
+
+**Landfahrzeuge** entstehen aus einem Baukasten am Anfang der Datei (`kit`): Luken, Winkelspiegel, Haken, Werkzeug, Kisten,
+Scheiben, Räder, dazu `running` (ganzes Kettenlaufwerk) und `wheels`. `s.at` stellt ein Kleinteil auf ebenen Grund, `s.on` auf
+jede schon gebaute Fläche. Was man nur aus der Nähe sieht, hängt an `fein()` (`fine` über 1). Ist die Bauanweisung eines Teils die
+Nummer eines früheren, teilen sich beide das Netz. Flächen mit `x: 1` (`s.veil`) zeichnet niemand: Sie werfen nur Verschattung, so
+liegt die Wanne hinter Rädern und Ketten dunkel, obwohl das eigene Teile sind. Beim Drehen laufen die Ketten gegeneinander.
+
+**Infanterie** hat ein Gerippe aus Rumpf, Kopf, Waffe und je zwei Oberschenkeln, Unterschenkeln, Füßen, Ober- und Unterarmen. Eine
+Haltung (`STANCE` in `army.js`) sind 32 Zahlen: Hüfte, Füße, Neigung, Waffe, Blick, freie Hände; Knie und Ellbogen rechnet `joint`
+aus. `squad` nennt je Mann mehrere Haltungen für die Ruhe und eine fürs Gefecht (`f.alert`), der Wechsel wird überblendet. Laufen,
+Atmen, Umsehen, Rückstoß und Ducken kommen in `limbs` dazu.
 
 Große Einheiten (`big`: Behemoth, Schlachtschiff, Träger) sind etwa 2,9 lang und haben ihren Mittelpunkt zwischen zwei Feldern.
 Schiffe: y = 0 ist die Wasserlinie. `Models.unit("B2")` ist die ausgelegte mobile Brücke auf Wasser.
