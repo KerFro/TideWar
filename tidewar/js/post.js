@@ -48,7 +48,7 @@ const Post = (() => {
           if (a1 <= a0) continue;
           if (lc[i].w < -1.5) {
             float h = sqrt(h2 + .012 * R * R), w = (atan((a1 + b) / h) - atan((a0 + b) / h)) / h;
-            c += lc[i].rgb * w * e2 * e2 / (R * R * R) * .03 * uV.w;
+            c += lc[i].rgb * w * e2 * e2 / (R * R * R) * min(.03, .4 / (R * R * R * R)) * uV.w; // weite Lichter (Einschläge) tauchen sonst das ganze Bild in Orange
           } else {
             float st = (a1 - a0) / 8.;
             for (int m = 0; m < 8; m++) {
@@ -385,7 +385,7 @@ const Post = (() => {
       if (rays > 0) {
         to(Z.r1);
         const dens = (env.dens || 0.0035) * 0.9 + 0.004,
-          lit = (0.25 + 0.75 * (env.night || 0)) * (0.1 + 32 * Math.min(0.03, env.dens || 0));
+          lit = (0.25 + 0.75 * (env.night || 0)) * (0.1 + 16 * Math.min(0.02, env.dens || 0)); // im Sturm sonst ein einziger Schein
         pRays.use().set({ iVP: cam.ivp, uV: [dens * rays * 6, 60, (env.water || 0) + 3.2, lit * rays] });
         GL.quad();
         to(Z.r2);

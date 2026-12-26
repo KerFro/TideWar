@@ -350,8 +350,8 @@ const Cinema = (() => {
       if (kill) {
         slow(0.28, 620);
         const f = Render.fall(d);
-        if (!far) dolly(s2, 260, "out").then(() => my == run && orbit(d));
-        else orbit(d);
+        if (!far) cut(s2); // Schnitt im Blitz der Explosion
+        orbit(d);
         await Promise.all([last, wait(620), f]);
       } else await wait(far ? 420 : 160);
       if (e.q && !kill) {

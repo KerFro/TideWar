@@ -27,6 +27,7 @@ const Film = (() => {
   //   wx    Wetter                               tide   Pegel −1, 0, 1 · to: Pegel, auf den er in der Einstellung läuft
   //   dark  Die Lampe im Turm ist aus            own    wem der Turm gehört (sonst der Liga)
   //   cam   [[Takt, Auge, Blickpunkt, Bildwinkel, open], …], dazwischen gleitet die Kamera · tall: Blickpunkt im Hochformat
+  //   lens  [[Takt, scharfer Punkt, Unschärfe 0..1], …]: Ab dem Takt zieht die Schärfe dorthin · hand: Unruhe der Handkamera
   //   U     [Einheit, Seite, Weg, { yaw, s: Sekunden für den Weg, wait }]; ein Weg aus einem Punkt heißt: steht dort
   //   say   [ab Takt, bis Takt, Zeile]           on     [[Takt, Funktion], …]
   const L = 1,
@@ -37,6 +38,7 @@ const Film = (() => {
       n: 2,
       h: 12.1,
       cam: [[0, [30.6, 0.62, 15.2], [22.9, 1.25, 5.5], 0.52], [2, [27.4, 0.86, 13.4], [22.7, 1.35, 5.5], 0.5]],
+      lens: [[0, [22.7, 1.3, 5.5], 0.34]],
       U: [["P", L, [[25.2, -0.3], [22, 0.6], [19, 1.4]], { s: 13 }]],
       say: [0.35, 1.9, "For forty years there was a light on Keeper’s Point."],
       on: [[0.12, () => say("foghorn", 0.5)]],
@@ -48,6 +50,7 @@ const Film = (() => {
       tide: 0,
       to: -1,
       cam: [[0, [7.6, 1.25, 8.2], [20, 0.95, 5.9], 0.6], [2, [9.6, 0.95, 7.5], [21.5, 1.05, 5.8], 0.56]],
+      lens: [[0, [16, 0.4, 6.5], 0.14], [1.35, [12.5, 0.2, 6.8], 0.24]],
       U: [["m", L, [[8.4, 6.9], [11.5, 6.8], [15, 7]], { s: 6.6, wait: 1.1 }], ["R", L, [[7.4, 5.6], [11, 5.7], [18, 5.9]], { s: 5, wait: 2.5 }]],
       say: [0.2, 1.85, "Twice a day the sea goes out, and you can walk to it."],
       on: [[0, () => say("ebb", 0.8)], [0.5, () => say("gull", 0.6)], [1.3, () => say("gull", 0.4)]],
@@ -60,6 +63,7 @@ const Film = (() => {
       to: 1,
       dark: 1,
       cam: [[0, [33.4, 0.85, 8.4], [22.7, 1.15, 5.6], 0.56], [2, [32.2, 0.95, 8.1], [22.7, 1.2, 5.6], 0.52]],
+      lens: [[0, [22.7, 1.2, 5.6], 0.3]],
       say: [0.2, 1.85, "Twice a day it comes back. The times hang in every kitchen."],
       on: [[0, () => say("flood", 0.8)], [0.75, () => (S.dark = 0)]],
     },
@@ -68,6 +72,7 @@ const Film = (() => {
       n: 2,
       h: 12.4,
       cam: [[0, [25.4, 1.6, 8.6], [22.66, 1.92, 5.5], 0.42], [2, [24.8, 1.66, 8], [22.68, 1.95, 5.5], 0.38]],
+      lens: [[0, [22.7, 1.9, 5.5], 0.42]],
       say: [1.05, 1.95, "Last night, the light went out."],
       on: [[0.75, () => ((S.dark = 1), say("stun", 0.5))]],
     },
@@ -78,6 +83,8 @@ const Film = (() => {
       wx: "storm",
       dark: 1,
       cam: [[0, [32.5, 0.62, 14.6], [23.2, 0.9, 6.5], 0.6], [1, [31.6, 0.62, 14.2], [22.9, 0.9, 6.5], 0.6]],
+      lens: [[0, [22.7, 1, 6.5], 0.4], [0.3, [28.5, 0.3, 12.8], 0.34]],
+      hand: 0.7,
       U: [
         ["C", PACT, [[28.6, 12.7], [24, 11.4]], { s: 9 }],
         ["C", PACT, [[26.4, 14.4], [21.4, 12.2]], { s: 9 }],
@@ -92,6 +99,8 @@ const Film = (() => {
       wx: "storm",
       dark: 1,
       cam: [[0, [18.2, 0.42, 8.2], [22.6, 0.5, 11.4], 0.72], [1, [18.6, 0.45, 8], [22.2, 0.5, 11], 0.72]],
+      lens: [[0, [21.4, 0.3, 10.6], 0.24]],
+      hand: 0.8,
       U: [
         ["C", PACT, [[23.4, 13], [21.7, 11.3]], { s: 6 }],
         ["T", PACT, [[21.8, 10.8], [20.6, 9.1]], { s: 4.6, wait: 0.2 }],
@@ -108,6 +117,8 @@ const Film = (() => {
       wx: "storm",
       dark: 1,
       cam: [[0, [18.4, 0.3, 7.6], [20.6, 0.42, 9.6], 0.8], [0.25, [18.3, 0.32, 7.5], [20.5, 0.42, 9.5], 0.8]],
+      lens: [[0, [20.6, 0.4, 9.8], 0.4]],
+      hand: 1,
       U: [["M", PACT, [[21, 10.2], [18.9, 8.2]], { s: 2.6 }], ["T", PACT, [[21.9, 9.6], [20.2, 8.2]], { s: 2.4 }]],
       on: [[0.02, () => boom([21.6, 10.8], 1.1)]],
     },
@@ -117,6 +128,8 @@ const Film = (() => {
       wx: "storm",
       dark: 1,
       cam: [[0, [31.2, 0.55, 14.2], [28.2, 0.62, 11.4], 0.66], [0.25, [31.1, 0.55, 14.1], [28.1, 0.62, 11.4], 0.66]],
+      lens: [[0, [29, 0.5, 11.6], 0.36]],
+      hand: 1,
       U: [["Y", PACT, [[29.4, 11.7], [27.6, 11.3]], { s: 6 }], ["K", L, [[19.5, 9]], {}]],
       on: [[0.01, () => shoot(0, 1)]],
     },
@@ -126,6 +139,8 @@ const Film = (() => {
       wx: "storm",
       dark: 1,
       cam: [[0, [13.4, 0.5, 12.6], [17.4, 0.62, 9.6], 0.6], [0.25, [13.5, 0.5, 12.5], [17.4, 0.62, 9.6], 0.6]],
+      lens: [[0, [17, 0.4, 11.3], 0.36]],
+      hand: 1,
       tall: [17, 0.75, 11],
       U: [["P", L, [[17.6, 11.3], [15.4, 11.2]], { s: 2.4 }]],
       on: [[0.03, () => lose(0)]],
@@ -136,6 +151,8 @@ const Film = (() => {
       wx: "storm",
       dark: 1,
       cam: [[0, [25.6, 0.5, 8.7], [23, 1, 5.9], 0.8], [0.25, [25.5, 0.5, 8.6], [23, 1, 5.9], 0.8]],
+      lens: [[0, [24, 0.7, 7.1], 0.4]],
+      hand: 1,
       U: [["b", PACT, [[24.6, 6.6], [23.4, 7.6]], { s: 3 }]],
       on: [[0.02, () => bolt(23.6, 3)]],
     },
@@ -152,6 +169,8 @@ const Film = (() => {
         [3.1, [18.8, 20, 33.4], [19.5, 0, 0.8], 0.6, 0],
         [4, [19.5, 20.6, 34], [19.5, 0, 0.6], 0.6, 0],
       ],
+      // Erst die Leute am Strand, dann das Ziel am Horizont, zuletzt das Modell auf dem Tisch
+      lens: [[0, [6.2, 0.5, 7.4], 0.5], [0.42, [22.7, 1.2, 5.5], 0.42], [1.3, [20, 0.6, 6], 0.16]],
       U: [
         ["K", L, [[6.4, 6.2]], { yaw: -0.05 }],
         ["T", L, [[5.7, 7.2]], { yaw: -0.1 }],
@@ -173,6 +192,7 @@ const Film = (() => {
   let S = null, // Stand der Karte
     t = 0,
     cur = -1, // laufende Einstellung
+    fresh = false, // erstes Bild nach einem Schnitt: Schärfe steht sofort
     next = 0, // nächster Eintrag in on
     figs = [], // Figuren der Einstellung in der Reihenfolge von U
     done = null, // erfüllt das Versprechen von play
@@ -230,7 +250,10 @@ const Film = (() => {
       one = (n, d) => lerp(K[i][n] ?? d, K[i + 1][n] ?? d, soft(k)),
       eye = v(1);
     eye[1] = max(eye[1], top(eye[0], eye[2]) + 0.16);
-    Stage.film({ eye, at: (innerWidth < innerHeight && s.tall) || v(2), fov: one(3, 0.6), open: clamp(one(4, 1)) });
+    const see = (innerWidth < innerHeight && s.tall) || v(2),
+      [, focus = see, dof = 0.3] = s.lens.findLast((l) => at >= l[0]) || [];
+    Stage.film({ eye, at: see, fov: one(3, 0.6), open: clamp(one(4, 1)), focus, dof, hand: s.hand || 0.12 }, fresh);
+    fresh = false;
   }
   const tide = (v) => {
     S.tide = { on: 1, intro: [], loop: [[v, 99]] };
@@ -251,6 +274,7 @@ const Film = (() => {
     const s = SHOTS[i];
     cur = i;
     next = 0;
+    fresh = true;
     S.hour = [].concat(s.h)[0];
     S.wx = { k: s.wx || "clear" };
     S.dark = s.dark ? 1 : 0;
