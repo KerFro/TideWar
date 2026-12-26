@@ -11,7 +11,8 @@ Semikolon, Zeilen bis ~115 Zeichen, sprechende kurze Namen, Kommentare nur, wo s
 
 Klassische `<script>`-Dateien ohne `import`/`export`. **Jede Datei definiert genau eine globale Konstante** (IIFE);
 Ausnahmen sind `data.js` (lauter Zahlen), `campaign.js` (dazu `CAST`) und `main.js` (dazu `View`). Dateien dürfen erst beim
-Aufruf (nicht beim Laden) auf später geladene zugreifen.
+Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt jede die Nummer der Fassung (`?v=2`), siehe
+`tests/pages.test.mjs`; sie steigt mit jeder Veröffentlichung.
 
 | Datei | Global | Aufgabe |
 | --- | --- | --- |
@@ -282,6 +283,8 @@ Namen: siehe Kopf von `sfx.js`.
   verstümmelt, falsch adressiert, mit gültiger Prüfsumme und unsinnigem Inhalt, dazu mehrere Fenster und gesperrten Speicher.
 - `tests/resume.test.mjs` schließt das Fenster in ungünstigen Augenblicken (mitten in der entscheidenden Runde, zu zweit im Nebel,
   nach versiegeltem Brief) und prüft, dass danach jede Seite genau das weiß und sieht, was sie vorher wusste und sah.
+- `tests/pages.test.mjs` lädt eine neue Fassung unter derselben Adresse nach, während der Browser die vorige noch im Speicher
+  hat, wie es auf GitHub Pages vorkommt.
 - `tests/fuzz.test.mjs` spielt Zufallspartien und prüft nach jeder Runde, was immer gelten muss (`sane` in
   `tests/lib/fuzz.mjs`); mehr kleine Bretter mit `BRETTER=5000`. Darin auch `clickGame`: Jemand bedient `Game` in jedem Augenblick
   irgendwie, beim Planen, beim Zusehen, beim Laden. Danach müssen Planung, Karte und Befehlsprotokoll stimmen; mehr davon mit

@@ -30,22 +30,25 @@ const MIME = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
 };
-/** Statischer Server für den Repo-Ordner. Liefert { url, close }. */
-export function serve(dir = ROOT) {
+/** Statischer Server für den Repo-Ordner. Liefert { url, close }. age: So viele Sekunden darf der Browser eine Datei behalten,
+    sonst fragt er immer neu. own(pfad): eigener Inhalt statt der Datei. */
+export function serve(dir = ROOT, { age = 0, own = () => null } = {}) {
   return new Promise((ok) => {
     const s = createServer((q, r) => {
       if (q.url == "/favicon.ico") return r.writeHead(204).end();
-      const p = normalize(join(dir, decodeURIComponent(new URL(q.url, "http://x").pathname)));
+      const path = decodeURIComponent(new URL(q.url, "http://x").pathname),
+        text = own(path);
+      const p = normalize(join(dir, path));
       const f = p.endsWith("\\") || p.endsWith("/") ? join(p, "index.html") : p;
-      if (!f.startsWith(normalize(dir)) || !existsSync(f)) {
+      if (text == null && (!f.startsWith(normalize(dir)) || !existsSync(f))) {
         r.writeHead(404).end();
         return;
       }
       r.writeHead(200, {
         "content-type": MIME[extname(f)] || "application/octet-stream",
-        "cache-control": "no-store",
+        "cache-control": age ? "max-age=" + age : "no-store",
       });
-      r.end(readFileSync(f));
+      r.end(text ?? readFileSync(f));
     });
     s.listen(0, "127.0.0.1", () =>
       ok({ url: `http://127.0.0.1:${s.address().port}/`, close: () => s.close() }),

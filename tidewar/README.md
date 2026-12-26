@@ -3,6 +3,9 @@
 Rundenbasiertes Hex-Strategiespiel im Browser (Land, Luft, See). Reines HTML, CSS und JavaScript: kein Build-Schritt,
 keine Abhängigkeiten, keine fremden Dateien. 3D-Modelle, Landschaft, Musik, Geräusche und Porträts entstehen im Code.
 
+![Mission „Nineteen Days“: Saltgate vor dem Angriff, oben der Fahrplan des Meeres](../docs/bilder/karte.jpg)
+![Kampfszene: Ein Panzer trifft einen leichten Panzer am Strand](../docs/bilder/kampf.jpg)
+
 ## Starten
 `index.html` im Browser öffnen, ein Doppelklick genügt. Ins Netz stellen über GitHub:
 *Settings → Pages → Deploy from a branch → main / (root)*.
@@ -84,7 +87,11 @@ die Darstellung fest, `?mute` schaltet den Ton ab.
 
 ## Zusammen entwickeln
 1. Pro Änderung ein eigener Branch: `git checkout -b neue-einheit`
-2. Tests laufen lassen, committen, pushen, Pull Request öffnen.
-3. Vor dem Merge kurz gegen die KI spielen. Grafikfehler findet kein Test.
+2. In `index.html` jedes `?v=` um eins erhöhen. GitHub Pages lässt Browser Dateien zehn Minuten lang behalten; ohne neue
+   Nummer mischen sie alte mit neuen, und das Spiel startet nicht.
+3. Tests laufen lassen, committen, pushen, Pull Request öffnen.
+4. Vor dem Merge kurz gegen die KI spielen. Grafikfehler findet kein Test.
+
+Wer mit Claude weiterbaut: `CLAUDE.md` im Hauptordner sagt ihm das Nötigste und wohin er schauen soll.
 
 Spieltexte sind Englisch, Kommentare und Doku Deutsch. Code, der beim Laden sofort ausgeführt wird, gehört in `main.js`.
