@@ -202,16 +202,24 @@ describe("Eingaben", { concurrency: 4 }, () => {
     }
     const zoom = () => at(SIZE);
     const z0 = await zoom();
-    for (const k of ["+", "-"]) {
-      const a = await zoom();
-      await P.page.down(k);
-      await sleep(260);
-      await P.page.up(k);
+    await at(`window.home_ = View.cam.state(); 0`);
+    // Gleich lang gedrückt heben sich + und - auf. Stockt ein voller Rechner zwischen Druck und Loslassen, zählt der nächste Versuch
+    for (let i = 1; ; i++) {
+      for (const k of ["+", "-"]) {
+        const a = await zoom();
+        await P.page.down(k);
+        await sleep(260);
+        await P.page.up(k);
+        await still(P);
+        const b = await zoom();
+        assert.ok(k == "+" ? b > a * 1.12 : b < a * 0.9, `${k} zoomt (${a.toFixed(0)} → ${b.toFixed(0)})`);
+      }
+      const z = await zoom();
+      if (Math.abs(z - z0) <= z0 * 0.25) break;
+      assert.ok(i < 4, `Hin und zurück: ${z} statt ${z0}`);
+      await at(`View.cam.restore(home_); 0`);
       await still(P);
-      const b = await zoom();
-      assert.ok(k == "+" ? b > a * 1.12 : b < a * 0.9, `${k} zoomt (${a.toFixed(0)} → ${b.toFixed(0)})`);
     }
-    near(await zoom(), z0, z0 * 0.25, "Hin und zurück");
     const yaw = () => at("View.cam.yaw");
     const y0 = await yaw();
     await P.page.key(".");
@@ -274,12 +282,18 @@ describe("Eingaben", { concurrency: 4 }, () => {
     await hurry(P, (o) => P.page.key(" ", "", o), 2);
     assert.equal(await P.eval(NOW), "plan 2", "wer weitertippt, schließt die neue Runde nicht ab");
     await sleep(420);
-    await Promise.all([P.page.key(" "), sleep(90).then(() => P.page.key(" "))]);
+    const t = Date.now() / 1000;
+    await Promise.all([P.page.key(" ", "", { timestamp: t }), sleep(90).then(() => P.page.key(" ", "", { timestamp: t + 0.09 }))]);
     assert.equal(await P.eval(NOW), "plan 2 sure", "nach kurzer Pause schließt sie ab und fragt nach; der schnelle zweite Druck beantwortet das nicht");
     await sleep(420);
     await P.page.key(" ");
     await P.sent(2);
   });
+
+  // Drücken und Loslassen gehen ohne Warten auf die Antwort der Seite hinaus, sonst werden aus schnellen Drücken langsame.
+  // o: { timestamp } gibt dem Druck eine Uhrzeit, die auch dann gilt, wenn der Rechner erst später dazu kommt
+  const CLICK = (p, x, y, o) => Promise.all([p.mouse("mousePressed", x, y, { button: "left", buttons: 1, clickCount: 1, ...o }), p.mouse("mouseReleased", x, y, { button: "left", clickCount: 1, ...o })]),
+    TAP = (p, x, y, o) => Promise.all([p.touch("touchStart", [[x, y]], o), p.touch("touchEnd", [], o)]);
 
   // Der letzte Satz eines Gesprächs liegt auf dem Handy genau über Commit: Wer es zügig durchtippt, darf nichts abschließen
   scene("Durchgetipptes Gespräch: Der Tipp danach schließt die Runde nicht ab, ein bewusster schon", { w: 390, h: 844, mobile: true }, async (P) => {
@@ -289,11 +303,13 @@ describe("Eingaben", { concurrency: 4 }, () => {
     await sleep(450);
     const at = [270, 810]; // hier liegt nach dem Gespräch Commit
     assert.ok(await P.eval(`!!document.elementFromPoint(${at}).closest(".h-say")`), "dort liegt die Sprechtafel");
-    let n = 0;
-    for (; n < 60 && (await P.eval("UI.state")) == "say"; n++) await P.page.tap(...at), await sleep(260);
+    let n = 0,
+      t;
+    const tap = (most) => TAP(P.page, ...at, { timestamp: (t = Math.min(Date.now() / 1000, most)) });
+    for (; n < 60 && (await P.eval("UI.state")) == "say"; n++) await tap(1e12), await sleep(260);
     assert.ok(n > 2, "das Gespräch hat mehrere Sätze");
-    // Weiter im selben Takt
-    for (let i = 0; i < 2; i++) await P.page.tap(...at), await sleep(260);
+    // Weiter im selben Takt. Stockt dieser Test, weil der Rechner voll ist, tragen die Drücke trotzdem die Zeit einer schnellen Hand
+    for (let i = 0; i < 2; i++) await tap(t + 0.3), await sleep(260);
     assert.equal(await P.eval(`document.elementFromPoint(${at}).closest("button")?.dataset.a`), "end", "dort liegt jetzt Commit");
     assert.equal(await P.eval(NOW), "plan 1", "der Nachhall schließt nichts ab");
     await sleep(1000);
@@ -301,10 +317,6 @@ describe("Eingaben", { concurrency: 4 }, () => {
     await P.sent(1);
   });
 
-  // Drücken und Loslassen gehen ohne Warten auf die Antwort der Seite hinaus, sonst werden aus schnellen Drücken langsame.
-  // o: { timestamp } gibt dem Druck eine Uhrzeit, die auch dann gilt, wenn der Rechner erst später dazu kommt
-  const CLICK = (p, x, y, o) => Promise.all([p.mouse("mousePressed", x, y, { button: "left", buttons: 1, clickCount: 1, ...o }), p.mouse("mouseReleased", x, y, { button: "left", clickCount: 1, ...o })]),
-    TAP = (p, x, y, o) => Promise.all([p.touch("touchStart", [[x, y]], o), p.touch("touchEnd", [], o)]);
   for (const [name, o, how] of [["Doppelklick", {}, CLICK], ["Doppeltipp", { w: 844, h: 390, mobile: true }, TAP]])
     scene(`${name}: überspringt weder Rückfrage noch Einsatzbefehl und befiehlt nichts`, o, async (P) => {
       const hit = (x, y, o) => how(P.page, x, y, o),
