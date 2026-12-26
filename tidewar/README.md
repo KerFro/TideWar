@@ -119,7 +119,7 @@ Kampagne von der ersten bis zur letzten Mission durch. Bildschirmfotos ohne Hand
 `node tests/shot.mjs bild.png --query "quick=k1"`.
 
 Zum Ausprobieren im Browser: `index.html?quick=k1` springt sofort ins Gefecht (`&lvl=4` gegen den stärksten Gegner,
-`&mode=hot` zu zweit), `?mission=light` in eine Mission, `?film` zeigt den Vorspann, `?view=2d` und `?gfx=low|mid|high` legen
+`&mode=hot` zu zweit, `&intro` mit der Kamerafahrt zu Beginn), `?mission=light` in eine Mission, `?film` zeigt den Vorspann, `?view=2d` und `?gfx=low|mid|high` legen
 die Darstellung fest, `?mute` schaltet den Ton ab.
 
 ## Zusammen entwickeln

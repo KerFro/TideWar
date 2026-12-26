@@ -46,7 +46,7 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `army.js` | `Army` | Einheiten in 3D: Haltung, Fahrt, Rückstoß, Dünung, Untergang, freigestellte Bilder |
 | `stage.js` | `Stage` | Kamera, Pfade, Zielkreise und Standringe |
 | `view3d.js` | `Render` | 3D-Darstellung: führt Ereignisse vor, hält Figuren und Spielstand zusammen |
-| `cinema.js` | `Cinema` | Kampfszenen, Regie hinter dem Titelbild |
+| `cinema.js` | `Cinema` | Kampfszenen, Auftakt und Schlussbild einer Partie, Regie hinter dem Titelbild |
 | `film.js` | `Film` | Vorspann der Kampagne |
 | `classic.js` | `Classic` | 2D-Darstellung (Rückfall ohne WebGL2, Ansicht des Originals) |
 | `mini.js` | `Mini` | Übersichtskarte im Stil einer Seekarte |
@@ -772,6 +772,7 @@ das eine ändert, ändert das andere mit. `Stage.film(o, cut)` setzt für Szenen
 | --- | --- |
 | `eye at fov` | Auge, Blickpunkt, Bildwinkel |
 | `open` | 0 Modell auf dem Tisch … 1 Welt (§13) |
+| `map` | 0 eigenes Bild … 1 Ausschnitt wie auf der Karte: Mitte und Bildwinkel richten sich dann nach der Oberfläche. So geht eine Fahrt ohne Ruck in die Kartenkamera über |
 | `focus` | scharfer Punkt `[x, y, z]` oder Entfernung, sonst der Blickpunkt |
 | `dof` | Unschärfe davor und dahinter 0…1; ohne Angabe nah stärker als fern |
 | `blur` | Bewegungsunschärfe, 1 = halber Verschluss bei 24 Bildern je Sekunde, gleich bei welchem Tempo |
@@ -787,6 +788,17 @@ sich einen Platz, von dem Schütze und Ziel zu sehen sind: Boden, Bauten und Bä
 verdecken die Sicht, Licht von der Seite oder von hinten zählt extra. Drei Anfänge wechseln sich ab: über die Schulter, der Schütze
 von vorn und unten, über die Schulter des Ziels. Beim Volltreffer läuft die Zeit langsamer, und die Kamera kreist um den Einschlag,
 so weit der Weg frei ist. `Cinema.shots(a, d)` liefert für Tests beide Einstellungen mit dem sichtbaren Anteil jeder Figur.
+
+**Auftakt und Schlussbild.** `Cinema.intro(p, [groß, Zeile])` beginnt eine Partie: Blende auf, zwei Sekunden vor dem Hauptquartier von Seite
+p (oder seiner stärksten Einheit), dann hebt ein Kran die Kamera zur Karte. Die Kartenkamera muss schon stehen, wo er ankommen soll.
+`Cinema.finale(p, …)` fährt nach der Entscheidung denselben Weg hinunter, am liebsten zu denen, die auf dem gegnerischen Hauptquartier
+stehen; das Bild bleibt, bis `main.js` die Auswertung davorlegt und die gelieferte Funktion aufruft. Solange `Cinema.opening` gilt,
+führen jede Taste, jeder Klick und jede Berührung gleich zur Karte. Beides gibt es nur in 3D, nicht bei „weniger Bewegung“ und nicht mit
+`scenes: off`; den Auftakt außerdem nur, wenn die Partie frisch ist (nicht bei Revanche, Fortsetzen und den Adressen für Tests), das
+Schlussbild nicht vor dem Schlussgespräch einer Mission. `star()` wählt das Motiv, `crane()` rechnet die Fahrt.
+
+**Nähe.** Die Kartenkamera geht bis auf 3,4 Felder heran und senkt sich dabei auf Augenhöhe; in `Stage.build` hebt sich das Auge weich
+über jeden Berg, in dem es sonst stünde.
 
 **Titelbild.** `Cinema.title(true)` zeigt die Vorführung als Film: Alle elf Sekunden kommt eine neue Einstellung, abwechselnd eine
 Figur oder ein Bau. `cast()` wählt sechs lohnende Motive (große Namen zuerst, nichts zweimal kurz hintereinander), `scout()` sucht zu
@@ -843,7 +855,7 @@ aus `[Pegel, Runden]` · `wx: 0` Wetter aus · `wx0` Wetter zu Beginn · `fund: 
 `wild: 1` mit Leviathan · `dawn` Startrunde im Tag (0–15) · `ban` verbotene Kürzel · `seed`. Neue Regeln auch in `Sim.tame` eintragen (§3).
 
 **Adresse:** `?quick=<Karte|Code>` springt ins Gefecht (dazu `mode=hot`, `lvl=1…4`, `me=1|2`, `opt=<JSON>`), `?mission=<id>` in eine
-Mission (dazu `lvl`), `?film` zeigt den Vorspann; `?view=2d|3d`, `?gfx=low|mid|high`, `?mute` gelten nur für dieses Fenster. Regeln
+Mission (dazu `lvl`), beides ohne Auftakt, außer mit `intro`; `?film` zeigt den Vorspann; `?view=2d|3d`, `?gfx=low|mid|high`, `?mute` gelten nur für dieses Fenster. Regeln
 daraus gehen durch `Sim.tame`, Unsinn führt mit einer Meldung zum Titel. `#TW3…` ist eine Einladung oder ein Brief (§21).
 
 **Spielstände:** Kampagne, Gefecht, zwei an einem Gerät haben je einen eigenen Platz, Fernpartien liegen einzeln nach Kennung. Nur im
