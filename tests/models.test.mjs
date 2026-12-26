@@ -78,10 +78,25 @@ each("Netze ohne kaputte Zahlen, Normalen und Farben gültig", (m, k) => {
   }
 });
 
-each("Haushalt: höchstens 2500 Dreiecke und 8 Teile, Infanteriefigur 350", (m, k) => {
+/** Erlaubte Dreiecke je Modell: Fahrzeug, große Einheit, Infanteriefigur. */
+const limit = (k, [a, big, foot]) => (FOOT.includes(k) ? foot : (UN[k] || {}).big ? big : a);
+each("Haushalt: höchstens 5000 Dreiecke (große 8000, Infanteriefigur 800) und 10 Teile", (m, k) => {
   const n = tris(m);
-  assert.ok(n <= (FOOT.includes(k) ? 350 : 2500), `${k}: ${n} Dreiecke`);
-  assert.ok(m.parts.length <= 8, `${k}: ${m.parts.length} Teile`);
+  assert.ok(n <= limit(k, [5000, 8000, 800]), `${k}: ${n} Dreiecke`);
+  assert.ok(m.parts.length <= 10, `${k}: ${m.parts.length} Teile`);
+});
+
+test("Haushalt ab high: höchstens 9000 Dreiecke, große 14 000, Infanteriefigur 1600", () => {
+  const bad = [];
+  for (const f of [1.5, 2]) {
+    const { Models, Shape } = load();
+    Shape.fine = f;
+    for (const k of KEYS) {
+      const n = tris(Models.unit(k));
+      if (n > limit(k, [9000, 14000, 1600])) bad.push(`${k} bei ${f}: ${n}`);
+    }
+  }
+  assert.deepEqual(bad, []);
 });
 
 each("Passt ins Feld und steht richtig", (m, k, u) => {

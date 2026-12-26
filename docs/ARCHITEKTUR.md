@@ -551,6 +551,15 @@ Große Einheiten (`big`: Behemoth, Schlachtschiff, Träger) sind etwa 2,9 lang u
 Schiffe: y = 0 ist die Wasserlinie. `Models.unit("B2")` ist die ausgelegte mobile Brücke auf Wasser.
 Beide Seiten fahren dieselben Modelle in Spielerfarbe (`team`).
 
+**Werft und Hangar** (`models.js`, eigener Block mit eigenen Namen): Schiffe, Flugzeuge, Riesen, Stellung und Brücke teilen
+sich Bausteine, die den Baukasten `s` als Erstes nehmen. Rümpfe entstehen aus Wasserlinien: `lines({…})` liefert Punkte und
+Rahmen auf der Bordwand (`at side on`), darauf bauen `shell floor planks wale strake`. Zellen und Leiber sind Funktionen einer
+Fläche: `cell` mit `skin strap foil`, `leib` mit `hide scales scutes sail`. Dazu Aufbauten (`pile house bridge funnel turret`)
+und Ausrüstung (`fence ladder davits cowl` und andere). Maßstab: Ein Mann an Deck ist 0,05 hoch.
+Kleinteile entstehen erst ab Güte high: `hq(ab high, darunter)`, `fein()`. Haushalt in Dreiecken bei `Shape.fine` 1 und
+darüber: Einheit 5000 / 9000, große 8000 / 14 000, höchstens 10 Teile (`tests/models.test.mjs`). Dünne Drähte und Rohre
+bekommen matte Farben (`rail dull`); blankes Metall blitzt an ihnen in tiefer Sonne als weißer Balken auf.
+
 **Platz für die Einheit:** Auf jedem Feld bleibt die südliche Hälfte frei. Bauten, Bäume und Gipfel stehen im Norden und am
 Rand; im Bereich |x| < 0,62, −0,12 < z < 0,72 ist nichts höher als 0,06. Der Renderer stellt Einheiten auf solchen Feldern
 bei z = +0,26 auf.
