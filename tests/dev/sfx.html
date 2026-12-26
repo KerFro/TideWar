@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="de">
+  <!-- Klangtafel für sfx.js: jeder Klang ein Knopf, dazu Schleifen, Einheiten, Umgebung und ein laufendes Spektrogramm.
+       Läuft per Doppelklick. Regler oben gelten für alle Knöpfe. -->
+  <meta charset="utf-8" />
+  <title>TideWar Klangtafel</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0 18px 30px;
+      background: #0d1a24;
+      color: #d9e2e8;
+      font: 13px/1.5 system-ui, sans-serif;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      padding: 12px 0 8px;
+      background: #0d1a24;
+      z-index: 1;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 130px;
+      background: #000;
+      border-radius: 4px;
+    }
+    h2 {
+      margin: 18px 0 6px;
+      font-size: 13px;
+      color: #d8a852;
+    }
+    button {
+      margin: 0 5px 5px 0;
+      padding: 5px 10px;
+      border: 1px solid #34505f;
+      border-radius: 4px;
+      background: #17303e;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #21465a;
+    }
+    button[aria-pressed="true"] {
+      background: #d8a852;
+      color: #14202a;
+    }
+    label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 8px 16px 0 0;
+    }
+    #status {
+      float: right;
+      margin-top: 8px;
+    }
+    #status.bad {
+      color: #ff9b7a;
+    }
+    td {
+      padding: 0 12px 0 0;
+    }
+  </style>
+  <header>
+    <canvas id="spec" width="1400" height="130"></canvas>
+    <span id="status">rechnet …</span>
+    <label>Tempo <input id="rate" type="range" min="0.5" max="2" step="0.01" value="1" /></label>
+    <label>Richtung <input id="pan" type="range" min="-1" max="1" step="0.05" value="0" /></label>
+    <label>Entfernung <input id="far" type="range" min="0" max="1" step="0.05" value="0" /></label>
+    <button id="battle">Gefecht (10 s)</button>
+    <button id="stop">Alles aus</button>
+  </header>
+  <main id="names"></main>
+  <h2>Schleifen</h2>
+  <div id="loops"></div>
+  <h2>Umgebung</h2>
+  <div id="air">
+    <button id="amb" aria-pressed="false">an</button>
+    <label>Tide <input id="tide" type="range" min="-1" max="1" step="0.1" value="1" /></label>
+    <label>Nähe <input id="zoom" type="range" min="0" max="1" step="0.1" value="0.8" /></label>
+    <label>Wetter <select id="wx"></select></label>
+    <label>Landschaft <select id="biome"></select></label>
+    <label><input id="night" type="checkbox" /> Nacht</label>
+  </div>
+  <h2>Einheiten: Waffe · Bewegung · Zerstörung</h2>
+  <table id="units"></table>
+  <script src="../../tidewar/js/data.js"></script>
+  <script src="../../tidewar/js/audio.js"></script>
+  <script src="../../tidewar/js/sfx.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      num = (id) => +$(id).value,
+      opt = () => ({ rate: num("rate"), pan: num("pan"), far: num("far"), gain: 1 - 0.8 * num("far") });
+    const button = (to, text, f, data = {}) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      Object.assign(b.dataset, data);
+      b.onclick = () => f(b);
+      to.append(b);
+      return b;
+    };
+    /** Ton starten; klappt es nicht, den Grund zeigen */
+    function sound() {
+      if (Snd.on()) return true;
+      let why = "der Browser lässt keinen Ton zu";
+      const c = new AudioContext();
+      try {
+        Snd.desk(c);
+      } catch (x) {
+        why = x.message;
+      }
+      c.close();
+      $("status").className = "bad";
+      $("status").textContent = "Kein Ton: " + why;
+      return false;
+    }
+
+    // Jeder Klang ein Knopf, gruppiert wie im Kopf von sfx.js
+    const GROUPS = { hover: "Bedienung", rifle: "Waffen", "boom-s": "Einschläge", steps: "Bewegung", capture: "Ereignisse", bell: "Gezeiten, Wetter, Meer", "blip-holt": "Sprechlaute" };
+    let box;
+    for (const n of Sfx.names) {
+      if (GROUPS[n]) {
+        const h = document.createElement("h2");
+        h.textContent = GROUPS[n];
+        $("names").append(h, (box = document.createElement("div")));
+      }
+      button(box, n, () => sound() && Sfx.play(n, opt()), { play: n });
+      if (Sfx.info(n).loop)
+        button($("loops"), n, (b) => {
+          const on = b.getAttribute("aria-pressed") != "true";
+          if (sound() && Sfx.loop("tafel-" + n, n, on, opt())) b.setAttribute("aria-pressed", "true");
+          else b.setAttribute("aria-pressed", "false");
+        });
+    }
+    for (const k in UN) {
+      const tr = $("units").insertRow();
+      tr.insertCell().textContent = UN[k].n;
+      for (const f of ["gun", "motor", "boom"]) button(tr.insertCell(), Sfx[f](k), () => sound() && Sfx.play(Sfx[f](k), opt()));
+    }
+
+    // Umgebung
+    for (const [id, list] of [["wx", WX], ["biome", BIOME]]) for (const k in list) $(id).add(new Option(list[k].n, k));
+    const air = () => {
+      if ($("amb").getAttribute("aria-pressed") == "true" && sound())
+        Sfx.amb({ tide: num("tide"), zoom: num("zoom"), wx: $("wx").value, biome: $("biome").value, night: $("night").checked });
+    };
+    $("air").oninput = air;
+    $("amb").onclick = (e) => {
+      const on = e.target.getAttribute("aria-pressed") != "true";
+      e.target.setAttribute("aria-pressed", on);
+      on ? air() : Sfx.amb(null);
+    };
+    $("stop").onclick = () => {
+      Sfx.stopAll();
+      for (const b of document.querySelectorAll("[aria-pressed]")) b.setAttribute("aria-pressed", "false");
+    };
+    $("battle").onclick = () => {
+      if (!sound()) return;
+      const K = Object.keys(UN),
+        any = (L) => L[Math.floor(Math.random() * L.length)];
+      for (let t = 0; t < 10; t += Math.random() * 0.5)
+        setTimeout(() => {
+          const pan = Math.random() * 1.6 - 0.8,
+            far = Math.random() * 0.7;
+          Sfx.play(Sfx[any(["gun", "gun", "motor", "boom"])](any(K)), { pan, far, gain: 1 - far });
+        }, t * 1000);
+    };
+
+    // Laufendes Spektrogramm: 30 Hz bis 16 kHz, nach Oktaven
+    const X = $("spec").getContext("2d", { willReadFrequently: true });
+    let A, F;
+    (function draw() {
+      requestAnimationFrame(draw);
+      if (!Snd.live) return;
+      if (!A) {
+        A = Snd.live.ctx.createAnalyser();
+        A.fftSize = 4096;
+        A.smoothingTimeConstant = 0;
+        Snd.live.out.connect(A);
+        F = new Float32Array(A.frequencyBinCount);
+      }
+      A.getFloatFrequencyData(F);
+      const { width: w, height: h } = $("spec"),
+        col = X.createImageData(2, h);
+      let peak = -120;
+      for (let y = 0; y < h; y++) {
+        const hz = 30 * Math.pow(16000 / 30, 1 - y / h),
+          v = F[Math.min(F.length - 1, Math.round((hz / Snd.live.ctx.sampleRate) * A.fftSize))],
+          u = Math.max(0, Math.min(1, (v + 100) / 80));
+        peak = Math.max(peak, v);
+        for (const i of [0, 1]) col.data.set([255 * Math.min(1, u * 1.6), 255 * u * u, 120 * u * (1 - u) * 4, 255], (y * 2 + i) * 4);
+      }
+      X.drawImage($("spec"), -2, 0);
+      X.putImageData(col, w - 2, 0);
+      if (Snd.live) $("status").textContent = `${Sfx.voices()} Stimmen · ${Sfx.stats().mb.toFixed(1)} MB`;
+    })();
+
+    Sfx.ready().then(() => {
+      const s = Sfx.stats();
+      $("status").textContent = `bereit: ${s.count} Bausteine in ${Math.round(s.ms)} ms Rechenzeit, ${s.mb.toFixed(1)} MB`;
+      document.body.dataset.ready = 1;
+    });
+  </script>
+</html>

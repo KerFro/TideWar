@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de">
+  <!-- Betrachter für Effekte (fx.js). Zeigt eine Kachel: je Effekt eine Zeile, je Zeitpunkt eine Spalte.
+       fx.html?fx=blast,big@sea,shot:cannon&t=0.03,0.08,0.15,0.3,0.6,1,1.6&d=9&p=0.9&h=2.5&wx=clear
+       fx    Liste aus [burst:|shot:|emit:|mark:|wx:|bolt|js:Name][@land|sea|shore|hill|air][*Größe]
+       t     Zeitpunkte in Sekunden (deterministisch in Schritten von 1/60 s vorgespult)
+       d p yaw fov   Kamera: Abstand, Neigung, Drehung, Öffnung · x y z  Verschiebung des Blickpunkts
+       h wx q  Tagesrunde 0..16, Wetter, Qualität · unit=1 stellt Panzer und Schiff auf (mod=K: echtes Modell)
+       cols  Spalten (Vorgabe: Zahl der Zeitpunkte) · seed  Zufall · len  Schussweite · go  Fahrt der Quelle
+       opt   JSON für die Optionen des Aufrufs · fow=1  Nebel des Krieges über der Osthälfte
+       live=1  läuft in Echtzeit und wiederholt · bench=1  misst die Rechenzeit · atlas=1  zeigt den Atlas -->
+  <meta charset="utf-8" />
+  <title>TideWar Effekte</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #223;
+      overflow: hidden;
+      font: 11px sans-serif;
+      color: #fff;
+    }
+    canvas {
+      position: fixed;
+      left: 0;
+      top: 0;
+    }
+    b {
+      position: fixed;
+      text-shadow: 0 1px 2px #000;
+      font-weight: 400;
+      padding: 2px 5px;
+    }
+  </style>
+  <canvas id="c"></canvas>
+  <canvas id="s"></canvas>
+  <script src="../../tidewar/js/data.js"></script>
+  <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/gl.js"></script>
+  <script src="../../tidewar/js/shape.js"></script>
+  <script src="../../tidewar/js/fx.js"></script>
+  <script src="fx.js"></script>
+</html>

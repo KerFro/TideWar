@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="de">
+  <!-- Bauten und Natur auf Hexfeldern, so groß wie im Spiel.
+       props.html?list=city0,city1:desert,hq1&biome=temperate&px=100&pitch=0.87&h=2.5
+         list   Namen, wahlweise mit eigener Landschaft (name:landschaft); "" = leeres Feld
+         px     Breite eines Feldes in Bildpunkten (legt den Abstand fest), dist = Abstand statt px
+         yaw pitch x y z fov   Kamera · h, wx  Tageszeit, Wetter · cols  Felder je Reihe
+         p      Besitzer 0, 1, 2 oder "mix" · unit=1  Probeeinheit im Süden · flat=1  ohne Hexfelder, gap = Abstand
+         code   JavaScript, das vorher läuft (z. B. Probemodelle in X[name] ablegen) -->
+  <meta charset="utf-8" />
+  <title>TideWar Bauten</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #223;
+      overflow: hidden;
+      font: 12px sans-serif;
+      color: #fff;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    b {
+      position: fixed;
+      transform: translate(-50%, -100%);
+      text-shadow: 0 1px 3px #000;
+      font-weight: 400;
+    }
+  </style>
+  <canvas id="c"></canvas>
+  <script src="../../tidewar/js/data.js"></script>
+  <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/gl.js"></script>
+  <script src="../../tidewar/js/shape.js"></script>
+  <script src="../../tidewar/js/props.js"></script>
+  <script>
+    (async () => {
+      const q = new URLSearchParams(location.search),
+        num = (k, d) => (q.has(k) ? +q.get(k) : d),
+        biome = q.get("biome") || "temperate",
+        X = {}; // Probemodelle
+      if (q.has("code")) new Function("X", q.get("code"))(X);
+      if (!GL.init(document.getElementById("c"), q.get("q") || "high")) return document.body.append("kein WebGL2");
+      const { M4 } = GL,
+        TEAM = [[0.42, 0.42, 0.4], [0.055, 0.25, 0.62], [0.62, 0.075, 0.045]],
+        LAND = { temperate: "#71854c", tropic: "#7d9a4c", desert: "#cfa869", arctic: "#dfe6ea", volcanic: "#57504e" },
+        list = (q.get("list") ?? "city0").split(","),
+        cols = num("cols", Math.ceil(Math.sqrt(list.length * 1.3))),
+        rows = Math.ceil(list.length / cols),
+        gap = num("gap", 0),
+        batch = new Map(), // Netz -> Stapel
+        spin = [],
+        put = (mesh, two, M, t, ph) => {
+          if (!batch.has(mesh)) batch.set(mesh, GL.batch(GL.mesh(mesh), { two }));
+          batch.get(mesh).put(M, t, { ph });
+        },
+        hexa = (r) => [0, 1, 2, 3, 4, 5].map((i) => [Math.sin((i * Math.PI) / 3) * r, Math.cos((i * Math.PI) / 3) * r]),
+        tile = {},
+        // Untergrund: Land, Wasser (Bohrinsel, Boje …) oder Land mit Hafenbecken wie in terrain.js
+        SEA = /^(rig|buoy|boat|mine|wreck)$/,
+        ground = (b, k) => {
+          const w = SEA.test(k) ? "sea" : k == "harbor" ? "dock" : "";
+          return (tile[b + w] ||= (() => {
+            const s = Shape.make().col(q.get("ground") || LAND[b]);
+            if (w == "sea") s.col("#2c6478", "wet").ext(hexa(0.985), -0.3, 0);
+            else if (w) {
+              s.ext([[-0.85, -0.13], [-0.85, -0.5], [0, -0.985], [0.85, -0.5], [0.85, -0.13]], -0.6, 0).ext([[-0.85, 0.5], [0, 0.985], [0.85, 0.5], [0.6, 0.56], [-0.6, 0.56]], -0.6, 0);
+              s.box(-0.745, -0.6, 0.2, 0.21, 0.6, 0.66).box(0.745, -0.6, 0.2, 0.21, 0.6, 0.66).col("#2c6478", "wet").box(0, -0.6, 0.2, 1.3, 0.45, 0.72);
+            } else s.ext(hexa(0.985), -0.3, 0, { bev: 0.012 });
+            return s.done({ ao: 0 });
+          })());
+        },
+        dummy = Shape.make();
+      dummy.team(0.6).box(0, 0.1, 0, 1, 0.16, 0.5, { bev: 0.04 }).box(-0.05, 0.26, 0, 0.42, 0.14, 0.34, { bev: 0.04 });
+      dummy.col("#3a3d3e", "metal").cyl(0.1, 0.33, 0, 0.03, 0.55, 8, { ax: "x" });
+      dummy.mir(() => dummy.col("#2b2c2d", "dark").box(0, 0, 0.24, 1.02, 0.16, 0.12, { bev: 0.04 }));
+      const tank = dummy.done({ ground: 0 }),
+        mid = [0, 0];
+      list.forEach((e, i) => {
+        const [k, bi] = e.split(":"),
+          b = bi || biome,
+          c = i % cols,
+          r = (i / cols) | 0,
+          [x, z] = gap ? [c * gap, r * gap] : Hex.pos(c, r),
+          own = q.get("p") == "mix" ? i % 3 : num("p", 1);
+        mid[0] = Math.max(mid[0], x);
+        mid[1] = Math.max(mid[1], z);
+        if (!gap) put(ground(b, k), 0, M4.move(x, 0, z), TEAM[0], 0);
+        if (q.has("unit")) put(tank, 0, M4.pose(x, 0, z + 0.26, num("dir", 0)), TEAM[own || 1], 0);
+        if (!k) return;
+        const m = X[k] || Props.get(k, b),
+          W = [];
+        m.parts.forEach((p, j) => {
+          if (p.on != null && p.on != +(own == 1)) return; // Lampe an, Tor offen: nur bei Meridian
+          W[j] = M4.mul(p.par == null ? M4.move(x, 0, z) : W[p.par], M4.move(...(p.at || [0, 0, 0])));
+          if (p.mv == "spin") spin.push([p, W[j], TEAM[own], (batch.get(p.mesh) || batch.set(p.mesh, GL.batch(GL.mesh(p.mesh), { two: p.two })).get(p.mesh))]);
+          else put(p.mesh, p.two, W[j], TEAM[own], x);
+        });
+        if (q.has("name")) {
+          const el = document.createElement("b");
+          el.textContent = k;
+          el.at = [x, z];
+          document.body.append(el);
+        }
+      });
+      if (gap) put(Shape.make().col(q.get("ground") || LAND[biome]).box(mid[0] / 2, -0.2, mid[1] / 2, mid[0] + gap * 3, 0.2, mid[1] + gap * 3).done({ ao: 0 }), 0, M4.id(), TEAM[0], 0);
+      await GL.warm();
+      const env = GL.day(num("h", 2.5), q.get("wx") || "clear");
+      let t0 = performance.now(),
+        yaw = num("yaw", 0);
+      const draw = (t) => {
+        const dt = Math.min(0.05, (t - t0) / 1000);
+        t0 = t;
+        yaw += num("spin", 0) * dt;
+        GL.size(innerWidth, innerHeight, devicePixelRatio);
+        const fov = num("fov", 0.5),
+          d = num("dist", innerHeight / (2 * Math.tan(fov / 2) * (num("px", 100) / 1.732))),
+          p = num("pitch", 0.87),
+          at = [mid[0] / 2 + num("x", 0), num("y", 0.2), mid[1] / 2 + num("z", 0)],
+          cam = GL.look([at[0] + Math.sin(yaw) * Math.cos(p) * d, at[1] + Math.sin(p) * d, at[2] + Math.cos(yaw) * Math.cos(p) * d], at, fov);
+        for (const s of new Set(spin.map((x) => x[3]))) s.clear();
+        for (const [p, W, c, B] of spin) B.put(M4.mul(W, M4.axis(p.ax || [0, 1, 0], GL.time * (p.sp || 1) + num("rot", 0))), c, {});
+        const all = () => batch.forEach((b) => b.draw());
+        for (const el of document.querySelectorAll("b")) {
+          const s = GL.project(cam, el.at[0], 0, el.at[1] + 0.9);
+          el.style.left = s[0] * 100 + "%";
+          el.style.top = s[1] * 100 + "%";
+        }
+        GL.frame({ cam, env: { ...env, map: [1, 1, 2, 2], grid: 0, vig: 0.2 }, dt, top: 2, cast: all, solid: all });
+        window.frames_ = (window.frames_ || 0) + 1;
+        requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+    })().catch((x) => console.error(x.stack || String(x)));
+  </script>
+</html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+  <head>
+  <meta charset="utf-8" />
+  <title>TideWar – Kartenschau</title>
+  <!--
+    Miniaturen aller Gefechtskarten und beliebiger Zufallskarten (Gen.paint).
+      node tests/shot.mjs out.png --url tests/dev/maps.html --w 1600 --h 1200 --query "…"
+    ids=k1,k2      nur diese festen Karten · gen=strait,lake   Zufallskarten dieser Arten (gen=all: alle)
+    size=medium    Größe · biome=arctic Landschaft (sonst reihum) · n=6 Anzahl · seed=1 erster Seed
+    code=KELP-4471 eine bestimmte Karte · w=380 Breite einer Miniatur · tide=-1|0|1 Pegel · units=1 · grid=1 Feldnummern
+  -->
+  <style>
+    body {
+      margin: 0;
+      padding: 12px;
+      background: #0a1722;
+      color: #efe5cf;
+      font: 13px "Bahnschrift", "Arial Narrow", sans-serif;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-content: flex-start;
+    }
+    figure {
+      margin: 0;
+    }
+    figcaption {
+      padding-top: 4px;
+      line-height: 1.35;
+    }
+    b {
+      color: #d8a54a;
+      font-size: 15px;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+  </head>
+  <body>
+  <script src="../../tidewar/js/data.js"></script>
+  <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/rules.js"></script>
+  <script src="../../tidewar/js/map.js"></script>
+  <script src="../../tidewar/js/mapgen.js"></script>
+  <script>
+    const Q = new URLSearchParams(location.search),
+      num = (k, d) => (Q.has(k) ? +Q.get(k) : d),
+      W = num("w", 380),
+      opt = { units: num("units", 0), ...(Q.has("tide") ? { tide: num("tide", 0) } : {}) };
+    let L = [];
+    if (Q.has("code")) L = Q.get("code").split(",").map((c) => ({ n: c, d: "", o: Gen.parse(c) }));
+    else if (Q.has("gen")) {
+      const ts = Q.get("gen") == "all" ? Object.keys(Gen.TYPES) : Q.get("gen").split(","),
+        bs = Object.keys(BIOME),
+        ss = Q.has("size") ? Q.get("size").split(",") : Object.keys(Gen.SIZES);
+      for (const type of ts)
+        for (let i = 0; i < num("n", 4); i++)
+          L.push({
+            o: {
+              type,
+              seed: num("seed", 1) + i,
+              size: ss[i % ss.length],
+              biome: Q.get("biome") || bs[(i + ts.indexOf(type)) % bs.length],
+            },
+          });
+    } else L = Gen.list.filter((m) => !Q.has("ids") || Q.get("ids").split(",").includes(m.id));
+    for (const m of L) {
+      const t = performance.now(),
+        M = m.o ? Gen.make(m.o) : m.make(),
+        ms = performance.now() - t,
+        f = document.body.appendChild(document.createElement("figure")),
+        c = f.appendChild(document.createElement("canvas")),
+        H = Math.round((W * (1.5 * M.h)) / (Math.sqrt(3) * M.w)),
+        dpr = window.devicePixelRatio || 1;
+      c.width = W * dpr;
+      c.height = H * dpr;
+      c.style.cssText = `width:${W}px;height:${H}px`;
+      const g = c.getContext("2d");
+      g.scale(dpr, dpr);
+      const V = Gen.paint(g, M, 0, 0, W, H, opt);
+      if (num("grid", 0))
+        for (const t of M.T) {
+          const [x, y] = V.at(t.c, t.r);
+          g.fillStyle = "#000a";
+          g.font = `${Math.max(7, V.s * 0.42)}px sans-serif`;
+          g.textAlign = "center";
+          g.fillText(t.c + "," + t.r, x, y + V.s * 0.75);
+        }
+      if (opt.units)
+        for (const u of M.U) {
+          const [x, y] = V.at(u.c, u.r);
+          g.fillStyle = "#fffaf0";
+          g.font = `bold ${Math.max(6, V.s * 0.8)}px sans-serif`;
+          g.textAlign = "center";
+          g.fillText(u.k, x, y + V.s * 0.28);
+        }
+      const p = f.appendChild(document.createElement("figcaption"));
+      p.style.width = W + "px";
+      p.innerHTML = `<b>${M.n}</b> · ${m.id || Gen.code(m.o)} · ${M.w}×${M.h} · ${M.biome}${
+        m.o ? ` · ${m.o.type} ${ms.toFixed(0)} ms` : ""
+      }<br>${M.d || m.d || ""}`;
+    }
+    document.title = "bereit";
+  </script>
+  </body>
+</html>

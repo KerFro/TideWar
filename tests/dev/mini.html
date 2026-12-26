@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8" />
+<body style="margin: 0; background: #0a1722">
+  <script src="../../tidewar/js/data.js"></script>
+  <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/rules.js"></script>
+  <script src="../../tidewar/js/map.js"></script>
+  <script src="../../tidewar/js/sim.js"></script>
+  <script src="../../tidewar/js/mini.js"></script>
+  <script>
+    for (const [i, w, h] of [
+      [0, 520, 330],
+      [3, 520, 330],
+      [4, 520, 330],
+      [0, 190, 120],
+      [4, 190, 120],
+    ]) {
+      const c = document.createElement("canvas");
+      c.style.cssText = `width:${w}px;height:${h}px;margin:6px`;
+      document.body.append(c);
+      const S = Sim.create(Maps.classic(i), { seed: 1 });
+      Mini.draw(c, S, { lvl: i == 3 ? -1 : 0, frame: w < 300 ? [[10, 6], [30, 6], [27, 18], [13, 18]] : null });
+    }
+    window.frames_ = 99;
+  </script>
+</body>

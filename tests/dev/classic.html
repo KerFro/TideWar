@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <!-- Klassische 2D-Darstellung mit echter Partie, ohne Oberfläche.
+       classic.html?map=k1 oder code=…&rounds=4 (KI-Runden vorab)&fog=1&me=2&seed=7&co=holt,stahl&opt={"wild":1}
+       Bild: at=c,r · k=60 (Punkte je Feldradius) · all=1 · cb=1 · calm=1 · grid=0 · lvl=-1|0|1 (Pegel) · day=0…15 · wx=rain
+       Ablauf: play=1 (eine Runde abspielen) · t=2.5 (nach so vielen Sekunden anhalten) · demo=1 (KI gegen KI) · rate=2 · scenes=all
+       Tafeln: sheet=units | land | icons · biome=arctic · js=… (läuft nach dem Start) · sfx=1 (echter Ton) -->
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>TideWar klassisch</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b2131; touch-action: none; }
+    canvas.map { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #tags { pointer-events: none; }
+    #out { position: fixed; inset: 0; overflow: auto; background: #cfd8c4; font: 12px sans-serif; }
+  </style>
+  <canvas id="c" class="map"></canvas>
+  <canvas id="tags" class="map"></canvas>
+  <script>
+    const real = /[?&]sfx=1/.test(location.search);
+    document.write(
+      ("data hex rules map mapgen sim plan ai campaign save tween tags classic mini" + (real ? " audio sfx" : "") + " play")
+        .split(" ")
+        .map((f) => `<script src="../../tidewar/js/${f}.js"><\/script>`)
+        .join("") + '<script src="situ.js"><\/script><script src="classic-page.js"><\/script>',
+    );
+  </script>
+</html>

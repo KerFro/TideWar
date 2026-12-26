@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="de">
+  <!-- Übersicht aller Bilder aus tidewar/js/art.js. Filter über die Adresse:
+       ?show=faces,icons,emblems,medals,logo   Abschnitte (ohne Angabe: alle)
+       &who=holt,nyx &mood=calm,hurt           nur diese Figuren und Stimmungen
+       &h=480                                  Höhe der Porträts in Pixeln, mehrere mit Komma
+       &size=16,24,96                          Größen der Symbole
+       &paper=1                                heller Grund wie auf den Papierseiten
+       &label=0                                ohne Beschriftung -->
+  <head>
+    <meta charset="utf-8" />
+    <title>TideWar: Bilder</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 12px;
+        background: #0a1722;
+        color: #efe5cf;
+        font: 11px/1.3 "Bahnschrift", sans-serif;
+      }
+      body.paper {
+        background: #efe5cf;
+        color: #0a1722;
+      }
+      section {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 18px;
+        align-items: flex-end;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        opacity: 0.65;
+        text-align: center;
+        max-width: 90px;
+      }
+      svg {
+        display: block;
+        margin: 0 auto;
+      }
+      .icons figure {
+        width: 72px;
+      }
+      .icons div {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+      }
+      .icons svg {
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <script src="../../tidewar/js/art.js"></script>
+    <script>
+      const q = new URLSearchParams(location.search),
+        list = (k, all) => (q.get(k) ? q.get(k).split(",") : all),
+        show = list("show", ["logo", "emblems", "medals", "icons", "faces"]),
+        label = q.get("label") != "0",
+        sized = (svg, w, h) => svg.replace("<svg", `<svg width="${w}" height="${h}"`),
+        fig = (svg, n) => `<figure>${svg}${label ? `<figcaption>${n}</figcaption>` : ""}</figure>`,
+        part = {
+          logo: () => [760, 240].map((w) => fig(sized(Art.logo(), w, Math.round(w / 4.1)), w + " px")),
+          emblems: () =>
+            [1, 2, 0].flatMap((p) => [120, 48, 26, 20].map((s) => fig(sized(Art.emblem(p), s, s), p + " · " + s))),
+          medals: () =>
+            [...Art.MEDALS, "gold", "silver", "bronze"].flatMap((k) =>
+              [true, false].flatMap((on) =>
+                [128, 30].map((h) => fig(sized(Art.medal(k, on), h * 0.8, h), k + (on ? "" : " aus")))
+              )
+            ),
+          icons: () =>
+            list("icon", Art.ICONS).map((n) =>
+              fig(`<div>${list("size", ["16", "32"]).map((s) => sized(Art.icon(n), s, s)).join("")}</div>`, n)
+            ),
+          faces: () =>
+            list("who", Art.FACES).flatMap((w) =>
+              list("mood", Art.MOODS).flatMap((m) =>
+                list("h", ["240", "72"]).map((h) => fig(sized(Art.face(w, m), Math.round((h * 240) / 280), h), w + " · " + m))
+              )
+            ),
+        };
+      if (q.get("paper") == "1") document.body.className = "paper";
+      for (const s of show)
+        if (part[s]) document.body.insertAdjacentHTML("beforeend", `<section class="${s}">${part[s]().join("")}</section>`);
+      window.frames_ = 99;
+    </script>
+  </body>
+</html>

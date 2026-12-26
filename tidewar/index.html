@@ -3,43 +3,65 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a1722" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta
+      name="description"
+      content="Turn-based hex tactics on a sea that never holds still. One side moves, the other strikes, and the tide decides who gets home."
+    />
     <title>Tidewar – Hex Tactics</title>
+    <link rel="icon" href="icon.svg" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="hud.css" />
+    <link rel="stylesheet" href="menu.css" />
   </head>
   <body>
-    <div id="bar">
-      <b>Tidewar</b><span id="info"></span><span style="flex: 1"></span
-      ><button id="zm" title="Overview / zoom">⤢</button><button id="th">◐</button
-      ><button id="mu" title="Music">♪</button><button id="bd">Build</button><button id="en">Done</button
-      ><button id="mn">Menu</button>
-    </div>
-    <div id="wrap">
-      <canvas id="c"></canvas>
-      <div id="ov"></div>
-      <div
-        id="sk"
-        style="
-          display: none;
-          position: absolute;
-          left: 0;
-          right: 0;
-          bottom: 12px;
-          justify-content: center;
-          gap: 8px;
-          z-index: 5;
-        "
-      >
-        <button id="s1">Skip fight</button><button id="s2">Skip all</button>
-      </div>
-    </div>
+    <canvas id="c" class="map" tabindex="0" aria-label="Battlefield. Q E A D Z C move the cursor, Enter selects."></canvas>
+    <canvas id="tags" class="map" aria-hidden="true"></canvas>
+    <div id="hud"></div>
+    <div id="menu"></div>
+    <div id="boot"><div class="track"><i></i></div></div>
+    <noscript>Tidewar needs JavaScript.</noscript>
+    <!-- Kern: Regeln ohne DOM -->
     <script src="js/data.js"></script>
-    <script src="js/audio.js"></script>
-    <script src="js/map.js"></script>
+    <script src="js/hex.js"></script>
     <script src="js/rules.js"></script>
+    <script src="js/map.js"></script>
+    <script src="js/mapgen.js"></script>
+    <script src="js/sim.js"></script>
+    <script src="js/plan.js"></script>
     <script src="js/ai.js"></script>
-    <script src="js/render.js"></script>
+    <script src="js/campaign.js"></script>
+    <script src="js/save.js"></script>
+    <!-- Bild -->
+    <script src="js/gl.js"></script>
+    <script src="js/shape.js"></script>
+    <script src="js/models.js"></script>
+    <script src="js/props.js"></script>
+    <script src="js/terrain.js"></script>
+    <script src="js/fx.js"></script>
+    <script src="js/tween.js"></script>
+    <script src="js/tags.js"></script>
+    <script src="js/army.js"></script>
+    <script src="js/stage.js"></script>
+    <script src="js/view3d.js"></script>
+    <script src="js/cinema.js"></script>
+    <script src="js/film.js"></script>
+    <script src="js/classic.js"></script>
+    <script src="js/mini.js"></script>
+    <!-- Ton -->
+    <script src="js/audio.js"></script>
+    <script src="js/score.js"></script>
+    <script src="js/sfx.js"></script>
+    <!-- Ablauf und Oberfläche -->
+    <script src="js/play.js"></script>
+    <script src="js/art.js"></script>
     <script src="js/net.js"></script>
     <script src="js/ui.js"></script>
+    <script src="js/menu.js"></script>
+    <script src="js/input.js"></script>
     <script src="js/main.js"></script>
   </body>
 </html>
