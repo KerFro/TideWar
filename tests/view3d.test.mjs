@@ -434,6 +434,35 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     assert.deepEqual(r, { a: 2, soft: true, up: true, end: 8, b: 3, c: 3 });
   });
 
+  scene("Titelregie: Das Motiv steht frei neben dem Menü, die Einstellungen wechseln, Gefechte kommen ins Bild", "map=k1&scenes=off", async (page) => {
+    const r = await page.eval(`(async () => {
+      const V = show_(Situ.army("temperate", { day: 3 })), bad = [], seen = new Set();
+      Cinema.title(true);
+      for (let n = 0; n < 6; n++) {
+        await see_(null, { max: 0.3 });
+        const s = Cinema.reel, q = s && Stage.toScreen(...(s.f ? [s.f.x, s.f.y + (s.f.q.m.h || 0.5) * 0.45, s.f.z] : s.p));
+        seen.add(s && (s.f ? s.f.u.id : s.p.join()));
+        // rechts der Mitte, weder am Rand noch unter dem Schriftzug
+        if (!q || q[0] < innerWidth * 0.55 || q[0] > innerWidth * 0.8 || q[1] < innerHeight * 0.35 || q[1] > innerHeight * 0.75) bad.push([s && s.m.id, q]);
+        if (s) s.t = 99;
+        if (!(await see_(() => Cinema.reel != s, { max: 3 }))) bad.push("kein Wechsel");
+      }
+      const melt = !!document.querySelector("canvas#melt"), e = Situ.events(V).shots.find((e) => e.A.k == "K");
+      // Ein Gefecht unterbricht das Porträt, danach geht es mit dem nächsten weiter
+      Cinema.reel.t = 5;
+      View.beat([e], V);
+      const fight = Cinema.reel.e === e;
+      let end = false;
+      View.play(e, V, {}).then(() => (end = true));
+      await see_(() => end);
+      const on = await see_(() => !Cinema.reel.e, { max: 12 });
+      Cinema.title(false);
+      tick_(0.05);
+      return { bad, many: seen.size >= 5, melt, fight, end, on, after: [Cinema.reel, Stage.filming, Stage.open, Cinema.rate, Cinema.active] };
+    })()`);
+    assert.deepEqual(r, { bad: [], many: true, melt: true, fight: true, end: true, on: true, after: [null, false, 0, 1, false] });
+  });
+
   scene("Bei jedem Wetter trägt jedes Fahrzeug sichtbar die Farbe seiner Seite, auch im Schneetreiben und im Sandsturm", "map=k1", async (page) => {
     const r = await page.eval(`(async () => {
       const v = document.querySelector("#c"), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }), out = [];

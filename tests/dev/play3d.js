@@ -113,6 +113,7 @@ window.frames_ = 0;
     mk = false;
     Cinema.frame(dt, rt);
     View.frame(dt, rt);
+    Cinema.after();
     window.frames_++;
   };
   window.tick_ = tick;

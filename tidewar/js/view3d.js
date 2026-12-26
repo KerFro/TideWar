@@ -436,6 +436,7 @@ const Render = (() => {
   function beat(l, _, O = []) {
     going = null;
     if (!V || Game.rush > 1) return null;
+    Cinema.cover(l, V);
     crowd = [];
     const P = [],
       add = (c, r) => c >= 0 && P.push(Hex.pos(c, r)),
@@ -514,6 +515,7 @@ const Render = (() => {
     a.want = o.hA ? 0 : 1;
     // Gezielt wird schon, während die Kamera noch unterwegs ist
     await Promise.all([arrive(480), o.hA ? null : Army.aim(a, d.x, d.z), e.q ? Army.aim(d, a.x, a.z) : null]);
+    Cinema.strike(e);
     if (!o.hA) Fx.shake < 0.3 && Stage.jolt(min(0.35, SFXW(a) * 0.12));
     await Promise.all([
       volley(a, d, { n: e.n, hp: e.hd, S: e.D, ds: e.ds, hide: o.hA }),

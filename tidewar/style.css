@@ -69,6 +69,16 @@ canvas.map {
 #tags {
   pointer-events: none;
 }
+/* Überblendung hinter dem Titelbild: das letzte Bild der alten Einstellung vergeht über der neuen */
+#melt {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1s linear;
+}
+#melt.on {
+  opacity: 1;
+  transition: none;
+}
 #hud,
 #menu {
   position: absolute;

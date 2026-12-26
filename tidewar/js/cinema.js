@@ -5,9 +5,11 @@
 //   Cinema.battle(e, V, o)  Szene spielen; erfüllt sich, wenn die Karte wieder zu sehen ist
 //   Cinema.skip()           Rest im Schnelldurchlauf · active · rate (Zeitlupe, liest die Bildschleife)
 //   Cinema.clear()          Szene sofort beenden, weil die Karte neu aufgebaut oder gewechselt wird
-//   Cinema.title(an, low, [x, z])  langsame Kamerafahrt über das Schlachtfeld hinter dem Titelbild; low: Schlussgespräch
-//                           einer Mission, unten im Bild wird gesprochen. [x, z]: Schauplatz, sonst folgt sie der Karte
-//   Cinema.frame(dt, rt)
+//   Cinema.title(an, low, [x, z])  Regie hinter dem Titelbild: wechselnde Einstellungen von der Vorführung. low: ruhiger Flug
+//                           beim Schlussgespräch einer Mission, unten im Bild wird gesprochen. [x, z]: Schauplatz, sonst folgt
+//                           er der Karte
+//   Cinema.cover(l, V)      ein Takt der Vorführung beginnt · strike(e) in diesem Gefecht fällt gleich der erste Schuss
+//   Cinema.frame(dt, rt)    vor dem Zeichnen · after() danach
 const Cinema = (() => {
   const { sin, cos, max, min, hypot, atan2, PI } = Math,
     lerp = (a, b, t) => a + (b - a) * t,
@@ -23,7 +25,7 @@ const Cinema = (() => {
     drift = [0, 0, 0], // langsame Fahrt innerhalb der Einstellung, je Sekunde
     spin = 0, // Bogen um den Blickpunkt, der noch vor der Kamera liegt (rad): In der Zeitlupe kreist sie um das Geschehen
     used = { rd: -1, n: 0, id: -1 }, // Szenen in dieser Runde
-    tl = null; // Titelfahrt
+    tl = null; // Regie hinter dem Titelbild, siehe title()
 
   // ---------- Auswahl ----------
   /** Dramatischer Wert eines Gefechts; ab 1 lohnt eine Szene. */
@@ -180,10 +182,10 @@ const Cinema = (() => {
     return { ...v, at, fov: 0.56, focus: on(g) };
   }
   /** Sicht rund um das Gefecht von a und d: Gelände, Bauten und Bäume, dazu die übrigen Figuren als Ellipsoide. */
-  function look(a, d) {
+  function look(a, d, pad = 5) {
     const x = (a.x + d.x) / 2,
       z = (a.z + d.z) / 2,
-      r = hypot(a.x - d.x, a.z - d.z) / 2 + 5,
+      r = hypot(a.x - d.x, a.z - d.z) / 2 + pad,
       free = Terrain.sight(x, z, r),
       L = [];
     for (const f of Render.units.values()) {
@@ -401,13 +403,210 @@ const Cinema = (() => {
   }
 
   // ---------- Titel ----------
+  // Hinter dem Titelbild läuft ein Film aus dem Spiel selbst: Die KI spielt gegen sich, und die Kamera wechselt zwischen
+  // Porträts einzelner Figuren und Blicken auf Häfen, Städte und Leuchttürme. Wird geschossen, ist sie dabei. Das Motiv steht,
+  // wo Schriftzug und Menü Platz lassen. Beim Schlussgespräch einer Mission umkreist sie stattdessen ruhig den Schauplatz.
   /** low: Unten im Bild wird gesprochen, das Geschehen rückt nach oben (Schlussgespräch einer Mission). */
   function title(on, low, spot) {
-    if (on && !tl && View && View.kind == "3d") tl = { w: 0.5, x: null, z: null, t: 0, low, spot };
+    if (on && !tl && View && View.kind == "3d") tl = { low, spot, w: 0.5, x: null, z: null, t: 0, shot: null, next: null, pool: null, was: [], cut: false, melt: false };
     if (!on && tl) {
       tl = null;
+      rate = 1;
       if (!active) Stage.film(null);
     }
+  }
+  /** Wo das Motiv im Bild stehen soll, damit Schriftzug und Menü es frei lassen: -1..1 von der Mitte zum Rand, rechts und oben positiv. */
+  const spare = () => (innerWidth <= innerHeight * 1.2 ? [0, 0.24] : innerHeight <= 480 ? [-0.3, -0.12] : [0.36, -0.08]);
+  /** Blickpunkt, bei dem p im Bild an der Stelle [x, y] steht. */
+  function place(eye, p, fov, [x, y]) {
+    const d = p.map((v, i) => v - eye[i]),
+      n = hypot(...d) || 1,
+      t = Math.tan((fov * (innerWidth < innerHeight ? 1.35 : 1)) / 2), // hochkant weitet Stage den Blick
+      w = atan2(d[2], d[0]) - Math.atan((x * t * innerWidth) / innerHeight),
+      h = Math.asin(d[1] / n) - Math.atan(y * t);
+    return [eye[0] + cos(w) * cos(h) * n, eye[1] + sin(h) * n, eye[2] + sin(w) * cos(h) * n];
+  }
+  /** Ort der Kamera k Sekunden nach dem Schnitt: Bogen, Kran und Fahrt um den Punkt c. */
+  function arc(s, c, k) {
+    const w = s.w + s.turn * k,
+      h = s.h + s.rise * k,
+      d = s.d * (1 - s.push * k);
+    return [c[0] + cos(w) * cos(h) * d, c[1] + sin(h) * d, c[2] + sin(w) * cos(h) * d];
+  }
+  /** Die sechs lohnendsten Motive auf der Karte: große Namen zuerst, nichts zweimal kurz hintereinander. */
+  function cast() {
+    const L = [],
+      was = tl.was;
+    for (const f of Render.units.values()) {
+      if (f.u.in != null || f.alpha < 0.95 || f.fell) continue;
+      L.push({ f, one: f, id: f.u.k, w: 0.55 + 0.45 * min(1, (UN[f.u.k].c || 900) / 1100) + (big(f) ? 0.15 : 0) });
+    }
+    for (const t of Game.V.G) {
+      const w = t.look ? 1.1 : { H: 1, P: 0.95, c: 0.75, A: 0.7, R: 0.7, F: 0.65 }[t.t],
+        [x, z] = Hex.pos(t.c, t.r);
+      if (w) L.push({ p: [x, ground(x, z) + 0.45, z], one: t, id: t.look || "feld" + t.t, w });
+    }
+    for (const m of L) {
+      m.w += Math.random() * 0.45;
+      if (was.some((o) => o.one == m.one)) m.w -= 2;
+      if (was.slice(-3).some((o) => o.id == m.id)) m.w -= 0.7;
+      if (was.length && !was[was.length - 1].f == !m.f) m.w -= 0.2; // Figur und Bau im Wechsel
+    }
+    return L.sort((a, b) => b.w - a.w).slice(0, 6);
+  }
+  /** Schönster Blick auf das Motiv m: ganz zu sehen, Licht von der Seite, die Figur halb von vorn, dahinter viel Landschaft. */
+  function scout(m) {
+    const f = m.f,
+      c = f ? on(f) : m.p,
+      fov = f ? 0.44 : 0.5,
+      d = f ? max(0.9, f.q.m.len || 1) * 3.9 : 8.4,
+      { sun = [0, 1, 0] } = Render.env,
+      flat = hypot(sun[0], sun[2]) || 1,
+      cx = (Stage.box.x0 + Stage.box.x1) / 2 - c[0],
+      cz = (Stage.box.z0 + Stage.box.z1) / 2 - c[2],
+      far = hypot(cx, cz) || 1,
+      side = Math.random() < 0.5 ? 1 : -1,
+      o = f || { x: c[0], z: c[2] },
+      L = [];
+    // Erst alles, was billig zu rechnen ist, dann die Sicht in der Reihenfolge der Aussichten
+    for (let i = 0; i < 16; i++)
+      for (const h of !f ? [0.13, 0.24] : UN[f.u.k].fly ? [0.04, 0.14] : [0.1, 0.19]) {
+        const w = (i / 8) * PI,
+          x = -cos(w),
+          z = -sin(w), // Blickrichtung
+          v =
+            0.45 * (1 - Math.abs((x * sun[0] + z * sun[2]) / flat - 0.25)) +
+            (f ? 0.3 * (1 - Math.abs(cos(w - f.yaw) - 0.72)) : 0) +
+            0.35 * ((x * cx + z * cz) / far) * min(1, far / 6),
+          s = { m, f, p: m.p, w, h, d, fov, v, t: 0, len: 11, dof: f ? 0.3 : 0.16 };
+        L.push(f ? { ...s, turn: side * 0.02, rise: 0.002, push: 0.012 } : { ...s, turn: side * 0.014, rise: 0.004, push: 0.008 });
+      }
+    look(o, o, d + 1);
+    /** Wie viel vom Motiv man vom Punkt e aus sieht. Ein Bau verdeckt sich selbst; geprüft wird bis vor seine Tür. */
+    const free = (e) => {
+        if (f) return share(e, f);
+        const x = e[0] - c[0],
+          z = e[2] - c[2],
+          n = hypot(x, z) || 1;
+        return [-0.1, 0.35, 0.8].filter((y) => see(e, [c[0] + (x / n) * 0.95, c[1] + y, c[2] + (z / n) * 0.95])).length / 3;
+      },
+      dry = (e) => e[1] > ground(e[0], e[2]) + 0.28;
+    let best = null;
+    for (const s of L.sort((a, b) => b.v - a.v)) {
+      if (best && best.v > s.v + 2.1) break;
+      const eye = arc(s, c, 0),
+        end = arc(s, c, s.len);
+      if (!dry(eye) || !dry(end)) continue;
+      const v = s.v + min(free(eye), free(end)) * 1.6 + room(eye, place(eye, c, fov, spare()), fov) * 0.5;
+      if (!best || v > best.v) best = { ...s, v };
+    }
+    see = null;
+    if (best) best.v += m.w * 1.2;
+    return best;
+  }
+  /** Sucht weiter nach der nächsten Einstellung, ein Motiv je Aufruf; liefert, ob alle durch sind. */
+  function search() {
+    tl.pool ||= cast();
+    const m = tl.pool.shift(),
+      s = m && (!m.f || Render.units.get(m.f.u.id) == m.f) && scout(m);
+    if (s && (!tl.next || s.v > tl.next.v)) tl.next = s;
+    return !tl.pool.length;
+  }
+  /** Schnitt zur nächsten Einstellung. */
+  function turn() {
+    if (!tl.next || (tl.next.f && !there(tl.next.f))) while (!search());
+    const s = (tl.shot = tl.next);
+    tl.next = tl.pool = null;
+    tl.melt = false;
+    tl.cut = true;
+    if (s) tl.was = [...tl.was.slice(-7), s.m];
+  }
+  /** Steht die Figur noch auf der Karte? */
+  const there = (f) => Render.units.get(f.u.id) == f && f.u.in == null && !f.fell && f.alpha > 0.5;
+  function reel(rt) {
+    const s0 = tl.shot;
+    if (!s0 || tl.melt || (s0.f && !there(s0.f))) turn();
+    else if (s0.t > s0.len - 1 && search() && s0.t > s0.len) calm() ? turn() : (tl.melt = true); // geschnitten wird in after()
+    const s = tl.shot;
+    if (!s) return false;
+    s.t += rt;
+    const k = calm() ? 0 : s.t,
+      at = spare();
+    if (s.eye) {
+      // Gefecht: Standort und Blick kommen von den Kampfszenen, nur der Ausschnitt rückt neben das Menü, weiter als sonst,
+      // denn vorn steht noch der Schütze
+      const eye = s.eye.map((v, i) => v + s.drift[i] * k);
+      Stage.film({ eye, at: place(eye, s.at, s.fov, [at[0] * 1.35, at[1]]), fov: s.fov, open: 1, focus: s.focus, hand: 0.6 }, tl.cut);
+    } else {
+      // Fährt das Motiv, fährt die Kamera mit
+      const q = s.f ? on(s.f) : s.p,
+        g = s.c ? 1 - Math.exp(-rt * 2.2) : 1;
+      s.c = q.map((v, i) => lerp(s.c ? s.c[i] : v, v, g));
+      const eye = arc(s, s.c, k),
+        up = max(0, ground(eye[0], eye[2]) + 0.26 - eye[1]);
+      s.up = s.up == null ? up : lerp(s.up, up, 1 - Math.exp(-rt * (up > s.up ? 5 : 0.8)));
+      eye[1] += s.up;
+      Stage.film({ eye, at: place(eye, s.c, s.fov, at), fov: s.fov, open: 1, focus: q, dof: s.dof, hand: 0.4 }, tl.cut);
+    }
+    tl.cut = false;
+    return true;
+  }
+  /** Ein Takt der Vorführung beginnt, l sind seine Ereignisse: Das spannendste Gefecht bekommt eine eigene Einstellung. */
+  function cover(l, V) {
+    if (!tl || tl.low || active || calm() || !tl.shot) return;
+    const s = tl.shot;
+    if (s.e && l.some((e) => e.e == "die" && (e.id == s.e.a || e.id == s.e.d))) {
+      s.len = s.t + 2.4;
+      return slow(0.34, 900);
+    }
+    if (s.t < (s.e ? 3.4 : 2.4)) return;
+    const [e] = l.filter((x) => x.e == "fight").sort((x, y) => drama(y, V) - drama(x, V)),
+      a = e && Render.units.get(e.a),
+      d = e && Render.units.get(e.d);
+    if (!a || !d || !there(a) || !there(d)) return;
+    look(a, d);
+    const far = hypot(a.x - d.x, a.z - d.z) > 3.2,
+      L = far && (e.a + e.d) % 2 ? [hero(a, d), shoulder(a, d)] : [shoulder(a, d), hero(a, d)],
+      q = L[0].see > 0.75 ? L[0] : L.sort((x, y) => y.see - x.see)[0],
+      hit = far && impact(d, a),
+      w = atan2(d.z - a.z, d.x - a.x);
+    see = null;
+    if (q.see < 0.6) return;
+    tl.shot = { ...q, e, hit: hit && hit.see > 0.6 && hit, drift: [cos(w) * 0.1, 0, sin(w) * 0.1], t: 0, len: 6 };
+    tl.cut = true;
+    tl.melt = false;
+  }
+  /** Im Gefecht e fällt gleich der erste Schuss: Auf weite Entfernung schneidet die Kamera zum Ziel. */
+  function strike(e) {
+    const s = tl && tl.shot;
+    if (!s || !s.e || s.e != e) return;
+    s.len = s.t + 2.6;
+    if (s.hit)
+      wait(240).then(() => {
+        if (!tl || tl.shot != s) return;
+        tl.shot = { ...s.hit, e, drift: [0.05, 0.02, 0.05], t: 0, len: 2.8 };
+        tl.cut = true;
+        tl.melt = false;
+      });
+  }
+  let still = null; // Leinwand mit dem letzten Bild der alten Einstellung, das über der neuen vergeht
+  /** Nach dem Zeichnen: Überblendung beginnen. Auslesen lässt sich das Bild nur, bevor der Browser es anzeigt. */
+  function after() {
+    if (!tl || !tl.melt) return;
+    const c = document.querySelector("#c");
+    if (!still) {
+      still = document.createElement("canvas");
+      still.id = "melt";
+      still.className = "map";
+      still.setAttribute("aria-hidden", "true");
+      c.after(still);
+    }
+    still.width = c.width;
+    still.height = c.height;
+    still.getContext("2d").drawImage(c, 0, 0);
+    still.classList.add("on");
+    turn();
+    requestAnimationFrame(() => requestAnimationFrame(() => still.classList.remove("on")));
   }
   function frame(dt, rt) {
     if (active && shot && !calm() && (drift[0] || drift[1] || drift[2])) {
@@ -424,7 +623,7 @@ const Cinema = (() => {
       spin -= v;
       Stage.film(shot);
     }
-    if (tl && !active) {
+    if (tl && !active && (tl.low || tl.spot || !reel(rt))) {
       // Folgt dem Geschehen träge und umkreist es; tief genug, dass das Modell zur Landschaft wird
       const g = tl.spot ? { x: tl.spot[0], z: tl.spot[1] } : Stage.now,
         k = calm() ? 0 : 1 - Math.exp(-rt * 0.35);
@@ -455,7 +654,14 @@ const Cinema = (() => {
     skip,
     clear,
     title,
+    cover,
+    strike,
     frame,
+    after,
+    /** Für Tests: laufende Einstellung hinter dem Titelbild. */
+    get reel() {
+      return tl && tl.shot;
+    },
     get active() {
       return active;
     },

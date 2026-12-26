@@ -45,7 +45,7 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `army.js` | `Army` | Einheiten in 3D: Haltung, Fahrt, Rückstoß, Dünung, Untergang, freigestellte Bilder |
 | `stage.js` | `Stage` | Kamera, Pfade, Zielkreise und Standringe |
 | `view3d.js` | `Render` | 3D-Darstellung: führt Ereignisse vor, hält Figuren und Spielstand zusammen |
-| `cinema.js` | `Cinema` | Kampfszenen, Titelfahrt |
+| `cinema.js` | `Cinema` | Kampfszenen, Regie hinter dem Titelbild |
 | `film.js` | `Film` | Vorspann der Kampagne |
 | `classic.js` | `Classic` | 2D-Darstellung (Rückfall ohne WebGL2, Ansicht des Originals) |
 | `mini.js` | `Mini` | Übersichtskarte im Stil einer Seekarte |
@@ -783,9 +783,17 @@ verdecken die Sicht, Licht von der Seite oder von hinten zählt extra. Drei Anf�
 von vorn und unten, über die Schulter des Ziels. Beim Volltreffer läuft die Zeit langsamer, und die Kamera kreist um den Einschlag,
 so weit der Weg frei ist. `Cinema.shots(a, d)` liefert für Tests beide Einstellungen mit dem sichtbaren Anteil jeder Figur.
 
-`Cinema.title(an, low, [x, z])` fährt hinter dem Titelbild über das Schlachtfeld. `low` rückt den Blick für das Schlussgespräch
-einer Mission zurecht, bei dem unten gesprochen wird; `[x, z]` ist dessen Schauplatz (der nächste besondere Bau), sonst folgt die
-Fahrt dem Geschehen.
+**Titelbild.** `Cinema.title(true)` zeigt die Vorführung als Film: Alle elf Sekunden kommt eine neue Einstellung, abwechselnd eine
+Figur oder ein Bau. `cast()` wählt sechs lohnende Motive (große Namen zuerst, nichts zweimal kurz hintereinander), `scout()` sucht zu
+jedem den schönsten Standort: ganz zu sehen, Licht von der Seite, Figuren halb von vorn, dahinter viel Landschaft. Gesucht wird in
+der letzten Sekunde der alten Einstellung, ein Motiv je Bild (1 bis 3 ms). `spare()` sagt, wo im Bild das Motiv steht, damit
+Schriftzug und Menü es frei lassen: rechts, auf dem hochkanten Handy oben, auf dem queren links; die Abdunklung `.m-shade` in
+`menu.css` gehört dazu. Überblendet wird mit `canvas#melt`: `Cinema.after()` legt das letzte Bild der alten Einstellung darauf, es
+vergeht über der neuen. Beginnt ein Takt mit Gefechten, bekommt das spannendste eine eigene Einstellung (`cover`), auf weite
+Entfernung mit Schnitt zum Einschlag (`strike`) und Zeitlupe beim Untergang. „Weniger Bewegung“ heißt: stehende Bilder, harte Schnitte.
+
+`Cinema.title(true, true, [x, z])` umkreist für das Schlussgespräch einer Mission ruhig den Schauplatz (den nächsten besonderen Bau,
+sonst das Geschehen) und rückt ihn nach oben, denn unten wird gesprochen.
 
 **Vorspann** (`film.js`). Beim ersten Öffnen der Kampagne erzählt er in 50 s, was in der Nacht vor der ersten Mission geschah: auf der
 Karte dieser Mission, mit den Figuren, Effekten und dem Licht des Spiels. `App.film()` räumt den Tisch ab und zeigt ihn, `?film`
@@ -866,7 +874,7 @@ wer etwas anfasst, übernimmt die Kamera sofort. „Hinunter“ heißt dorthin, 
 kehrt sie an die Stelle zurück, die diese Seite zuletzt vor sich hatte, und rückt nach, wenn die Einheiten weitergezogen sind
 (`follow`); hat sie inzwischen jemand selbst bewegt, bleibt sie stehen.
 
-Seitenaufbau (`index.html`): `canvas#c` Karte in 3D · `canvas#c2` Karte in 2D (`main.js`, bei Bedarf) · `canvas#tags` Schilder ·
+Seitenaufbau (`index.html`): `canvas#c` Karte in 3D · `canvas#c2` Karte in 2D (`main.js`, bei Bedarf) · `canvas#melt` Überblendung (`cinema.js`, bei Bedarf) · `canvas#tags` Schilder ·
 `#hud` gehört `ui.js` · `#menu` gehört `menu.js` · `#letter` Briefbogen (`net.js`) · `#cine` Bauchbinden der Kampfszenen (`cinema.js`) ·
 `#film` Balken, Zeilen und Schriftzug des Vorspanns (`film.js`, bei Bedarf) · `#boot` Ladebild (`main.js`).
 `style.css` enthält Farben, Schrift und gemeinsame Bausteine (`.slate .sheet .scale .bt .main .red .icon .ic .cap .num .dim .scroll kbd .sr`);

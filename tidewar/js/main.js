@@ -229,7 +229,7 @@ const App = (() => {
     Game.start({
       mode: "demo",
       M: mapOf(l[n % l.length]),
-      opt: { co: [co[n % co.length], co[(n + 3) % co.length]], seed: n + 1, dawn: [1, 6, 8, 2][n % 4], drops: 1, fund: [900, 900] },
+      opt: { co: [co[n % co.length], co[(n + 3) % co.length]], seed: n + 1, dawn: [8, 7, 15, 0][n % 4], drops: 1, fund: [900, 900] },
       lvl: 2,
     });
   }
@@ -521,7 +521,7 @@ const App = (() => {
       }
       Cinema.frame(dt, rt);
       // Hinter einer deckenden Menüseite ruht die Darstellung (und mit ihr die Vorführung); das spart Strom
-      if (!Menu.solid) View.frame(dt, rt);
+      if (!Menu.solid) View.frame(dt, rt), Cinema.after();
       if (!demoing) UI.frame(dt);
     }
     if (Menu.frame) Menu.frame(rt);
