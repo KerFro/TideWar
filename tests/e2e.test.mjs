@@ -32,7 +32,14 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     await P.click("[data-k=skirmish]");
     await P.click("[data-k=map-k2]");
     await P.click("[data-k=start]");
+    // Auftakt: Name der Karte im Bild, Instrumente weg; ein Druck kürzt ihn ab
+    await P.until("Cinema.opening", 20000);
+    assert.equal(await P.text(".k-place b"), await P.eval("Game.info.name"));
+    assert.ok(await P.eval(`document.querySelector("#hud").classList.contains("h-staged")`), "Instrumente treten zurück");
+    await P.page.key("d");
+    await P.until("!Cinema.opening", 3000);
     await P.plan();
+    assert.ok(!(await P.eval(`document.querySelector("#hud").classList.contains("h-staged")`)), "Instrumente sind wieder da");
     await sleep(900);
     const u = await P.eval(MOVER);
     assert.ok(u, "eine Einheit kann ziehen");

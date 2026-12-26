@@ -5,6 +5,8 @@
 //   Cinema.battle(e, V, o)  Szene spielen; erfüllt sich, wenn die Karte wieder zu sehen ist
 //   Cinema.skip()           Rest im Schnelldurchlauf · active · rate (Zeitlupe, liest die Bildschleife)
 //   Cinema.clear()          Szene sofort beenden, weil die Karte neu aufgebaut oder gewechselt wird
+//   Cinema.intro(p, t)      Auftakt einer neuen Partie für Seite p, t = [Name, Zeile darunter]; false: hier gibt es nichts zu zeigen ·
+//                           opening: läuft er gerade?
 //   Cinema.title(an, low, [x, z])  Regie hinter dem Titelbild: wechselnde Einstellungen von der Vorführung. low: ruhiger Flug
 //                           beim Schlussgespräch einer Mission, unten im Bild wird gesprochen. [x, z]: Schauplatz, sonst folgt
 //                           er der Karte
@@ -17,6 +19,7 @@ const Cinema = (() => {
     { calm } = Tween,
     big = (f) => UN[f.u.k].big || f.u.k == "k";
   let active = false,
+    opening = false, // Auftakt einer Partie
     run = 0, // zählt Szenen: Eine abgebrochene räumt der nächsten nichts weg
     rate = 1,
     hurry = false,
@@ -240,7 +243,7 @@ const Cinema = (() => {
       ms,
       (k) => {
         const mix = (p, q) => p.map((v, i) => lerp(v, q[i], k));
-        shot = { ...s, eye: mix(a.eye, s.eye), at: mix(a.at, s.at), fov: lerp(a.fov, s.fov, k), open: lerp(a.open, to, k), roll: lerp(a.roll || 0, s.roll || 0, k) };
+        shot = { ...s, eye: mix(a.eye, s.eye), at: mix(a.at, s.at), fov: lerp(a.fov, s.fov, k), open: lerp(a.open, to, k), roll: lerp(a.roll || 0, s.roll || 0, k), map: lerp(a.map || 0, s.map || 0, k) };
         shot.eye[1] = max(shot.eye[1], ground(shot.eye[0], shot.eye[2]) + 0.3);
         Stage.film(shot);
       },
@@ -291,19 +294,23 @@ const Cinema = (() => {
     const l = box ? box.querySelectorAll(`.k-${side} .k-hp i`) : [];
     l.forEach((n, i) => n.classList.toggle("off", i >= Math.ceil((hp / m) * l.length - 1e-6)));
   }
-  function open(a, d, e) {
+  /** Legt die Leinwand über das Spiel; html steht im unteren Balken, more daneben im Bild. */
+  function screen(html, more = "") {
     if (!box) {
       box = document.createElement("div");
       box.id = "cine";
       document.body.append(box);
       box.addEventListener("pointerdown", (ev) => (ev.stopPropagation(), skip()));
     }
-    box.innerHTML = `<div class="k-bar"></div><div class="k-bar k-low">${card(a, e.A, "a")}<span class="k-say">${e.amb ? "Ambush" : e.fl ? "Flanked" : ""}</span>${card(d, e.D, "d")}</div>`;
-    pips("a", e.A.hp, e.A.mhp || 10);
-    pips("d", e.D.hp, e.D.mhp || 10);
+    box.innerHTML = `<div class="k-bar"></div><div class="k-bar k-low">${html}</div>${more}`;
     box.className = "on";
     if (typeof UI != "undefined" && UI.stage) UI.stage(true);
     document.body.classList.add("cine");
+  }
+  function open(a, d, e) {
+    screen(`${card(a, e.A, "a")}<span class="k-say">${e.amb ? "Ambush" : e.fl ? "Flanked" : ""}</span>${card(d, e.D, "d")}`);
+    pips("a", e.A.hp, e.A.mhp || 10);
+    pips("d", e.D.hp, e.D.mhp || 10);
   }
   function close() {
     if (box) box.className = "";
@@ -325,7 +332,7 @@ const Cinema = (() => {
       look(a, d);
       const home = Stage.cam;
       // Vom Kartenblick aus in die Szene gleiten
-      shot = { eye: [...home.eye], at: [...home.at], fov: 0.5, open: 0 };
+      shot = { eye: [...home.eye], at: [...home.at], fov: 0.5, open: 0, map: 1 };
       open(a, d, e);
       const far = hypot(a.x - d.x, a.z - d.z) > 3.2,
         // Damit nicht jedes Gefecht gleich aussieht: über die Schulter, flach von vorn oder mit den Augen des Ziels
@@ -377,10 +384,84 @@ const Cinema = (() => {
       a.aimTo = d.aimTo = 0;
       close();
       const back = Stage.map();
-      await dolly({ eye: [...back.eye], at: [...back.at], fov: 0.5, open: 0 }, 620);
+      await dolly({ eye: [...back.eye], at: [...back.at], fov: 0.5, open: 0, map: 1 }, 620);
     } finally {
       if (my == run) finish();
     }
+  }
+
+  // ---------- Auftakt ----------
+  // Eine neue Partie beginnt wie ein Film: Die Blende geht auf, ein Bild auf Augenhöhe vor dem eigenen Hauptquartier, dann
+  // hebt ein Kran die Kamera über das Schlachtfeld, und das offene Meer zieht sich auf das Blatt auf dem Kartentisch zurück.
+  const HOLD = 1900, // so lange steht das erste Bild (ms)
+    RISE = 2500; // so lange steigt der Kran
+  /** Erstes Bild für Seite p: ihr Hauptquartier oder ihre stärkste Einheit, was mehr hermacht. spot: Platz im Bild · from:
+      Richtung, in der die Kartenkamera steht; der Kran soll steigen und nicht erst um die Karte laufen. */
+  function opener(p, spot, from) {
+    const L = [],
+      u = [...Render.units.values()].filter((f) => f.p == p && f.u.in == null && f.alpha > 0.5);
+    for (const t of Game.V.G)
+      if (t.t == "H" && t.o == p) {
+        const [x, z] = Hex.pos(t.c, t.r);
+        L.push({ p: [x, ground(x, z) + 0.45, z], one: t, w: 1 });
+      }
+    u.sort((a, b) => (UN[b.u.k].c || 0) - (UN[a.u.k].c || 0));
+    for (const f of u.slice(0, 2)) L.push({ f, one: f, w: 0.5 + (f.u.hero || f.u.nm ? 0.4 : 0) });
+    return L.map((m) => scout(m, spot, from)).filter(Boolean).sort((a, b) => b.v - a.v)[0];
+  }
+  /** Die Kartenkamera steht schon dort, wo der Kran ankommen soll. Erfüllt sich, wenn die Karte zu sehen ist. */
+  function intro(p, [name, line]) {
+    const to = Stage.map(),
+      [x, y, z] = [0, 1, 2].map((i) => to.eye[i] - to.at[i]),
+      B = { w: atan2(z, x), h: to.pitch, d: to.dist, c: [...to.at] },
+      up = innerWidth <= innerHeight * 1.2,
+      spot = up ? [0, -0.06] : [0.2, -0.1], // links unten steht der Name
+      s = opener(p, spot, B.w),
+      my = ++run;
+    if (!s) return false;
+    const turn = Math.atan2(sin(B.w - s.w), cos(B.w - s.w)),
+      soft = (k) => k * k * k * (k * (k * 6 - 15) + 10),
+      part = (k, a, b) => soft(max(0, min(1, (k - a) / (b - a))));
+    let first = true;
+    const at = (_, k) => {
+      if (my != run) return;
+      const t = (k * (HOLD + RISE)) / 1000,
+        r = max(0, (k * (HOLD + RISE) - HOLD) / RISE),
+        // Erst aufrichten, dann zurückweichen: So bleibt das Motiv im Bild, während die Karte aufgeht
+        a = part(r, 0, 0.82),
+        b = part(r, 0.08, 1),
+        c = s.f ? on(s.f) : s.p,
+        o = [0, 1, 2].map((i) => lerp(c[i], B.c[i], b)),
+        w = s.w + s.turn * 1.6 * t + (turn - s.turn * 1.6 * t) * b,
+        h = lerp(s.h + s.rise * t, B.h, a),
+        d0 = s.d * (1 - s.push * 1.5 * t),
+        d = d0 * (B.d / d0) ** b,
+        eye = [o[0] + cos(w) * cos(h) * d, o[1] + sin(h) * d, o[2] + sin(w) * cos(h) * d],
+        fov = lerp(s.fov, 0.5, b);
+      eye[1] = max(eye[1], lerp(ground(eye[0], eye[2]) + 0.26, 0, b));
+      Stage.film({ eye, at: place(eye, o, fov, spot.map((v) => v * (1 - a))), fov, open: 1 - part(r, 0.3, 0.86), map: b, focus: o, dof: s.dof * (1 - a), hand: 0.5 * (1 - a) }, first);
+      first = false;
+      if (r > 0.02) box.classList.remove("told");
+      if (r > 0.84 && box.className) close();
+    };
+    return (async () => {
+      try {
+        active = opening = true;
+        hurry = false;
+        rate = 1;
+        screen("", `<div class="k-place"><b>${esc(name)}</b><p>${esc(line)}</p></div>`);
+        box.classList.add("shut"); // geschlossene Blende; sie geht auf, sobald das erste Bild steht
+        at(0, 0);
+        void box.offsetWidth;
+        await wait(60);
+        if (my != run) return;
+        box.classList.remove("shut");
+        box.classList.add("iris", "told");
+        await Tween.run(HOLD + RISE, at);
+      } finally {
+        if (my == run) finish();
+      }
+    })();
   }
   /** Zurück zur Karte. */
   function finish() {
@@ -390,7 +471,7 @@ const Cinema = (() => {
     drift = [0, 0, 0];
     spin = 0;
     rate = 1;
-    active = hurry = false;
+    active = opening = hurry = false;
     close();
   }
   function clear() {
@@ -454,8 +535,9 @@ const Cinema = (() => {
     }
     return L.sort((a, b) => b.w - a.w).slice(0, 6);
   }
-  /** Schönster Blick auf das Motiv m: ganz zu sehen, Licht von der Seite, die Figur halb von vorn, dahinter viel Landschaft. */
-  function scout(m) {
+  /** Schönster Blick auf das Motiv m: ganz zu sehen, Licht von der Seite, die Figur halb von vorn, dahinter viel Landschaft.
+      spot: wo es im Bild stehen soll · from: Richtung, in deren Nähe die Kamera stehen soll (rad). */
+  function scout(m, spot = spare(), from) {
     const f = m.f,
       c = f ? on(f) : m.p,
       fov = f ? 0.44 : 0.5,
@@ -472,13 +554,16 @@ const Cinema = (() => {
     for (let i = 0; i < 16; i++)
       for (const h of !f ? [0.13, 0.24] : UN[f.u.k].fly ? [0.04, 0.14] : [0.1, 0.19]) {
         const w = (i / 8) * PI,
+          near = from == null ? 0 : cos(w - from),
           x = -cos(w),
           z = -sin(w), // Blickrichtung
           v =
             0.45 * (1 - Math.abs((x * sun[0] + z * sun[2]) / flat - 0.25)) +
             (f ? 0.3 * (1 - Math.abs(cos(w - f.yaw) - 0.72)) : 0) +
-            0.35 * ((x * cx + z * cz) / far) * min(1, far / 6),
+            0.35 * ((x * cx + z * cz) / far) * min(1, far / 6) +
+            0.5 * near,
           s = { m, f, p: m.p, w, h, d, fov, v, t: 0, len: 11, dof: f ? 0.3 : 0.16 };
+        if (from != null && near < 0.15) continue;
         L.push(f ? { ...s, turn: side * 0.02, rise: 0.002, push: 0.012 } : { ...s, turn: side * 0.014, rise: 0.004, push: 0.008 });
       }
     look(o, o, d + 1);
@@ -497,7 +582,7 @@ const Cinema = (() => {
       const eye = arc(s, c, 0),
         end = arc(s, c, s.len);
       if (!dry(eye) || !dry(end)) continue;
-      const v = s.v + min(free(eye), free(end)) * 1.6 + room(eye, place(eye, c, fov, spare()), fov) * 0.5;
+      const v = s.v + min(free(eye), free(end)) * 1.6 + room(eye, place(eye, c, fov, spot), fov) * 0.5;
       if (!best || v > best.v) best = { ...s, v };
     }
     see = null;
@@ -651,6 +736,7 @@ const Cinema = (() => {
     drama,
     shots,
     battle,
+    intro,
     skip,
     clear,
     title,
@@ -664,6 +750,9 @@ const Cinema = (() => {
     },
     get active() {
       return active;
+    },
+    get opening() {
+      return opening;
     },
     get rate() {
       return rate;

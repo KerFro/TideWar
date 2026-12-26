@@ -24,9 +24,9 @@ const Stage = (() => {
     snap = false; // Schnitt: Das nächste Bild gleitet nicht aus dem vorigen
   const lens = { focus: 8, dof: 0, blur: 0, lens: 0, cut: false }; // Objektiv der freien Kamera, so wie es gerade steht
   const wide = () => (W / H < 1.25 ? Math.pow(1.25 / (W / H), 0.62) : 1),
-    near = 5.5;
-  /** Neigung: aus der Nähe flacher (Modellbau), aus der Höhe steiler (Karte). */
-  const pitch = (d, t) => clamp(0.7 + clamp((d - 7) / 30, 0, 1) * 0.36 + t, 0.42, 1.32);
+    near = 3.4;
+  /** Neigung: ganz nah fast auf Augenhöhe der Fahrzeuge, dann Modellbau, aus der Höhe steil auf die Karte. */
+  const pitch = (d, t) => clamp(0.7 + clamp((d - 7) / 30, 0, 1) * 0.36 - clamp((7 - d) / 3.6, 0, 1) * 0.26 + t, 0.34, 1.32);
   /** Halbe Breite und Tiefe des Bodens, den das Bild beim Abstand d frei von der Oberfläche zeigt (gerader Blick). */
   const span = (d) => {
     const t = tan(FOV / 2) * d * wide();
@@ -136,26 +136,33 @@ const Stage = (() => {
       jy = s * 0.18 * (sin(time * 53 + 2) + sin(time * 71)),
       at = [B.x + jx, 0.25, B.z + jy],
       eye = [at[0] + sin(B.yaw) * cos(p) * d, at[1] + sin(p) * d, at[2] + cos(B.yaw) * cos(p) * d];
+    if (B.d < 9) {
+      // Dicht am Boden weicht sie Bergen nach oben aus, ohne Knick
+      const g = Terrain.h(eye[0], eye[2]) + 0.75 - eye[1];
+      eye[1] += g > 0.5 ? g : g > -0.5 ? (g + 0.5) ** 2 / 2 : 0;
+    }
     cam = GL.look(eye, at, FOV, W / H, max(0.4, d * 0.08), d * 3 + 60);
     cam.eye = eye;
     cam.at = at;
-    // Bildmitte in den freien Teil neben der Oberfläche rücken
-    const ox = (pad.l - pad.r) / W,
-      oy = (pad.b - pad.t) / H;
-    if (ox || oy) {
-      cam.P[8] -= ox;
-      cam.P[9] -= oy;
-      cam.vp = M4.mul(cam.P, cam.V);
-      cam.ivp = M4.inv(cam.vp);
-      cam.iP = M4.inv(cam.P);
-    }
+    clear();
     cam.pitch = p;
     cam.dist = d;
     return cam;
   }
+  /** Rückt die Bildmitte in den freien Teil neben der Oberfläche, zum Anteil k. */
+  function clear(k = 1) {
+    const ox = (k * (pad.l - pad.r)) / W,
+      oy = (k * (pad.b - pad.t)) / H;
+    if (!ox && !oy) return;
+    cam.P[8] -= ox;
+    cam.P[9] -= oy;
+    cam.vp = M4.mul(cam.P, cam.V);
+    cam.ivp = M4.inv(cam.vp);
+    cam.iP = M4.inv(cam.P);
+  }
   /** Bild der freien Kamera; sie wackelt leicht, wie aus der Hand geführt (hand: 0 Stativ … 1). */
   function still() {
-    const { eye: e, at: a, fov = 0.62, roll = 0, hand = 1 } = film,
+    const { eye: e, at: a, fov = 0.62, roll = 0, hand = 1, map = 0 } = film,
       s = tremor(),
       h = Tween.calm() ? 0 : hand * 0.012 + s * 0.12,
       j = [
@@ -164,7 +171,8 @@ const Stage = (() => {
         (sin(time * 1.1 + 2) * 0.7 + sin(time * 2.3) * 0.3) * h,
       ],
       tip = roll + (Tween.calm() ? 0 : sin(time * 0.9 + 3) * 0.004 * hand + sin(time * 49) * s * 0.02);
-    cam = GL.look([e[0] + j[0], e[1] + j[1], e[2] + j[2]], [a[0] - j[1], a[1] + j[2], a[2] + j[0]], fov * (W < H ? 1.35 : 1), W / H, 0.06, film.open ? 420 : 160);
+    cam = GL.look([e[0] + j[0], e[1] + j[1], e[2] + j[2]], [a[0] - j[1], a[1] + j[2], a[2] + j[0]], fov * (W < H ? 1.35 - 0.35 * map : 1), W / H, 0.06, film.open ? 420 : 160);
+    clear(map);
     if (tip) {
       const c = cos(tip),
         n = sin(tip);
@@ -518,7 +526,8 @@ const Stage = (() => {
     /** Freie Kamera setzen oder mit null zur Karte zurück. { eye, at, fov } · open 0..1: Ringsum liegt statt des Kartentischs
         offene See unter freiem Himmel · focus: was scharf ist, Ort [x, y, z] oder Entfernung (sonst at) · dof 0..1 Unschärfe
         davor und dahinter · blur Faktor der Bewegungsunschärfe · lens Farbsäume und Lichtreflexe · roll Neigung ·
-        hand 0 Stativ … 1 aus der Hand.
+        hand 0 Stativ … 1 aus der Hand · map 0..1: wie weit der Ausschnitt schon der der Karte ist (Bildmitte neben der
+        Oberfläche, hochkant ohne Weitung); bei 1 geht der Wechsel zur Kartenkamera ohne Ruck.
         cut: harter Schnitt, das Objektiv springt mit. */
     film(o, cut) {
       if (cut || !film || !o) snap = true;

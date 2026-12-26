@@ -1,5 +1,6 @@
 // Start, Bildschleife, Partien beginnen und beenden, Speichern, Tonregie (Bauplan §18).
 // Adresszusätze zum Testen: ?view=2d ?gfx=low|mid|high ?quick=k1 (sofort ins Gefecht) ?mission=id ?film ?mute
+// ?intro (zu quick und mission: mit Auftakt)
 let View = null; // Render (3D) oder Classic (2D)
 const App = (() => {
   const $ = (id) => document.getElementById(id),
@@ -12,6 +13,8 @@ const App = (() => {
     fresh = true, // Markierungen neu bestimmen
     cams = {}, // Kamerastand je Seite
     met = {}, // Seiten, die ihre Karte schon gesehen haben
+    swift = false, // Die nächste Partie beginnt ohne Auftakt: zweiter Anlauf oder Sofortstart
+    grand = true, // Diese Partie hat einen Auftakt
     keepT = 0,
     page = null,
     mute = Q.has("mute");
@@ -121,6 +124,8 @@ const App = (() => {
   }
   const seed = () => crypto.getRandomValues(new Uint32Array(1))[0];
   function begin(o, s) {
+    grand = !swift;
+    swift = false;
     setup = s;
     done = null;
     cams = {};
@@ -185,6 +190,7 @@ const App = (() => {
   }
   function restart() {
     if (!setup) return;
+    swift = true;
     setup.mission ? mission(setup.mission, setup) : play(setup);
   }
   /** Zum Titel; die Partie bleibt gespeichert. */
@@ -329,12 +335,21 @@ const App = (() => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // ---------- Verknüpfungen ----------
-  /** Erster Blick einer Seite auf eine Partie. Ist sie neu, erst die ganze Karte, dann hinunter zu den eigenen Truppen;
-      wer etwas anfasst, übernimmt die Kamera sofort. */
+  const HOURS = "Morning Morning Morning Noon Noon Noon Afternoon Afternoon Evening Sunset Dusk Night Night Night Dawn Sunrise".split(" ");
+  /** Ort und Stunde für den Auftakt: „Dawn. Low tide. Rain.“ */
+  const scenery = (S) => [HOURS[Rules.dayRound(S)], S.tide.on && TIDEN[Rules.tideAt(S)], S.wx && S.wx.k != "clear" && WX[S.wx.k].n].filter(Boolean).map((x) => x + ".").join(" ");
+  /** Erster Blick einer Seite auf eine Partie. Ist sie neu, beginnt sie mit einem Bild vom eigenen Hauptquartier (Cinema.intro);
+      beim zweiten Anlauf und ohne Szenen nur mit der ganzen Karte und der Fahrt hinunter zu den eigenen Truppen. Wer etwas
+      anfasst, übernimmt die Kamera sofort. */
   function descend(p) {
     if (met[p]) return;
     met[p] = 1;
     const film = Game.fresh && !Game.log.length && !document.documentElement.classList.contains("calm");
+    if (film && grand && View.kind == "3d" && Save.get("scenes") != "off") {
+      View.cam.home(p, 0);
+      const run = Cinema.intro(p, [Game.info.name || "Tidewar", scenery(Game.V)]);
+      if (run) return run;
+    }
     if (film) View.cam.all(0);
     View.cam.home(p, film ? 2200 : 700);
   }
@@ -378,6 +393,7 @@ const App = (() => {
     Game.on("phase", (k) => {
       const V = k == "plan" ? Game.S : Game.V,
         p = Game.viewer;
+      let hold = null; // darauf wartet das Auftaktgespräch
       View.sync(V, p);
       fresh = true;
       if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect() }; // Blick dessen, der eben geplant hat
@@ -388,7 +404,7 @@ const App = (() => {
       }
       if (k == "play") {
         // Beim Abspielen führt die Kamera; danach geht es zurück an die eigene Stelle
-        if (p && !own) descend(p); // Auftaktgespräch, noch hat niemand geplant
+        if (p && !own) hold = descend(p); // Auftaktgespräch, noch hat niemand geplant
         View.phase && View.phase();
       }
       if (k != "wait") own = k == "plan" ? p : 0;
@@ -400,6 +416,7 @@ const App = (() => {
       }
       // Wer gleich nach dem Versiegeln schließt, soll nicht noch einmal versiegeln müssen
       if (Game.mode != "demo") keep(Game.mode == "net" && k == "wait");
+      return hold;
     });
     Game.on("shown", (V) => {
       View.sync(V, Game.viewer);
@@ -667,6 +684,7 @@ const App = (() => {
   /** Sofortstart aus der Adresse (?quick, ?mission). Unsinn darin führt zum Titel. */
   function direct() {
     const n = (k, a, b, d) => (+Q.get(k) >= a && +Q.get(k) <= b ? Math.round(+Q.get(k)) : d);
+    swift = (Q.has("quick") || Q.has("mission")) && !Q.has("intro");
     try {
       if (Q.has("film")) title(), Menu.open("campaign"), film();
       else if (Q.has("mission")) mission(Q.get("mission"), { lvl: n("lvl", 1, 4, 2) });
@@ -681,6 +699,7 @@ const App = (() => {
       else return false;
     } catch (e) {
       console.warn(e);
+      swift = false;
       title();
       Game.toast("This address does not lead to a battle.", "warn");
     }

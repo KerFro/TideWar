@@ -73,7 +73,8 @@ export function player(page, url) {
     },
     text: (sel) => page.eval(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() || ""`),
     menu: () => page.eval("Menu.page || ''"),
-    plan: () => P.until(`(Game.phase == "plan" || Game.phase == "over") && !Menu.page`),
+    /** Wartet, bis geplant werden kann; den Auftakt einer neuen Partie sieht sich der Spieler zu Ende an. */
+    plan: () => P.until(`(Game.phase == "plan" || Game.phase == "over") && !Menu.page && !Cinema.opening`),
     /** Feld auf dem Bildschirm antippen oder anklicken */
     async hex(c, r, how = "click") {
       const at = `(() => { const p = View.project(${c}, ${r}); return p && p.map(Math.round) })()`;

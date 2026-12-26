@@ -434,6 +434,78 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     assert.deepEqual(r, { a: 2, soft: true, up: true, end: 8, b: 3, c: 3 });
   });
 
+  scene("Auftakt: erst ein Bild von den eigenen Leuten, dann ohne Ruck hinauf zur Karte; überspringen geht sofort", "map=k1", async (page) => {
+    const r = await page.eval(`(async () => {
+      show_(Situ.army("temperate", { day: 3 }));
+      const out = {}, me = 1, size = [innerWidth, innerHeight];
+      Stage.pad.l = 140; // Leiste am Rand: Auch die verschobene Bildmitte muss am Ende stimmen
+      View.cam.home(me, 0);
+      tick_(1 / 60);
+      // Verglichen wird, wo drei Punkte der Karte im Bild landen
+      const at = [[-3, 0.2, -2], [3, 0.2, 0], [0, 0.6, 3]].map(([x, y, z]) => [Stage.now.x + x, y, Stage.now.z + z]),
+        spots = () => at.flatMap((q) => (Stage.toScreen(...q) || [1e4, 1e4]).slice(0, 2)),
+        goal = spots(), way = [];
+      let end = false;
+      Cinema.intro(me, ["Testfeld", "Dawn. Low tide."]).then(() => (end = true));
+      out.began = Cinema.opening && Cinema.active && Stage.filming;
+      await see_(null, { max: 1.2, dt: 1 / 30 });
+      out.name = document.querySelector("#cine .k-place b").textContent;
+      out.open = Stage.open;
+      // Mindestens eine eigene Figur oder das Hauptquartier steht groß im Bild
+      const all = [...Render.units.values()].filter((f) => f.p == me && f.u.in == null).map((f) => [f.x, f.y + 0.2, f.z]);
+      for (const t of Game.V.G) if (t.t == "H" && t.o == me) { const [x, z] = Hex.pos(t.c, t.r); all.push([x, 0.7, z]); }
+      out.seen = all.some((q) => { const s = Stage.toScreen(...q); return s && s[2] > 55 && s[0] > size[0] * 0.2 && s[0] < size[0] * 0.9 && s[1] > size[1] * 0.2 && s[1] < size[1] * 0.85 });
+      out.end = await see_(() => end, { max: 6, dt: 1 / 60, each: () => Stage.filming && way.push(spots()) });
+      out.after = [Stage.filming, Stage.open, Cinema.active, Cinema.opening];
+      tick_(1 / 60);
+      const off = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+      out.last = off(way.at(-1), goal) < 1;
+      out.map = off(spots(), goal) < 0.1;
+      // Ruhige Fahrt: Auf dem letzten Stück bewegt sich nichts mehr weit, und kein Bild springt aus der Reihe
+      const d = way.slice(-90).map((v, i, l) => (i ? off(v, l[i - 1]) : 0)).slice(1);
+      out.smooth = Math.max(...d) < 60 && d.every((v, i) => !i || !(i + 1 in d) || v < 2 + 2 * Math.max(d[i - 1], d[i + 1]));
+      // Zweiter Lauf: ein Druck kürzt ab
+      end = false;
+      Cinema.intro(me, ["Testfeld", ""]).then(() => (end = true));
+      await see_(null, { max: 0.3, dt: 1 / 60 });
+      Cinema.skip();
+      let n = 0;
+      for (; !end && n < 60; n++) tick_(Cinema.rate / 60, 1 / 60), await new Promise((r) => setTimeout(r));
+      out.skip = end && n < 45;
+      // Dritter Lauf: Die Karte wird mittendrin gewechselt, nichts bleibt stehen
+      Cinema.intro(me, ["Testfeld", ""]);
+      await see_(null, { max: 0.5 });
+      show_(Situ.army("desert", { day: 3 }));
+      await see_(null, { max: 0.5 });
+      out.gone = [Stage.filming, Cinema.active, Cinema.opening, Cinema.rate, document.querySelector("#cine").className];
+      Stage.pad.l = 0;
+      return out;
+    })()`);
+    assert.deepEqual(r, {
+      began: true, name: "Testfeld", open: 1, seen: true, end: true, after: [false, 0, false, false], last: true, map: true, smooth: true, skip: true, gone: [false, false, false, 1, ""],
+    });
+  });
+
+  scene("Ganz nah: Die Kamera steht nie im Berg", "map=k2", async (page) => {
+    const r = await page.eval(`(() => {
+      let low = 9, n = 0;
+      for (const t of Game.V.G) {
+        if (t.t != "m") continue;
+        const [x, z] = Hex.pos(t.c, t.r);
+        for (let i = 0; i < 8; i++) {
+          const w = (i * Math.PI) / 4;
+          Stage.go(x - Math.sin(w) * 3, z - Math.cos(w) * 3, { ms: 0, d: 0.1, yaw: w, tilt: -0.3 });
+          Stage.step(0.001, 0);
+          const e = Stage.cam.eye;
+          low = Math.min(low, e[1] - Terrain.h(e[0], e[2]));
+          n++;
+        }
+      }
+      return { n: n >= 16, near: Stage.now.d, clear: low > 0.6 };
+    })()`);
+    assert.deepEqual(r, { n: true, near: 3.4, clear: true });
+  });
+
   scene("Titelregie: Das Motiv steht frei neben dem Menü, die Einstellungen wechseln, Gefechte kommen ins Bild", "map=k1&scenes=off", async (page) => {
     const r = await page.eval(`(async () => {
       const V = show_(Situ.army("temperate", { day: 3 })), bad = [], seen = new Set();
