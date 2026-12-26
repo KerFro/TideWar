@@ -284,8 +284,11 @@ describe("Menüs", { concurrency: 2 }, () => {
         assert.equal(S.lvl, 1);
       });
       await t.test("Pause: Handbuch und Einstellungen führen zurück, Escape führt ins Spiel", async () => {
-        await P.waitFor("Game.phase == 'plan'", 8000);
+        await P.waitFor("Game.phase == 'plan' && Cinema.opening", 8000);
         await P.eval("document.getElementById('c').focus(); 0");
+        await P.key("Escape"); // die erste überspringt nur den Auftakt
+        await P.waitFor("!Cinema.opening", 3000);
+        assert.equal(await P.eval("Menu.page"), "");
         await P.key("Escape");
         await at("pause");
         const aim = () => P.eval(`document.querySelector("${LIVE}.m-aim").textContent`);
