@@ -231,14 +231,14 @@ const Post = (() => {
           vec2 g = -q;
           c += (flare(.5 + g * .62) * vec3(.9, .7, .5) + flare(.5 + g * 1.35) * vec3(.5, .7, 1.) + flare(.5 + normalize(g + 1e-4) * .42) * vec3(.6, .5, .9) * .6) * .035 * lens;
         }
-        c *= look.x * tint.rgb;
+        // Randabfall wie bei einer Linse: im Licht gerechnet, nicht im fertigen Bild. So bleibt heller Himmel hell statt grau
+        c *= look.x * tint.rgb * (1. - look.z * smoothstep(.10, .62, dot(q, q) * 1.25));
         float l0 = dot(c, vec3(.27, .67, .06));
         c *= mix(uShade, uLight, smoothstep(.02, .9, l0));
         c = pow(film(c), vec3(1. / 2.2));
         float l = dot(c, vec3(.3, .59, .11)), mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
         c = max(mix(vec3(l), c, look.y + .16 * (1. - mx + mn)), 0.); // blasse Farben gewinnen, satte bleiben
         c = c * c * (3. - 2. * c) * .24 + c * .76;                     // leichte S-Kurve
-        c *= 1. - look.z * smoothstep(.16, .62, dot(q, q) * 1.25);
         c = mix(c, veil.rgb, veil.a);
         c += (h21(gl_FragCoord.xy + fract(eye.w) * 61.) - .5) * tint.a;
         // Filmschwarz ist nie ganz schwarz. Reines Schwarz heißt: Ein Shader hat sich verrechnet (danach suchen die Tests)

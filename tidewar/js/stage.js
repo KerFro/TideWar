@@ -20,7 +20,9 @@ const Stage = (() => {
     free = false, // Spieler hat während des Abspielens selbst geschwenkt
     shake = 0,
     time = 0,
-    film = null; // freie Kamera der Filmszenen: { eye, at, fov, open }
+    film = null, // freie Kamera der Filmszenen, siehe film()
+    snap = false; // Schnitt: Das nächste Bild gleitet nicht aus dem vorigen
+  const lens = { focus: 8, dof: 0, blur: 0, lens: 0, cut: false }; // Objektiv der freien Kamera, so wie es gerade steht
   const wide = () => (W / H < 1.25 ? Math.pow(1.25 / (W / H), 0.62) : 1),
     near = 5.5;
   /** Neigung: aus der Nähe flacher (Modellbau), aus der Höhe steiler (Karte). */
@@ -107,7 +109,22 @@ const Stage = (() => {
       for (const n in B) B[n] += (A[n] - B[n]) * k;
     }
     shake = max(shake * exp(-dt * 5), tremble || 0);
+    if (film) pull(dt);
     build();
+  }
+  /** Zieht die Schärfe nach. Gerechnet wird im Kehrwert der Entfernung: So fühlt sich der Weg nah und fern gleich schnell an. */
+  function pull(dt) {
+    const { eye: e, at: a, focus: p = a } = film,
+      d = [a[0] - e[0], a[1] - e[1], a[2] - e[2]],
+      f = max(0.5, p.length ? ((p[0] - e[0]) * d[0] + (p[1] - e[1]) * d[1] + (p[2] - e[2]) * d[2]) / (hypot(...d) || 1) : p),
+      k = snap ? 1 : 1 - exp(-dt * 6.5);
+    lens.focus = 1 / lerp(1 / lens.focus, 1 / f, k);
+    lens.dof = lerp(lens.dof, film.dof ?? min(0.3, 0.55 / f), k);
+    // Verschluss wie im Kino: halbe Öffnung bei 24 Bildern je Sekunde, egal wie schnell das Spiel läuft
+    lens.blur = (film.blur ?? 1) * 0.5 * min(4, 1 / 24 / max(dt, 0.004));
+    lens.lens = film.lens ?? 0.5;
+    lens.cut = snap;
+    snap = false;
   }
   const tremor = () => (Tween.calm() || (typeof Save != "undefined" && !Save.get("shake")) ? 0 : shake);
   function build() {
@@ -136,13 +153,25 @@ const Stage = (() => {
     cam.dist = d;
     return cam;
   }
-  /** Bild der freien Kamera; sie wackelt leicht, wie aus der Hand geführt. */
+  /** Bild der freien Kamera; sie wackelt leicht, wie aus der Hand geführt (hand: 0 Stativ … 1). */
   function still() {
-    const { eye: e, at: a, fov = 0.62 } = film,
+    const { eye: e, at: a, fov = 0.62, roll = 0, hand = 1 } = film,
       s = tremor(),
-      h = Tween.calm() ? 0 : 0.012 + s * 0.12,
-      j = [sin(time * 1.7) * h + sin(time * 57) * s * 0.05, cos(time * 1.3) * h + sin(time * 63 + 1) * s * 0.05, sin(time * 1.1 + 2) * h];
+      h = Tween.calm() ? 0 : hand * 0.012 + s * 0.12,
+      j = [
+        (sin(time * 1.7) * 0.7 + sin(time * 0.83 + 1) * 0.5) * h + sin(time * 57) * s * 0.05,
+        (cos(time * 1.3) * 0.7 + sin(time * 2.9 + 4) * 0.25) * h + sin(time * 63 + 1) * s * 0.05,
+        (sin(time * 1.1 + 2) * 0.7 + sin(time * 2.3) * 0.3) * h,
+      ],
+      tip = roll + (Tween.calm() ? 0 : sin(time * 0.9 + 3) * 0.004 * hand + sin(time * 49) * s * 0.02);
     cam = GL.look([e[0] + j[0], e[1] + j[1], e[2] + j[2]], [a[0] - j[1], a[1] + j[2], a[2] + j[0]], fov * (W < H ? 1.35 : 1), W / H, 0.06, film.open ? 420 : 160);
+    if (tip) {
+      const c = cos(tip),
+        n = sin(tip);
+      cam.V = M4.mul(new Float32Array([c, n, 0, 0, -n, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), cam.V);
+      cam.vp = M4.mul(cam.P, cam.V);
+      cam.ivp = M4.inv(cam.vp);
+    }
     cam.eye = e;
     cam.at = a;
     cam.dist = hypot(e[0] - a[0], e[1] - a[1], e[2] - a[2]);
@@ -278,42 +307,57 @@ const Stage = (() => {
     }`,
     `in vec2 q; in vec4 c; in vec3 p; flat in float kd; out vec4 o;
     void main() {
-      float lum = max(.42, dot(skyC.rgb + sunC.rgb * .35, vec3(.42))), a = 0., r = length(q), rim = 0.;
+      // Licht auf dem Boden: feine helle Linie, dazu ein weicher Schein. glow ist der Anteil, der den Boden aufhellt statt
+      // ihn zu verdecken; hot macht die Linie in der Mitte fast weiß.
+      float lum = max(.42, dot(skyC.rgb + sunC.rgb * .35, vec3(.42))), a = 0., r = length(q), rim = 0., glow = 0., hot = 0.;
       vec3 k = c.rgb;
-      if (kd < .5) { // Weg: Band mit wandernden Winkeln
-        float s = fract(q.x * 2.4 - eye.w * .9 + abs(q.y) * .36), w = smoothstep(0., .10, s) * smoothstep(.56, .46, s);
-        a = smoothstep(.86, .66, abs(q.y)) * mix(.42, 1., w);
-        k *= mix(.8, 1.25, w);
-        rim = .5 * smoothstep(1., .8, abs(q.y));
-      } else if (kd < 1.5) { // Angriff: Striche fliegen den Bogen entlang
-        float s = fract(q.x * 1.9 - eye.w * 1.7), w = smoothstep(0., .06, s) * smoothstep(.62, .5, s);
-        a = smoothstep(1., .45, abs(q.y)) * mix(.22, 1., w);
+      if (kd < .5) { // Weg: zwei feine Kanten, dazwischen wandern Winkel
+        float y = abs(q.y), f = fwidth(q.y), s = fract(q.x * 2.2 - eye.w * .8 + y * .30), w = smoothstep(0., .08, s) * smoothstep(.50, .42, s) * smoothstep(.72, .60, y);
+        float l = smoothstep(.10 + f, .04, abs(y - .84));
+        a = max(l, max(w, .16 * smoothstep(.9, .7, y)));
+        hot = .25 * w;
+        rim = .55 * smoothstep(1., .82, y);
+      } else if (kd < 1.5) { // Angriff: Leuchtspuren fliegen den Bogen entlang, vorn hell, hinten verglühend
+        float s = fract(q.x * 1.3 - eye.w * 1.5), w = pow(s, 2.2) * smoothstep(1., .94, s), y = abs(q.y);
+        a = max(smoothstep(.55, .25, y) * mix(.34, 1., w), .30 * smoothstep(1., .2, y));
+        glow = .8 * w; hot = .8 * w * smoothstep(.5, .0, y);
       } else if (kd < 2.5) { // Fadenkreuz
-        float an = atan(q.y, q.x) / PI * 2. + eye.w * .12, g = smoothstep(.10, .06, abs(r - .74)) * smoothstep(.16, .20, abs(fract(an) - .5));
-        float t = smoothstep(.055, .03, min(abs(q.x), abs(q.y))) * smoothstep(.40, .46, r) * smoothstep(1., .95, r);
-        a = max(g, t);
-        rim = .55 * smoothstep(.24, .08, abs(r - .74));
+        float f = fwidth(r), an = atan(q.y, q.x) / PI * 2. + eye.w * .12, g = smoothstep(.045 + f, .03, abs(r - .76)) * smoothstep(.13, .15 + f, abs(fract(an) - .5));
+        float t = smoothstep(.030 + f, .018, min(abs(q.x), abs(q.y))) * smoothstep(.46, .50, r) * smoothstep(1., .96, r), in_ = step(r, .76) * pow(smoothstep(.2, .76, r), 3.) * .30;
+        a = max(max(g, t), in_);
+        glow = in_; hot = .1 * max(g, t);
+        rim = .6 * max(smoothstep(.16, .05, abs(r - .76)), smoothstep(.085, .03, min(abs(q.x), abs(q.y))) * smoothstep(.40, .48, r) * smoothstep(1., .96, r));
       } else if (kd < 3.5) { // Ziel eines Zugs
-        a = max(smoothstep(.13, .08, abs(r - .62)), smoothstep(.30, .22, r));
-        rim = .6 * max(smoothstep(.27, .10, abs(r - .62)), smoothstep(.44, .24, r));
+        float f = fwidth(r), p = fract(eye.w * .55), w = smoothstep(.09, .0, abs(r - .30 - p * .62)) * (1. - p);
+        a = max(max(smoothstep(.055 + f, .04, abs(r - .66)), smoothstep(.22 + f, .20, r)), w * .5);
+        hot = .3; glow = .3;
+        rim = .6 * max(smoothstep(.22, .06, abs(r - .66)), smoothstep(.36, .20, r));
       } else if (kd < 6.5) { // Standring: Kreis (Meridian), Raute (Cinder), Quadrat (neutral)
         vec2 b = abs(q);
-        float e = kd < 4.5 ? r : kd < 5.5 ? (b.x + b.y) * .82 : max(b.x, b.y) * 1.14, w = max(fwidth(e), .012);
-        a = max(smoothstep(.018 + w, .016, abs(e - .90)), .10 * smoothstep(.91, .88, e) * smoothstep(.1, .9, e));
-        rim = .68 * smoothstep(.07 + w, .03, abs(e - .90));
+        float e = kd < 4.5 ? r : kd < 5.5 ? (b.x + b.y) * .91 : max(b.x, b.y) * 1.14, w = fwidth(e), d = abs(e - .90), h = clamp(w * 1.1, .009, .022);
+        float l = smoothstep(h + w, h, d), in_ = step(e, .90) * pow(smoothstep(.36, .90, e), 3.) * .42, out_ = step(.90, e) * exp(-(e - .90) * 34.) * .34;
+        // Kerben an den sechs Kanten des Feldes, bei der Raute verstärkte Ecken
+        float an = atan(q.y, q.x), t = kd < 4.5 ? smoothstep(.10, .06, abs(fract(an * 3. / PI + .5) - .5)) : kd < 5.5 ? smoothstep(.72, .80, max(b.x, b.y)) : smoothstep(.62, .80, min(b.x, b.y) * 1.14);
+        l = max(l, t * smoothstep(h * 1.6 + .022 + w, h * 1.6 + .022, abs(e - .875)));
+        a = max(l, max(in_, out_));
+        // Ein Lichtschein läuft langsam um
+        hot = l * (.05 + .6 * pow(.5 + .5 * cos(an - eye.w * .7 + c.r * 3.), 10.));
+        glow = max(in_, out_) * 1.4;
+        rim = .60 * smoothstep(h * 3. + w, h, d);
       } else if (kd > 7.5) { // Lot vom Flugzeug auf sein Feld
         a = smoothstep(1., .35, abs(q.y)) * smoothstep(.42, .5, abs(fract(q.x * 5.) - .5) + .18);
       } else { // ohne Befehl: umlaufende Teilstriche
-        float an = atan(q.y, q.x) / (2. * PI), w = max(fwidth(r), .012), s = abs(fract(an * 3. + eye.w * .10) - .5);
-        a = smoothstep(.016 + w, .014, abs(r - .95)) * smoothstep(.34, .37, s);
-        rim = .55 * smoothstep(.05 + w, .02, abs(r - .95)) * smoothstep(.31, .37, s);
+        float an = atan(q.y, q.x) / (2. * PI), w = fwidth(r), h = clamp(w, .008, .02), s = abs(fract(an * 3. + eye.w * .10) - .5), t = smoothstep(.34, .37, s);
+        a = smoothstep(h + w, h, abs(r - .95)) * t;
+        hot = .1 * a;
+        rim = .55 * smoothstep(h * 3. + w, h, abs(r - .95)) * smoothstep(.31, .37, s);
       }
       // rim: feiner dunkler Saum, damit helle Zeichen auch auf Schnee und Sand stehen
       float t = a + rim * (1. - a);
-      k *= a / max(t, 1e-3);
+      k = mix(k, vec3(max(k.r, max(k.g, k.b))) * 1.25, min(hot, 1.) * .75) * a / max(t, 1e-3);
       a = t * c.a;
       if (a < .004) discard;
-      o = vec4(haze(k * lum * 1.35, p) * a, a);
+      o = vec4(haze(k * lum * 1.35, p) * a, a * (1. - min(glow, .85)));
     }`,
   );
   /** Puffer für Zeichen; einmal für Befehle (selten neu), einmal für Standringe (jedes Bild). */
@@ -470,9 +514,18 @@ const Stage = (() => {
     get busy() {
       return !!glide;
     },
-    /** Freie Kamera setzen ({ eye, at, fov, open }) oder mit null zur Karte zurück. open 0..1: Ringsum liegt statt des
-        Kartentischs offene See unter freiem Himmel. */
-    film: (o) => (film = o),
+    /** Freie Kamera setzen oder mit null zur Karte zurück. { eye, at, fov } · open 0..1: Ringsum liegt statt des Kartentischs
+        offene See unter freiem Himmel · focus: was scharf ist, Ort [x, y, z] oder Entfernung (sonst at) · dof 0..1 Unschärfe
+        davor und dahinter · blur Faktor der Bewegungsunschärfe · lens Farbsäume und Lichtreflexe · roll Neigung ·
+        hand 0 Stativ … 1 aus der Hand.
+        cut: harter Schnitt, das Objektiv springt mit. */
+    film(o, cut) {
+      if (cut || !film || !o) snap = true;
+      film = o;
+    },
+    get lens() {
+      return lens;
+    },
     /** Die Kartenkamera, auch wenn gerade eine freie Kamera läuft (Ziel der Rückfahrt). */
     map() {
       const f = film,

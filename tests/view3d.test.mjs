@@ -549,7 +549,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
           S.wx = { k: "clear" };
           View.cut();
           const z = Terrain.box[3];
-          Stage.film({ eye: [12, 6.5, z + 2.6], at: [12, 0, z + 0.3], fov: 0.95, open: 1 });
+          Stage.film({ eye: [12, 6.5, z + 2.6], at: [12, 0, z + 0.3], fov: 0.95, open: 1, lens: 0 }); // Farbsäume täuschten Land vor
           for (let i = 0; i < 3; i++) tick_(0.2);
           g.drawImage(v, 0, 0, c.width, c.height);
           const d = g.getImageData(0, 0, c.width, c.height).data,

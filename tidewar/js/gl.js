@@ -1189,7 +1189,7 @@ const GL = (() => {
   let vaoFull = null;
 
   /**
-   * Zeichnet ein Bild. o: { cam, env, dt, cast, solid, water, blend, box: [x0,z0,x1,z1] der Karte,
+   * Zeichnet ein Bild. o: { cam, env, dt, cast, solid, water, blend, dense, box: [x0,z0,x1,z1] der Karte,
    *   out: { f, w, h } Ziel statt Leinwand, alpha: durchsichtiger Hintergrund, clear: [r,g,b], cut: Schnitt, kein Bild davor }
    */
   function frame(o) {
@@ -1305,6 +1305,16 @@ const GL = (() => {
     if (R.ms) {
       resolve(R, R.col, gl.COLOR_BUFFER_BIT | (depth ? gl.DEPTH_BUFFER_BIT : 0));
       gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+    }
+    if (depth && o.dense) {
+      // Dichter Rauch steht jetzt auch in der Tiefe: Sonst hielten die Unschärfen ihn für den Wald dahinter
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.col.f);
+      gl.viewport(0, 0, w, h);
+      gl.colorMask(false, false, false, false);
+      pass = "dense";
+      o.dense();
+      pass = "";
+      gl.colorMask(true, true, true, true);
     }
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(vaoFull);

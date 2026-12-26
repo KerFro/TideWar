@@ -9,7 +9,7 @@
 //                           einer Mission, unten im Bild wird gesprochen. [x, z]: Schauplatz, sonst folgt sie der Karte
 //   Cinema.frame(dt, rt)
 const Cinema = (() => {
-  const { sin, cos, max, min, hypot, atan2 } = Math,
+  const { sin, cos, max, min, hypot, atan2, PI } = Math,
     lerp = (a, b, t) => a + (b - a) * t,
     wait = (ms) => Tween.wait(ms),
     { calm } = Tween,
@@ -19,8 +19,9 @@ const Cinema = (() => {
     rate = 1,
     hurry = false,
     box = null,
-    shot = null, // laufende Einstellung { eye, at, fov, open }; open wie bei Stage.film: 0 Kartentisch, 1 See und Himmel
+    shot = null, // laufende Einstellung, Angaben wie bei Stage.film; open: 0 Kartentisch, 1 See und Himmel
     drift = [0, 0, 0], // langsame Fahrt innerhalb der Einstellung, je Sekunde
+    spin = 0, // Bogen um den Blickpunkt, der noch vor der Kamera liegt (rad): In der Zeitlupe kreist sie um das Geschehen
     used = { rd: -1, n: 0, id: -1 }, // Szenen in dieser Runde
     tl = null; // Titelfahrt
 
@@ -99,21 +100,32 @@ const Cinema = (() => {
     return k;
   }
   /** Bester Standort aus der Liste: möglichst viel von den Figuren F zu sehen, nichts dicht vor der Linse. Vorn stehende
-      gelten bei gleicher Sicht mehr; reicht keiner, steigt die Kamera höher. */
-  function vantage(list, F, at, fov) {
+      gelten bei gleicher Sicht mehr; reicht keiner, steigt die Kamera höher. Nie näher als low über dem Boden.
+      Ergebnis { eye, see }: Ort und wie gut er ist, 0..1. */
+  function vantage(list, F, at, fov, low = 0.4) {
+    const { sun = [0, 1, 0] } = Render.env,
+      flat = hypot(sun[0], sun[2]) || 1;
+    // Schönes Licht: Die Sonne steht seitlich hinter dem Motiv und zeichnet seine Kanten. Von vorn macht sie alles flach
+    const rim = (e) => {
+      const x = at[0] - e[0],
+        z = at[2] - e[2];
+      return 0.06 * (1 - Math.abs((x * sun[0] + z * sun[2]) / flat / (hypot(x, z) || 1) - 0.2));
+    };
     let best = null;
     for (const lift of [0, 0.7, 1.5]) {
       list.forEach((q, i) => {
-        if (best && best.w > 0.97 - i * 0.02 - lift * 0.1) return;
-        const e = [q[0], max(q[1] + lift, ground(q[0], q[2]) + 0.4), q[2]],
+        if (best && best.w > 1.03 - i * 0.02 - lift * 0.1) return;
+        const e = [q[0], max(q[1] + lift, ground(q[0], q[2]) + low), q[2]],
           s = F.map((f) => share(e, f)),
-          w = min(...s) * 0.6 + (s.reduce((a, b) => a + b, 0) / s.length) * 0.4 - (1 - room(e, at, fov)) * 0.3 - i * 0.02 - lift * 0.1;
+          w = min(...s) * 0.6 + (s.reduce((a, b) => a + b, 0) / s.length) * 0.4 - (1 - room(e, at, fov)) * 0.3 - i * 0.02 - lift * 0.1 + rim(e);
         if (!best || w > best.w) best = { e, w };
       });
       if (best.w > 0.8) break;
     }
-    return best.e;
+    return { eye: best.e, see: best.w };
   }
+  /** Schärfe auf einer Figur. */
+  const on = (f) => [f.x, mid(f), f.z];
   /** Über die Schulter von f auf g. */
   function shoulder(f, g) {
     const w = atan2(g.z - f.z, g.x - f.x),
@@ -122,7 +134,7 @@ const Cinema = (() => {
       up = 0.52 + 0.3 * k + (UN[f.u.k].fly ? 0.25 : 0),
       at = [lerp(f.x, g.x, 0.62), lerp(mid(f), mid(g), 0.6) + 0.16 * k, lerp(f.z, g.z, 0.62)],
       fov = d > 3 ? 0.55 : 0.66,
-      eye = vantage(
+      v = vantage(
         [0.95, -0.95, 1.7, -1.7, 2.4, -2.4].map((s) => {
           const b = (1.95 - Math.abs(s) * 0.25) * k;
           return [f.x - cos(w) * b - sin(w) * s * k, f.y + up, f.z - sin(w) * b + cos(w) * s * k];
@@ -131,7 +143,24 @@ const Cinema = (() => {
         at,
         fov,
       );
-    return { eye, at, fov };
+    return { ...v, at, fov, focus: on(f) };
+  }
+  /** Flach am Boden schräg vor dem Schützen f: Das Rohr zeigt an der Kamera vorbei, das Mündungsfeuer kommt auf sie zu. */
+  function hero(f, g) {
+    const w = atan2(g.z - f.z, g.x - f.x),
+      k = size(f),
+      at = [f.x + cos(w) * 0.2 * k, mid(f) + 0.14 * k, f.z + sin(w) * 0.2 * k],
+      v = vantage(
+        [34, -34, 50, -50, 68, -68].map((a) => {
+          const b = w + (a * PI) / 180;
+          return [f.x + cos(b) * 2.3 * k, f.y + 0.1 + 0.1 * k, f.z + sin(b) * 2.3 * k];
+        }),
+        [f],
+        at,
+        0.6,
+        0.24,
+      );
+    return { ...v, at, fov: 0.6, focus: on(f), roll: ((v.eye[0] - f.x) * sin(w) - (v.eye[2] - f.z) * cos(w) > 0 ? 1 : -1) * 0.035 };
   }
   /** Seitlich auf das Ziel g; der Schütze f steht außerhalb oder im Hintergrund. */
   function impact(g, f) {
@@ -139,16 +168,16 @@ const Cinema = (() => {
       k = size(g),
       at = [g.x + cos(w) * 0.12, mid(g) + 0.1 + 0.12 * k, g.z + sin(w) * 0.12],
       // Winkel zur Schusslinie; 180° = genau hinter dem Ziel
-      eye = vantage(
+      v = vantage(
         [107, -107, 75, -75, 140, -140, 45, -45].map((a) => {
-          const v = w + (a * Math.PI) / 180;
-          return [g.x + cos(v) * 3 * k, g.y + 0.42 + 0.3 * k, g.z + sin(v) * 3 * k];
+          const b = w + (a * PI) / 180;
+          return [g.x + cos(b) * 3 * k, g.y + 0.42 + 0.3 * k, g.z + sin(b) * 3 * k];
         }),
         [g],
         at,
         0.56,
       );
-    return { eye, at, fov: 0.56 };
+    return { ...v, at, fov: 0.56, focus: on(g) };
   }
   /** Sicht rund um das Gefecht von a und d: Gelände, Bauten und Bäume, dazu die übrigen Figuren als Ellipsoide. */
   function look(a, d) {
@@ -190,13 +219,17 @@ const Cinema = (() => {
   function cut(s, d = [0, 0, 0]) {
     shot = { open: 1, ...s };
     drift = d;
-    Stage.film(shot);
+    spin = 0;
+    Stage.film(shot, true);
   }
+  /** Zieht die Schärfe in der laufenden Einstellung auf die Figur f. */
+  const rack = (f) => shot && (shot.focus = on(f));
   /** Gleitet von der jetzigen Einstellung in eine andere. */
   function dolly(s, ms, ease = "io") {
     const a = shot,
       to = s.open ?? 1;
     drift = [0, 0, 0];
+    spin = 0;
     if (calm()) {
       cut(s);
       return wait(Math.min(ms, 240));
@@ -205,12 +238,37 @@ const Cinema = (() => {
       ms,
       (k) => {
         const mix = (p, q) => p.map((v, i) => lerp(v, q[i], k));
-        shot = { eye: mix(a.eye, s.eye), at: mix(a.at, s.at), fov: lerp(a.fov, s.fov, k), open: lerp(a.open, to, k) };
+        shot = { ...s, eye: mix(a.eye, s.eye), at: mix(a.at, s.at), fov: lerp(a.fov, s.fov, k), open: lerp(a.open, to, k), roll: lerp(a.roll || 0, s.roll || 0, k) };
         shot.eye[1] = max(shot.eye[1], ground(shot.eye[0], shot.eye[2]) + 0.3);
         Stage.film(shot);
       },
       { ease },
     );
+  }
+  /** Punkt q, um v rad um den Blickpunkt at gedreht und um up gehoben. */
+  function round(q, at, v, up) {
+    const x = q[0] - at[0],
+      z = q[2] - at[2],
+      e = [at[0] + x * cos(v) - z * sin(v), q[1] + up, at[2] + x * sin(v) + z * cos(v)];
+    e[1] = max(e[1], ground(e[0], e[2]) + 0.3);
+    return e;
+  }
+  /** Kreist um den Blickpunkt, in die Richtung, in der f länger frei zu sehen bleibt, und hält vor dem ersten Hindernis. */
+  function orbit(f) {
+    if (!shot || calm()) return;
+    const { eye: q, at, fov } = shot,
+      far = (s) => {
+        let v = 0;
+        for (; v < 0.62; v += 0.09) {
+          const e = round(q, at, s * (v + 0.13), v * 0.4);
+          if (share(e, f) < 0.6 || room(e, at, fov) < 1) break;
+        }
+        return v;
+      },
+      a = far(1),
+      b = far(-1);
+    drift = [0, 0, 0];
+    spin = a >= b ? a : -b;
   }
   /** Zeitlupe für ms (echte Zeit) mit Faktor k. */
   function slow(k, ms) {
@@ -267,12 +325,18 @@ const Cinema = (() => {
       // Vom Kartenblick aus in die Szene gleiten
       shot = { eye: [...home.eye], at: [...home.at], fov: 0.5, open: 0 };
       open(a, d, e);
-      const s1 = shoulder(a, d),
-        far = hypot(a.x - d.x, a.z - d.z) > 3.2;
+      const far = hypot(a.x - d.x, a.z - d.z) > 3.2,
+        // Damit nicht jedes Gefecht gleich aussieht: über die Schulter, flach von vorn oder mit den Augen des Ziels
+        kind = (e.a * 7 + e.d * 3 + V.rd) % 3;
+      let s1 = kind == 1 && far ? hero(a, d) : kind == 2 && far ? { ...shoulder(d, a), focus: on(a), back: -1 } : shoulder(a, d);
+      if (s1.see < 0.7) s1 = shoulder(a, d);
+      const go = 0.14 * (s1.back || 1); // immer nach vorn, auf das Geschehen zu
       await Promise.all([dolly(s1, 720), Army.aim(a, d.x, d.z), wait(300).then(() => e.q && Army.aim(d, a.x, a.z))]);
       const w = atan2(d.z - a.z, d.x - a.x);
-      drift = [cos(w) * 0.14, 0, sin(w) * 0.14];
-      await wait(220);
+      drift = [cos(w) * go, 0, sin(w) * go];
+      await wait(160);
+      if (!far) rack(d);
+      await wait(60);
       // Der Schuss: bei kurzer Entfernung bleibt die Kamera, sonst schneidet sie aufs Ziel. Geht das Ziel unter,
       // schießt es vorher noch zurück; sonst folgt der Gegenschlag als eigene Einstellung.
       const kill = e.hd <= 0,
@@ -284,10 +348,11 @@ const Cinema = (() => {
       if (far) cut(s2, [-sin(w) * 0.1, 0.02, cos(w) * 0.1]);
       await v;
       if (kill) {
-        slow(0.3, 480);
+        slow(0.28, 620);
         const f = Render.fall(d);
-        if (!far) dolly(s2, 420, "out");
-        await Promise.all([last, wait(560), f]);
+        if (!far) dolly(s2, 260, "out").then(() => my == run && orbit(d));
+        else orbit(d);
+        await Promise.all([last, wait(620), f]);
       } else await wait(far ? 420 : 160);
       if (e.q && !kill) {
         const s3 = far ? shoulder(d, a) : impact(a, d);
@@ -303,7 +368,8 @@ const Cinema = (() => {
       }
       if (e.ha <= 0) {
         if (kill) cut(impact(a, d));
-        slow(0.3, 480);
+        slow(0.28, 560);
+        orbit(a);
         await Promise.all([Render.fall(a), wait(620)]);
       } else await wait(e.q && !kill ? 420 : 200);
       a.aimTo = d.aimTo = 0;
@@ -320,6 +386,7 @@ const Cinema = (() => {
     Stage.film(null);
     shot = see = null;
     drift = [0, 0, 0];
+    spin = 0;
     rate = 1;
     active = hurry = false;
     close();
@@ -348,6 +415,13 @@ const Cinema = (() => {
         shot.eye[i] += drift[i] * dt;
         shot.at[i] += drift[i] * dt * 0.5;
       }
+      Stage.film(shot);
+    }
+    if (active && shot && spin) {
+      // Gleichmäßig, am Ende sanft auslaufend
+      const v = Math.sign(spin) * min(Math.abs(spin), min(0.42, Math.abs(spin) * 3 + 0.02) * rt * (hurry ? 9 : 1));
+      shot.eye = round(shot.eye, shot.at, v, Math.abs(v) * 0.4);
+      spin -= v;
       Stage.film(shot);
     }
     if (tl && !active) {

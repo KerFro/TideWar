@@ -278,6 +278,7 @@ const Render = (() => {
     return y * a * k * k * (3 - 2 * k);
   }
   let marked = 1; // Sichtbarkeit der Kartenzeichen auf dem Boden
+  const SCENE = { shade: [0.93, 1, 1.09], light: [1.05, 1, 0.94] }; // Farben der Szenen: kühle Schatten, warme Lichter
   function frame(dt, rt = dt) {
     if (!V || !ready || GL.lost) return;
     if (light.t < 1) {
@@ -300,6 +301,11 @@ const Render = (() => {
     L.fogAt = max(9, cam.dist * 1.15);
     // Unschärfe oben und unten nur aus der Nähe: Modellbau-Wirkung, ohne die Übersicht zu stören
     L.tilt = Tween.calm() ? 0 : Stage.filming ? 0.12 : 0.3 * max(0, min(1, (17 - Stage.now.d) / 9));
+    // Szenen haben ein Objektiv: Schärfe, Blende, Verschluss
+    if (Stage.filming) {
+      ({ focus: L.focus, dof: L.dof, blur: L.blur, lens: L.lens } = Stage.lens);
+      Object.assign(L, SCENE);
+    } else L.focus = L.dof = L.blur = L.lens = L.shade = L.light = undefined;
     const hov = mk && mk.hov,
       sel = mk && mk.sel;
     if (hov) L.hov = [hov.c, hov.r, 1, mk.hovKind || 0];
@@ -361,6 +367,7 @@ const Render = (() => {
       bot: -2.4,
       far: film ? 30 : cam.dist * 2.6 + 12,
       clear: Terrain.dark,
+      cut: Stage.filming && Stage.lens.cut,
       cast: () => {
         Terrain.cast();
         Army.draw();
@@ -380,6 +387,7 @@ const Render = (() => {
         }
         Fx.blend();
       },
+      dense: film && Fx.dense,
     });
     // Schilder
     const l = [];
