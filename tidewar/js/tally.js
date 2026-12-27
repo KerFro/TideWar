@@ -83,12 +83,14 @@ const Tally = (() => {
 
   /** Die echte Seite in ihrem eigenen Fenster, von einem Menschen geöffnet. */
   const here = () => location.protocol == "https:" && HOSTS.includes(location.hostname) && self === top && !navigator.webdriver;
-  /** Niemand hat etwas dagegen: weder der Browser (Do Not Track, Global Privacy Control) noch der Schalter in den Einstellungen. */
-  const may = () => navigator.doNotTrack != 1 && window.doNotTrack != 1 && !navigator.globalPrivacyControl && Save.get("count");
+  /** Es gibt Netz, und niemand hat etwas dagegen: weder der Browser (Do Not Track, Global Privacy Control) noch der Schalter in
+      den Einstellungen. */
+  const may = () =>
+    navigator.onLine !== false && navigator.doNotTrack != 1 && window.doNotTrack != 1 && !navigator.globalPrivacyControl && Save.get("count");
 
   /** Ein Strich. Der Anhang aus Zeit und Zufall ist jedes Mal ein anderer, denn dieselbe Adresse zählt GitHub nur einmal. */
   function hit(name) {
-    if (!LIST.hasOwnProperty(name) || !here() || !may() || navigator.onLine === false) return;
+    if (!LIST.hasOwnProperty(name) || !here() || !may()) return;
     const once = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     try {
       fetch(`https://github.com/${REPO}/releases/download/${TAG}/${name}?${once}`, {
@@ -105,6 +107,14 @@ const Tally = (() => {
     if (!matchMedia("(pointer: coarse)").matches) return "computer";
     return Math.min(screen.width, screen.height) < 600 ? "handy" : "tablet";
   };
+
+  /** Ist dieses Gerät noch nicht mitgezählt? Am Profil allein sieht man das nicht: Eins hat auch, wer schon vor dem Zähler
+      gespielt hat. Kann sich das Gerät nichts merken, zählt es nicht; sonst wäre es bei jedem Start ein neues. */
+  function unseen() {
+    if (Save.prof.counted || !may()) return false;
+    Save.prof.counted = 1;
+    return Save.store();
+  }
 
   // ---------- Partien ----------
   let run = null; // die Partie auf dem Tisch: { mode, mis, first: Mission hier noch nie geschafft, host: Einladung kam von hier }
@@ -167,7 +177,7 @@ const Tally = (() => {
     // Erst wenn das Spiel zu sehen ist: Der Browser lädt Seiten auch auf Verdacht oder in einem Fenster dahinter
     requestAnimationFrame(() => {
       hit("start");
-      if (!Save.met && Save.store()) hit("neu"); // nur, wenn sich dieses Gerät das merken kann
+      if (unseen()) hit("neu");
       hit("geraet-" + device());
     });
     Game.on("start", begun);

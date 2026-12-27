@@ -12,7 +12,7 @@ Semikolon, Zeilen bis ~115 Zeichen, sprechende kurze Namen, Kommentare nur, wo s
 
 Klassische `<script>`-Dateien ohne `import`/`export`. **Jede Datei definiert genau eine globale Konstante** (IIFE);
 Ausnahmen sind `data.js` (lauter Zahlen), `campaign.js` (dazu `CAST`) und `main.js` (dazu `View`). Dateien dürfen erst beim
-Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt jede die Nummer der Fassung (`?v=3`), siehe
+Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt jede die Nummer der Fassung (`?v=4`), siehe
 `tests/pages.test.mjs`; sie steigt mit jeder Veröffentlichung.
 
 | Datei | Global | Aufgabe |

@@ -70,7 +70,7 @@ function desk(o = {}) {
     performance: { now: () => ms },
     fetch: (url, opt) => (sent.push({ url, opt }), o.fetch ? o.fetch() : Promise.resolve()),
     Math: Object.assign(Object.create(Math), { random: () => o.dice ?? Math.random() }),
-    Save: { met: true, store: () => !o.shut, get: (k) => k != "count" || o.count !== false, game: (k) => games[k] || null, prof: { camp: { done: {} } }, ...o.save },
+    Save: { store: () => !o.shut, get: (k) => k != "count" || o.count !== false, game: (k) => games[k] || null, prof: { counted: o.new ? 0 : 1, camp: { done: {} } }, ...o.save },
     Game: { me: 1, lvl: 2, S: { biome: "tropic" }, phase: "plan", pause: false, on: (n, f) => n.split(" ").forEach((k) => (ears[k] ||= []).push(f)) },
     Menu: { page: "" },
     UI: { modal: null },
@@ -136,11 +136,12 @@ describe("Was hinausgeht", () => {
       "ohne Netz": { navigator: { onLine: false } },
     };
     for (const [why, o] of Object.entries({ ...no, ...mute })) {
-      const d = desk({ ...o, save: { met: false } });
+      const d = desk({ ...o, new: true });
       d.T.init();
       if (why in no) assert.equal(d.live(), 0, why + ": hört auch nicht zu");
       NAMES.forEach((n) => d.T.hit(n));
       assert.deepEqual(d.sent, [], why);
+      assert.equal(d.Save.prof.counted, 0, why + ": Was nicht gezählt ist, gilt auch nicht als gezählt");
     }
     for (const o of [{}, { navigator: { doNotTrack: "0" } }, { navigator: { doNotTrack: "unspecified" } }, { navigator: { globalPrivacyControl: false } }]) {
       const d = desk(o);
@@ -157,15 +158,15 @@ describe("Was hinausgeht", () => {
     await sleep(5); // ein unbehandeltes Versprechen ließe den Test scheitern
   });
 
-  test("Start: einmal je Aufruf, neu nur beim ersten Mal und nur, wenn das Gerät sich das merkt", () => {
+  test("Start: einmal je Aufruf, jedes Gerät einmal und nur, wenn es sich das merken kann", () => {
     const first = (o) => {
       const d = desk(o);
       d.T.init();
       return d.names();
     };
     assert.deepEqual(first(), ["start", "geraet-computer"]);
-    assert.deepEqual(first({ save: { met: false } }), ["start", "neu", "geraet-computer"]);
-    assert.deepEqual(first({ save: { met: false, store: () => false } }), ["start", "geraet-computer"]);
+    assert.deepEqual(first({ new: true }), ["start", "neu", "geraet-computer"]);
+    assert.deepEqual(first({ new: true, shut: true }), ["start", "geraet-computer"]);
     assert.deepEqual(first({ touch: true, screen: { width: 390, height: 844 } }), ["start", "geraet-handy"]);
     assert.deepEqual(first({ touch: true, screen: { width: 932, height: 430 } }), ["start", "geraet-handy"], "quer gehalten");
     assert.deepEqual(first({ touch: true, screen: { width: 1180, height: 820 } }), ["start", "geraet-tablet"]);
@@ -339,6 +340,13 @@ describe("Im echten Spiel unter der echten Adresse", { skip }, () => {
       await P.got("start neu geraet-computer", "erster Start");
       await P.open("gfx=low");
       await P.got("start geraet-computer", "zweiter Start");
+      // Wer schon vor dem Zähler gespielt hat, bringt ein Profil ohne Strich mit und zählt beim nächsten Start als Gerät
+      await P.eval(`(() => { const p = JSON.parse(localStorage["tidewar-prof"]); delete p.counted; localStorage["tidewar-prof"] = JSON.stringify(p); return 0 })()`);
+      await P.open("gfx=low");
+      await P.got("start neu geraet-computer", "Profil aus der Zeit vor dem Zähler");
+      await P.eval("App.wipe(); 0");
+      await P.open("gfx=low");
+      await P.got("start geraet-computer", "nach dem Löschen des Fortschritts");
 
       await P.eval(`App.play({ mode: "ai", map: "k1", lvl: 3 }); 0`);
       await P.got("partie-ai land-temperate stufe-3");

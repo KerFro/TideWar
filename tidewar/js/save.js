@@ -79,6 +79,7 @@ const Save = (() => {
     last: null, // letzte Gefechtseinstellungen
     tune: {}, // je Grafikkarte, was flüssig lief: { Name: { l: Stufe, d, f: Bildgröße, c: Sparstufe, lock, px, at } }, siehe pace.js
     weak: 0, // 1: Die 3D-Karte ist für dieses Gerät zu viel (gilt nur bei view: auto)
+    counted: 0, // 1: Dieses Gerät ist in der Zahl der Geräte schon dabei, siehe tally.js
   });
   const plain = (x) => !!x && typeof x == "object" && !Array.isArray(x),
     copy = (x) => JSON.parse(JSON.stringify(x));
@@ -99,7 +100,6 @@ const Save = (() => {
     for (const k in p.camp.done) if (!Array.isArray(p.camp.done[k].medals)) p.camp.done[k].medals = [];
     return p;
   };
-  const met = !!read(K.prof); // war dieses Gerät schon einmal hier?
   let prof = load(),
     base = copy(prof); // zuletzt gelesener oder geschriebener Stand
   /** Führt zusammen, was hier (mine) und anderswo (their) aus demselben Stand (from) wurde: Eigene Änderungen gelten,
@@ -182,7 +182,6 @@ const Save = (() => {
   const latest = (l) => l.filter(Boolean).reduce((a, b) => (a && when(a) >= when(b) ? a : b), null);
   return {
     SET,
-    met,
     get prof() {
       return prof;
     },
@@ -249,11 +248,10 @@ const Save = (() => {
       Object.assign(prof.camp.flags, r.flags || {});
       store();
     },
-    /** Alles auf Anfang, auch die laufenden Partien; die Einstellungen bleiben. */
+    /** Alles auf Anfang, auch die laufenden Partien; die Einstellungen bleiben, und ein gezähltes Gerät wird nicht wieder neu. */
     reset() {
-      const s = prof.set;
-      prof = fresh();
-      prof.set = s;
+      const { set, counted } = prof;
+      prof = { ...fresh(), set, counted };
       base = copy(prof);
       for (const k of [K.game, K.net, ...Object.values(SLOT)]) write(k, null);
       write(K.prof, prof);
