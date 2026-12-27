@@ -2531,6 +2531,15 @@ a.m-link {
 .m-hands kbd + kbd {
   margin-left: 3px;
 }
+.m-hands td > i {
+  margin: 0 4px;
+  font-style: normal;
+}
+.m-hands th small {
+  display: block;
+  color: var(--dim);
+  font-size: calc(13px * var(--u));
+}
 .m-fine .m-wide-table {
   margin-top: calc(12px * var(--u));
 }

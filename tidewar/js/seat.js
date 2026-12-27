@@ -1,16 +1,20 @@
 // Ein Platz am geteilten Bildschirm (Bauplan §23): das Spiel in einem Rahmen, ganz mit der Tastatur bedient.
 //
-// Der Rahmen bekommt weder Maus noch Tastaturfokus; der Tisch (split.js) schickt Befehle mit Bedeutung: step ok back next menu
-// ready undo hold map threat p1 p2 p3. Was davon gerade wohin führt, entscheidet sich hier:
-//   map    der Cursor auf der Karte
+// Der Rahmen bekommt weder Maus noch Tastaturfokus; der Tisch (split.js) schickt, was die Tasten bedeuten: step ist ein Schritt, go
+// die Aktionstaste angetippt, up left right down sie mit einer Richtung dazu, und bei wheel hält sie jemand. Wohin ein Schritt
+// führt, hängt davon ab, wo der Cursor steckt:
+//   map    auf der Karte, von Feld zu Feld
 //   aim    er springt von Ziel zu Ziel: Gegner in Reichweite oder Felder zum Ausladen
 //   list   er wandert durch die Knöpfe einer Tafel: Bauliste, Schützen, Befehlsmenü
 // Knöpfe drückt er wie eine Maus (click), deshalb gilt überall derselbe Weg wie sonst im Spiel (ACT in ui.js).
 //
+// Was die Aktionstaste gerade bewirkt, steht an einer einzigen Stelle: ways(). Daraus entstehen die Fußleiste und das Rad um den
+// Cursor, und genau das geschieht dann auch.
+//
 //   Seat.on           Nummer dieses Platzes; 0: Diese Seite ist keiner
 //   Seat.start()      meldet sich beim Tisch · bar(v) Fortschritt beim Laden · ready() Das erste Bild steht
 //   Seat.frame()      jedes Bild · rest: Der Platz ruht und zeichnet nichts
-//   Seat.act() menu() Fußleiste und Befehlsmenü, von ui.js gezeichnet
+//   Seat.act() menu() Fußleiste mit Rad und Befehlsmenü, von ui.js gezeichnet
 const Seat = (() => {
   const on = Duo.seat,
     send = (m) => parent.postMessage(m, "*");
@@ -24,11 +28,16 @@ const Seat = (() => {
     hold = false, // Am Tisch ist ein Menü offen
     wake = 0, // so viele Bilder noch, dann ist das Bild wieder frisch
     pick = null, // Cursor in einer Tafel: { box: dos | panel, a: data-a des Knopfs, n: der wievielte damit, i: Platz in der Reihe }
-    from = null, // Feld vor dem letzten Schritt, falls aus zwei geraden ein schräger wird
+    past = null, // Lage vor dem letzten Schritt { h, pick, sel, open, sure }, falls er schon zur Aktionstaste gehörte oder schräg gemeint war
+    wheel = false, // Das Rad ist offen
+    deaf = false, // Die letzte Richtung hat darin gewählt: Solange sie gehalten wird, steuert sie nicht auch noch den Cursor
+    when = 0, // So spät war es, als die Taste gedrückt wurde, deren Befehl gerade ausgeführt wird
+    shut = { t: "", on: -1e9, at: -1e9 }, // → mit der Aktionstaste: was es zuletzt bewirkte, seit wann das zu sehen ist und wann es zuletzt kam, siehe way()
+    lit = "", // Befehl, dessen Taste in der Fußleiste gleich aufleuchtet
     shown = null, // Knopf, der gerade hervorgehoben ist
     told = "", // Tafel und Knopf, zu denen die Fußleiste passt
     came = 0, // Runde, die schon angekündigt wurde
-    seek = false, // Der Cursor sucht sich eine Stelle, sobald die Kamera ruht
+    seek = false, // Der Cursor sucht sich noch eine Stelle, siehe settle()
     late = true, // Die Runde davor lief nicht hier, also stand auch nirgends, was jetzt kommt
     through = false; // Die Runde ist hier zu Ende gesehen, der andere schaut vielleicht noch
 
@@ -44,6 +53,7 @@ const Seat = (() => {
       hold = m.hold;
       if (rest && !m.rest) wake = 2;
       rest = m.rest;
+      if (hold || rest) spread(false);
     },
     keys: (m) => ((L = m.l), UI.kit.need("act panel")),
     set: (m) => Save.set(m.key, m.v),
@@ -69,8 +79,11 @@ const Seat = (() => {
       return s.u && !s.foe && Game.role() == "A" && s.tg.length ? s.tg : null;
     },
     knobs = (b) => [...kit().E[b].querySelectorAll("button:not(.h-x)")].filter((n) => !n.disabled && n.offsetParent);
-  /** Aus den Punkten l den nächsten in Richtung (x, y) von a aus; liegt dort keiner, den fernsten auf der anderen Seite. */
-  function hop(l, a, x, y) {
+  /** Aus den Punkten l den nächsten in Richtung (x, y) von a aus; liegt dort keiner, den fernsten auf der anderen Seite. arc: Auf der
+      Karte liegt am nächsten, wohin der kleinste Bogen führt, der in dieser Richtung losgeht. So bleibt mit den vier Richtungen kein
+      Ziel zwischen anderen unerreichbar. Rund um einen Transporter ist er überallhin gleich groß: Dann geht es geradeaus. In Tafeln
+      zählt die Zeile mehr. */
+  function hop(l, a, x, y, arc) {
     const n = hypot(x, y);
     let best = null,
       low = Infinity;
@@ -80,7 +93,7 @@ const Seat = (() => {
         far = (dx * x + dy * y) / n, // in der Richtung
         off = abs(dx * y - dy * x) / n; // daneben
       if (hypot(dx, dy) < 1e-3) continue;
-      const s = far > 1e-3 ? far + off * 2.2 : 1e6 + far - off;
+      const s = far > 1e-3 ? far + (arc ? (off * off) / far + off * 0.1 : off * 2.2) : 1e6 + far - off;
       if (s < low) (low = s), (best = b);
     }
     return best;
@@ -89,13 +102,14 @@ const Seat = (() => {
     const [x, y] = Hex.pos(h.c, h.r);
     return { x, y, c: h.c, r: h.r };
   };
+  /** Wo ein Schritt beginnt. Wird aus zwei geraden ein schräger (fix), beginnt er, wo der erste begann. */
+  const base = (fix) => (fix && past && past.h) || Game.hov;
   /** Ein Schritt auf der Karte. Hoch und runter hat ein Sechseck kein Nachbarfeld: Gerade geht es über die Felder derselben
       Spalte, die abwechselnd links und rechts liegen. */
   function walk(x, y, fix) {
     const V = Game.phase == "plan" ? Game.S : Game.V,
-      h = (fix && from) || Game.hov;
+      h = base(fix);
     if (!h) return home();
-    from = h;
     const w = Math.atan2(y * 1.732, x),
       d = x ? Hex.DIR[h.r & 1][(Math.round(w / (PI / 3)) + 6) % 6] : [0, y],
       c = h.c + d[0],
@@ -122,18 +136,31 @@ const Seat = (() => {
     if (!u) return l[0];
     const worth = (e) => {
       const f = Game.fore(u, e);
-      if (!f) return -1;
+      if (!f || f.idle) return -1e6; // Dort ist schon alles getan
       const v = UN[e.k].c / Rules.mhp(e);
       return Math.min(f.n, f.had) * v * (f.had > 0 && f.rest <= 0 ? 1.6 : 1) - f.q * (UN[u.k].c / Rules.mhp(u)) * 0.6;
     };
     return l.find((e) => q && q.t == "a" && q.e === e.id) || [...l].sort((a, b) => worth(b) - worth(a))[0];
   }
-  let aim = null, // Feld, auf dem das Zielen eines Kommandeursbefehls begann
-    seen = "", // Lage, in der schon nachgesehen ist
+  /** Zu Rundenbeginn kommt der Cursor, sobald die Kamera ruht, dorthin, wo es etwas zu tun gibt, wenn er nicht ohnehin mitten im Bild
+      steht. Wer schon vorher loslegt (now), behält ihn, sonst spränge er ihm unter den Fingern weg; nur wenn er gar nicht zu sehen
+      ist, kommt er auch dann. Liefert, ob er gesprungen ist. */
+  function settle(now) {
+    if (!seek) return false;
+    seek = false;
+    const h = Game.hov,
+      p = h && View.project(h.c, h.r),
+      seen = now ? p && p[0] > 0 && p[1] > 0 && p[0] < innerWidth && p[1] < innerHeight : h && inside(h);
+    if (Game.phase != "plan" || seen) return false;
+    home();
+    return true;
+  }
+  let seen = "", // Lage, in der schon nachgesehen ist
     room = 0; // Breite der Karteikarte oben rechts
   /** In einer Hälfte nehmen die Blätter in den oberen Ecken viel Platz weg: Verdeckt eins den Cursor, rückt die Karte beiseite,
       am rechten Kartenrand auch über ihn hinaus. Ebenso, wenn die Gefechtsvorschau auf dem eigenen Schützen liegt. */
   function clear() {
+    if (Input.far) return; // Wer die ganze Karte sehen will, sieht sie ganz
     const h = Game.hov,
       { dos, side, fore } = kit().E,
       k = h && Game.phase == "plan" ? [h.c, h.r, dos.hidden || dos.offsetHeight, side.offsetHeight, fore.hidden || fore.dataset.at].join() : "";
@@ -198,7 +225,19 @@ const Seat = (() => {
     n.scrollIntoView({ block: "nearest" });
     kit().point(n);
   }
-  function step({ x, y, d, fix }) {
+  function step({ x, y, d, fix, on: down }) {
+    if (wheel) {
+      // Das Rad ist offen: Die erste Richtung wählt darin
+      if (!d || fix || (d[0] && d[1])) return;
+      deaf = true;
+      return way(d[1] < 0 ? "up" : d[1] ? "down" : d[0] < 0 ? "left" : "right");
+    }
+    if (d && !fix) (deaf = false), (past = { h: Game.hov, pick: pick && { ...pick }, sel: Game.sel, open: kit().open, sure: kit().sure });
+    if (deaf) return;
+    if (kit().sure) {
+      if (down) return; // Er hält die Aktionstaste noch und hat zweimal gedrückt: Das ist keine Antwort
+      kit().sure = 0; // Wer weitersteuert, plant weiter
+    }
     if (pick) {
       // In Tafeln zählt nur die zuletzt gedrückte Taste
       const [a, b] = d || [x, y],
@@ -215,22 +254,37 @@ const Seat = (() => {
         say("hover");
         glow();
       }
-      else if (!at) sheet().scrollBy({ top: b * 80, behavior: "smooth" }); // eine Tafel nur zum Lesen
+      else if (!at && b) sheet().scrollBy({ top: b * 80, behavior: "smooth" }); // eine Tafel nur zum Lesen
+      else if (d && a < 0) back(); // Links neben der Liste liegt die Karte
       return;
     }
     const l = aims();
     if (l && Game.hov) {
-      const at = spot(Game.hov),
+      const at = spot(base(fix)),
         [a, b] = fix || !d ? [x, y] : d,
-        to = l.length > 1 && hop(l.map(spot), at, a, b);
+        to = l.length > 1 && hop(l.map(spot), at, a, b, true);
       if (to) Input.point(to.c, to.r);
       return;
     }
     walk(x, y, fix);
   }
+  /** Nimmt den letzten Schritt zurück, samt allem, was er geschlossen hat: Die Richtung gehörte schon zur Aktionstaste. */
+  function rewind() {
+    if (!past) return;
+    const { h, sel, open, sure } = past,
+      still = kit().open == open && Game.sel == sel;
+    if (kit().open != open) open ? kit().show(open) : kit().shut();
+    if (Game.sel != sel) Game.select(sel);
+    pick = past.pick;
+    if (still) glow(); // Gedrückt wird der Knopf, auf dem er stand. Eine Tafel, die erst wieder aufgeht, zeichnet das nächste Bild
+    if (h) Input.point(h.c, h.r, 1);
+    if (sure) kit().sure = sure;
+  }
 
   // ---------- Befehle ----------
-  /** Was OK auf dem Feld unter dem Cursor bewirkt: [Art, Aufschrift]. Danach richten sich ok() und die Fußleiste. */
+  /** Hat der Transporter u jemanden an Bord, der noch nicht aussteigen soll? */
+  const crew = (u) => Plan.riders(Game.S, Game.l, u).some((x) => !Game.l.some((q) => q.t == "u" && q.id === x.id));
+  /** Was ein Tipp auf dem Feld unter dem Cursor bewirkt: [Art, Aufschrift]. Danach richten sich ok() und ways(). */
   function verb() {
     const h = Game.hov,
       o = h && Game.look(h.c, h.r),
@@ -238,6 +292,8 @@ const Seat = (() => {
       plan = Game.phase == "plan",
       M = plan && Game.role() == "M";
     if (!o) return ["", "Select"];
+    if (plan && s && s.un != null) return ["", "Go ashore"];
+    if (plan && s && s.pw != null) return ["", "Confirm"];
     const u = o.u,
       site = plan && Game.yard(o.t);
     if (plan && s && s.u && !s.foe && s.u.p == on) {
@@ -245,31 +301,42 @@ const Seat = (() => {
         q = Game.orderOf(s.u),
         [c, r] = q && q.t == "m" && q.on == null ? q.path[q.path.length - 1] : [];
       // Wer Leute an Bord hat, entlässt sie dort, wo er steht oder nach seinem Befehl ankommt
-      if (M && (self || (c == h.c && r == h.r)) && Plan.riders(Game.S, Game.l, s.u).some((x) => !Game.l.some((q) => q.t == "u" && q.id === x.id))) return ["more", "Unload"];
-      if (self) return M && site && Plan.leaving(Game.l, u) ? ["", "Build"] : ["more", "More"];
+      if (M && (self || (c == h.c && r == h.r)) && crew(s.u)) return ["more", "Unload…"];
+      if (self) return M && site && Plan.leaving(Game.l, u) ? ["", "Build…"] : ["back", "Back"];
       if (o.move) return ["", o.move.on != null ? "Board" : "Go there"];
+      if (M && !u && !site) return ["no", "Out of reach"];
     }
     if (u) return ["", u.p == on ? "Select" : plan && !M ? "Target" : "Look"];
-    return site ? [M ? "" : "late", M ? "Build" : "Look"] : ["", "Look"];
+    return site ? (M ? ["", "Build…"] : ["late", "Actions"]) : ["wheel", "Actions"];
   }
   function ok() {
     if (pick) {
-      if (!shown) return;
+      if (!shown) return back();
       const a = shown.dataset.a,
+        at = pick,
         was = kit().open,
-        l = JSON.stringify(Game.l);
+        old = Game.l,
+        l = JSON.stringify(old);
       shown.click();
-      if (!pick) return;
+      if (TWIN[a]) {
+        // Der Cursor zeigt, wessen Befehl es war: Oft liegt das Feld längst außerhalb des Bilds
+        const q = old.find((x) => !Game.l.includes(x)) || Game.l.find((x) => !old.includes(x)),
+          at = q && (q.u != null ? Rules.byId(Game.S, q.u) : q);
+        if (at && at.c != null) Input.point(at.c, at.r, 1);
+      }
+      if (pick !== at) return; // Der Befehl hat den Cursor schon selbst dorthin gebracht, wo es weitergeht
       if (pick.box == "panel") {
         if (kit().open != was) kit().open ? enter("panel") : (pick = null);
         else if (/^(jump|alert):/.test(a)) {
           // Die Karte zeigt jetzt die Stelle, und dort geht es weiter
-          const [c, r] = a[0] == "j" ? a.slice(5).split(",").map(Number) : [Game.sel.c, Game.sel.r];
+          const [c, r] = a[0] == "j" ? a.slice(5).split(",").map(Number) : [Game.sel.c, Game.sel.r],
+            { u, v } = (a[0] == "a" && kit().alert) || {};
           kit().shut();
+          if (v) return port(v), enter("dos", "stay:" + u.id); // Wer erst noch an Land geht, bleibt mit einem Tipp an Bord
           Input.point(c, r, 1);
           lead();
         }
-        if (Game.sel && Game.sel.pw != null) kit().shut(), lead();
+        if (Game.sel && Game.sel.pw != null) kit().shut(), target();
       } else if (a.startsWith("build:")) {
         // Gebaut ist gebaut: zurück auf die Karte
         if (JSON.stringify(Game.l) != l) Game.cancel(), (pick = null);
@@ -284,9 +351,11 @@ const Seat = (() => {
       was = Game.sel,
       [k] = verb();
     if (!h) return home();
-    // Die gewählte Einheit noch einmal: was sie außer Ziehen und Schießen kann
-    if (k == "more" && knobs("dos").length) return say("tick"), enter("dos");
     if (k == "late") Game.toast("You can only build in the round in which you move.", "no");
+    if (k == "late" || k == "wheel") return spread(true);
+    if (k == "back") return back();
+    if (k == "no") return Game.toast(Game.why(was.u, h.c, h.r), "no");
+    if (k == "more" && knobs("dos").length) return say("tick"), enter("dos");
     Input.act(h.c, h.r);
     // Einer ist von Bord: zurück zum Schiff, vielleicht kommt noch jemand
     if (was && was.un != null && Game.sel && Game.sel.u) port(Game.sel.u);
@@ -313,6 +382,7 @@ const Seat = (() => {
       if (c) Input.point(c.c, c.r);
     }
   }
+  let aim = null; // Feld, auf dem das Zielen eines Kommandeursbefehls begann
   /** Gegner, die der gewählte Kommandeursbefehl treffen kann, vom Feld a aus der nächste zuerst. */
   function prey(a) {
     const turn = CO[Game.S.co[on]].pw[Game.sel.pw].fx.some((f) => f.t == "defect");
@@ -320,193 +390,358 @@ const Seat = (() => {
       .filter((u) => !turn || Sim.defectable(Game.S, on, u))
       .sort((u, v) => Hex.dist(u, a) - Hex.dist(v, a) || u.id - v.id);
   }
-  /** Nächste Einheit ohne Befehl, vom Cursor aus gesehen; beim Zielen eines Kommandeursbefehls der nächste Gegner. */
+  const mark = (u) => u && (say("select"), Input.point(u.c, u.r, 1));
+  /** Ein Kommandeursbefehl will ein Ziel. Gezielt wird auf Gegner, also beginnt der Cursor beim nächsten; steht er schon auf
+      einem, bleibt er dort. */
+  function target() {
+    pick = null;
+    if (!Game.hov) home();
+    aim = Game.hov || { c: 0, r: 0 };
+    mark(prey(aim)[0]);
+  }
+  /** Der nächste Gegner dafür. */
+  function hunt() {
+    const l = prey(aim),
+      h = Game.hov;
+    mark(l[(l.findIndex((u) => h && u.c == h.c && u.r == h.r) + 1) % l.length]);
+  }
+  /** Wählt die eigene Einheit u: Jetzt zeigt die Karte, wohin sie ziehen oder worauf sie schießen kann. */
+  function grasp(u) {
+    Game.pickUnit(u);
+    say("select");
+    lead();
+  }
+  /** Nächste Einheit ohne Befehl, vom Cursor aus gesehen. */
   function next() {
-    if (!Game.planning()) return;
     pick = null;
     if (kit().open) kit().shut();
-    if (Game.sel && Game.sel.pw != null) {
-      const l = prey(aim || Game.hov || { c: 0, r: 0 }),
-        h = Game.hov,
-        u = l[(l.findIndex((u) => h && u.c == h.c && u.r == h.r) + 1) % l.length];
-      return u ? (say("select"), Input.point(u.c, u.r, 1)) : Game.toast("Nobody in sight to aim at.");
-    }
     const s = Game.next(false, Game.hov);
-    if (!s) return Game.toast(Game.role() == "A" && !Game.l.length ? "Nobody has a target in range." : "Every unit has its orders.");
+    if (!s) return;
     say("select");
     Input.point(s.c, s.r, 1);
     lead();
   }
   function ready() {
     if (Game.phase == "wait") return void (mate != "ready" && Game.unseal() && say("undo"));
-    if (!Game.planning()) return;
-    pick = null;
-    if (kit().open) kit().shut();
-    UI.end(kit().sure);
+    if (Game.planning()) UI.end(kit().sure);
   }
+  /** Ganze Karte, und zurück. */
+  function sight() {
+    Input.overview();
+    seen = "";
+    say("tab");
+  }
+  /** Freie Werften, in denen das Geld für etwas reicht, vom Cursor aus die nächste zuerst. */
+  function yards() {
+    const S = Game.S,
+      h = Game.hov || { c: 0, r: 0 };
+    return Plan.sites(S, on, Game.l)
+      .filter((t) => Game.yard(t) && Rules.yard(S, t, on).some((k) => Rules.price(S, on, k) <= Game.funds(on)))
+      .sort((a, b) => Hex.dist(a, h) - Hex.dist(b, h));
+  }
+  /** Öffnet die Bauliste der Werft t. */
+  function site(t) {
+    Game.pickSite(t);
+    say("select");
+    Input.point(t.c, t.r, 1);
+    lead();
+  }
+  /** Lebenspunkte, um die es bringt, wenn die eigene Einheit u in dieser Runde nichts tut. */
+  function mends(u) {
+    if (u.hp >= Rules.mhp(u)) return 0;
+    const S = Plan.after(Game.S, on, Game.l).S,
+      x = Rules.byId(S, u.id);
+    if (!x || x.in != null) return 0;
+    // Wer zieht, ist nicht mehr dort, wo es etwas gibt; wer nur schießt, bleibt im Hafen und neben dem Pionier
+    return Rules.mend(S, x, true) - (Game.role() == "M" ? 0 : Rules.mend(S, x, false));
+  }
+  /** Was die eigene Einheit u außer Ziehen und Schießen kann, als Eintrag für ways(). Nichts, wenn es da gerade nichts gibt. */
+  function other(u) {
+    const M = Game.role() == "M",
+      held = () => Game.sel && Game.sel.u && Game.sel.u.id === u.id;
+    if (M && crew(u))
+      return {
+        i: "flag",
+        t: "Unload…",
+        s: "who is aboard",
+        f() {
+          if (!held()) Game.pickUnit(u);
+          say("tick");
+          enter("dos");
+        },
+      };
+    if (Game.orderOf(u) || Game.holds(u))
+      return {
+        i: "undo",
+        t: "Withdraw",
+        s: "its order",
+        f() {
+          const sel = held();
+          if (Game.drop(u)) say("undo");
+          if (sel) Game.pickUnit(u), lead();
+        },
+      };
+    if (!Game.idle().some((x) => x.id === u.id)) return null;
+    const hp = mends(u);
+    return {
+      i: hp ? "heal" : M ? (UN[u.k].land ? "dig" : "lock") : "cross",
+      t: hp ? "Repair" : M ? "Stay put" : "Hold fire",
+      s: hp ? `+${hp} HP, ${M ? "stays put" : "holds fire"}` : M && UN[u.k].land ? "and dig in" : "this round",
+      f() {
+        if (Game.hold(u)) say("order");
+        if (held()) Game.cancel(); // fertig mit ihr, wie nach jedem Befehl
+      },
+    };
+  }
+  /** Der letzte Befehl, der auf das Feld h führt, als Eintrag für ways(): So ist gleich zurückgenommen, was eben danebenging. */
+  function undo(h) {
+    const u = Game.unitAt(h.c, h.r),
+      at = (c, r) => c == h.c && r == h.r,
+      q = [...Game.l].reverse().find((q) => (q.t == "m" ? at(...q.path[q.path.length - 1]) : q.t == "a" ? u && q.e === u.id : at(q.c, q.r)));
+    return q && { i: "undo", t: "Withdraw", s: { m: "the move", a: "the attack", u: "the landing", b: "the order", p: "the power" }[q.t], f: () => Game.remove(q) && say("undo") };
+  }
+  /** Öffnet die Liste aller Befehle. */
+  function list() {
+    if (Game.sel) Game.cancel();
+    kit().show("cmd");
+    enter("panel");
+  }
+  /** Alles, was die Aktionstaste gerade bewirkt: angetippt (go) und mit jeder Richtung. i Zeichen, t Aufschrift, s Zusatz, f Wirkung;
+      off sagt, warum es gerade nicht geht. Die Richtungen behalten ihren Sinn: ↑ zieht oder greift an, ← ist alles andere, was hier
+      zu tun ist, → schließt ab, ein Stück oder die ganze Runde, und ↓ zeigt die Karte. */
+  function ways() {
+    const { sure, SIGN } = kit(),
+      k = Game.phase,
+      s = Game.sel,
+      h = Game.hov;
+    if (k != "plan" && k != "wait") return {};
+    const M = Game.role() == "M",
+      sign = SIGN[M ? "M" : "A"],
+      o = h && Game.look(h.c, h.r),
+      out = { i: "back", t: "Back", f: back },
+      down = Input.far ? { i: "zoom", t: "Back in", s: "at the cursor", f: sight } : { i: "map", t: "Whole map", s: "and back in", f: sight };
+    if (sure) {
+      const go = { i: "eye", t: "Show me", s: "the next of them", f: () => ((kit().sure = 0), next()) };
+      return { go, up: go, left: { i: "cross", t: "Not yet", s: "keep planning", f: back }, right: { i: "end", t: "Commit anyway", s: "they do nothing", f: ready }, down };
+    }
+    if (pick) {
+      const go = shown ? { i: "check", t: knob(shown), f: ok } : { ...out },
+        l = pick.box == "dos" && s && s.site ? yards().filter((t) => t.c != s.site.c || t.r != s.site.r) : [];
+      return { go, up: shown && go, left: l.length ? { i: "build", t: "Next yard", s: Rules.called(Game.S, l[0], l[0].t), f: () => site(l[0]) } : null, right: out, down };
+    }
+    const [kind, t] = verb(),
+      tap = { t, f: ok },
+      all = { i: "menu", t: "Commands…", s: "everything else", f: list };
+    if (k == "wait") return { go: tap, left: all, right: s ? out : mate == "ready" ? null : { i: "undo", t: "Not yet", s: "let me think", f: ready }, down };
+    if (s && s.pw != null) {
+      const go = { i: "target", ...tap };
+      return { go, up: go, left: prey(h || { c: 0, r: 0 }).length > 1 ? { i: "next", t: "Next target", f: hunt } : null, right: out, down };
+    }
+    if (s && s.un != null) {
+      const go = { i: "flag", ...tap };
+      return { go, up: go, right: out, down };
+    }
+    const mine = s && s.u && !s.foe && s.u.p == on ? s.u : null,
+      u = o && o.u && o.u.p == on ? o.u : null, // die eigene Einheit unter dem Cursor
+      idle = Game.idle(),
+      free = u && idle.some((x) => x.id === u.id),
+      n = idle.filter((x) => !mine || x.id !== mine.id).length,
+      none = !M && !Game.l.length && !n,
+      go = aims() ? { i: "attack", t: "Attack", f: ok } : tap,
+      far = {
+        i: sign,
+        t: mine ? "Next unit" : M ? "Move" : "Attack",
+        s: n > 1 ? `next of ${n} units` : n ? "one unit left" : none ? "no target in range" : "all set",
+        f: next,
+        off: n ? "" : none ? "Nobody has a target in range." : `Every ${mine ? "other " : ""}unit has its orders.${mine ? "" : ` ${L.go} + ${L.right} when you are done.`}`,
+      };
+    if (M && yards().length) Object.assign(all, { i: "build", t: "Build…", s: "and all commands" });
+    return {
+      go,
+      up:
+        aims() || (mine && o && o.move && kind != "more") // Wer angekommen ist und nur noch jemanden absetzt, hat seinen Zug schon
+          ? { ...go, i: sign }
+          : !mine && u && (free || (!n && (Game.orderOf(u) || Game.holds(u))))
+            ? { i: sign, t: M ? "Move" : "Attack", s: free ? "this unit" : "this unit again", f: () => grasp(u) }
+            : far,
+      left:
+        (mine
+          ? other(mine)
+          : M && o && Game.yard(o.t) && (!o.u || Plan.leaving(Game.l, o.u))
+            ? { i: "build", t: "Build…", s: Rules.called(Game.S, o.t, o.t.t), f: () => site(o.t) }
+            : (u && other(u)) || (h && undo(h))) || all,
+      right: s ? out : { i: "end", t: "Ready", s: idle.length ? `${idle.length} without orders` : "all set", f: ready },
+      down,
+    };
+  }
+  /** Führt aus, was die Aktionstaste mit der Richtung c gerade bedeutet. */
+  function way(c) {
+    const w = ways()[c];
+    spread(false);
+    if (c == "right") {
+      // → heißt je nach Lage „zurück“ oder „fertig“: Wer zweimal schnell zurückwill oder darauf hämmert, soll nicht abschließen.
+      // Zurück geht es immer
+      const t = w ? w.t : "",
+        gap = when - shut.at;
+      shut.at = when;
+      if (t != shut.t && w && w.f != back && (gap < 300 || when - shut.on < (kit().sure ? 350 : 600))) return;
+      shut.t = t;
+      shut.on = performance.now(); // Erst jetzt ändert sich, was es bewirkt, auch wenn der Druck schon länger her ist
+    }
+    if (!w) return say("deny");
+    lit = c;
+    kit().need("act");
+    w.off ? Game.toast(w.off, "no") : w.f();
+  }
+  /** Öffnet oder schließt das Rad: rund um den Cursor in jeder Richtung, was sie mit der Aktionstaste bewirkt. */
+  function spread(v) {
+    if (wheel == v || (v && !/^(plan|wait)$/.test(Game.phase))) return;
+    wheel = v;
+    if (v) say("tab");
+    kit().need("act");
+  }
+  // Zeilen des Befehlsmenüs, für die es sonst keinen Knopf gibt
   const DO = {
-    ok,
-    back,
-    next,
-    ready,
-    menu() {
-      const { open, show } = kit();
-      if (!Game.S || Game.phase == "over") return;
-      if (!open) Game.cancel();
-      show(open || "cmd");
-      open ? (pick = null) : enter("panel");
-    },
-    undo() {
-      if (pick && pick.box == "dos") pick = null;
-      const was = Game.l;
-      if (!Game.undo()) return;
-      say("undo");
-      // Der Cursor zeigt, wessen Befehl zurück ist: Oft liegt das Feld längst außerhalb des Bilds
-      const q = was.find((x) => !Game.l.includes(x)) || Game.l.find((x) => !was.includes(x)),
-        at = q && (q.u != null ? Rules.byId(Game.S, q.u) : q);
-      if (at && at.c != null && !pick) Input.point(at.c, at.r, 1);
-    },
-    hold() {
-      if (Game.phase != "plan") return;
-      if (!(Game.sel && Game.sel.u && !Game.sel.foe) && Game.hov) {
-        const u = Game.unitAt(Game.hov.c, Game.hov.r);
-        if (u && u.p == on) Game.pickUnit(u);
-      }
-      const u = Game.sel && !Game.sel.foe && Game.sel.u;
-      if (!u) return Game.toast("Choose one of your units first.", "no");
-      pick = null;
-      UI.toggle(Game.orderOf(u) ? "drop" : "hold");
-    },
-    map: () => Input.overview(),
+    yard: (v) => site(Rules.tile(Game.S, ...v.split(",").map(Number))),
+    staff: () => UI.toggle("staff"),
     threat: () => UI.toggle("danger"),
+    here: () => Game.hov && (say("select"), Game.select({ tile: Rules.tile(Game.S, Game.hov.c, Game.hov.r), ...Game.hov })),
     in: () => View.cam.zoom(1.25, innerWidth / 2, innerHeight / 2),
     out: () => View.cam.zoom(0.8, innerWidth / 2, innerHeight / 2),
-    p1: () => power(0),
-    p2: () => power(1),
-    p3: () => power(2),
-    staff: () => UI.toggle("staff"),
     hq() {
       const t = Game.S.G.find((t) => t.t == "H" && t.o == on);
-      if (t) say("select"), Input.point(t.c, t.r, 1), View.cam.to(t.c, t.r, { ms: 420 });
+      if (t) say("select"), Input.point(t.c, t.r, 1), Input.far || View.cam.to(t.c, t.r, { ms: 420 });
     },
     pause: () => send({ k: "menu" }),
   };
   /** Befehl aus einer Zeile des Befehlsmenüs. */
-  function run(c) {
-    kit().shut();
-    pick = null;
-    DO[c]();
-  }
-  function power(i) {
-    if (Game.phase != "plan") return;
-    if (!Game.S.co[on]) return Game.toast("There is no commander here to ask.", "no");
-    if (kit().open) kit().shut(), (pick = null);
-    const W = CO[Game.S.co[on]].pw,
-      w = W[i],
-      was = Game.l.find((q) => q.t == "p" && q.i != i);
-    if (Game.power(i) && Game.l.some((q) => q.t == "p" && q.i == i)) Game.toast(`${w.n}${was ? ` instead of ${W[was.i].n}` : ""}: ${w.d}`);
-    // Gezielt wird auf Gegner, also beginnt der Cursor beim nächsten
-    if (Game.sel && Game.sel.pw === i) {
-      pick = null;
-      if (!Game.hov) home();
-      aim = Game.hov;
-      if (aim && prey(aim).length) next();
-    }
+  function run(a) {
+    const [c, v] = a.split(":");
+    // Näher heran will man oft mehr als ein Mal: Dafür bleibt es offen
+    if (!/^(in|out)$/.test(c)) kit().shut(), (pick = null);
+    DO[c](v);
   }
   function command(m) {
     if (!Game.S) return;
-    if (Cinema.active) return void (/^(ok|back|next|ready)$/.test(m.c) && Cinema.skip());
-    if (Game.phase == "play") return void (m.c == "ok" || m.c == "next" ? Game.skip(1) : m.c == "ready" && Game.skip(2));
-    // Auf die Rückfrage vor dem Abschließen antwortet nur dieselbe Taste noch einmal; mit allem anderen geht das Planen weiter
-    if (kit().sure && !/^(ready|back)$/.test(m.c)) kit().sure = 0;
-    if (m.c == "step") step(m);
-    else DO[m.c] && DO[m.c]();
+    const { c } = m;
+    when = performance.now() - (m.age || 0);
+    if (Cinema.active) return void (/^(go|right)$/.test(c) && Cinema.skip());
+    if (Game.phase == "play") return void (c == "go" ? Game.skip(1) : c == "right" && Game.skip(2));
+    // Was dort geschähe, wohin er eben erst gesprungen ist, hat niemand gemeint: Dann zeigt er sich nur
+    if (settle(true) && /^(step|go|left)$/.test(c)) return;
+    if (c == "step") return step(m);
+    if (c == "wheel") return spread(true);
+    if (c == "go") {
+      const was = wheel;
+      spread(false);
+      if (was && !m.over) return say("tick"); // Noch ein Tipp schließt das Rad
+    } else if (m.fix) {
+      // Die Richtung kam einen Wimpernschlag vor der Aktionstaste und hat schon etwas bewegt: Das gehörte nicht dazu
+      if (deaf) return;
+      rewind();
+    }
+    way(c);
   }
 
-  // ---------- Fußleiste ----------
-  // Aufschrift von OK auf einem Knopf, dessen data-a so beginnt
+  // ---------- Fußleiste und Rad ----------
+  // Aufschrift eines Knopfs, dessen data-a so beginnt
   const TWIN = { undo: "redo", redo: "undo" },
-    KNOB = { build: "Build", unload: "Unload", stay: "Keep aboard", hold: "Stay put", drop: "Withdraw", remove: "Withdraw", clear: "Withdraw", jump: "Show", alert: "Show", again: "Watch" },
+    KNOB = { build: "Build", unload: "Unload", stay: "Keep aboard", hold: "Stay put", drop: "Withdraw", remove: "Withdraw", clear: "Withdraw", jump: "Show", alert: "Show", again: "Watch", panel: "Open", seat: "Choose" },
     sheet = () => kit().E[pick.box].querySelector(".scroll") || kit().E[pick.box];
-  const kbd = (t) => `<kbd>${kit().esc(t)}</kbd>`,
-    key = (c) => kbd(L[c] || ""),
-    cross = () => kbd((L.up == "↑" ? ["left", "up", "down", "right"] : ["up", "left", "down", "right"]).map((c) => L[c] || "").join("")),
-    tip = (k, t, turns) => `<span class="h-key">${k}<span${turns ? ' class="h-verb"' : ""}>${t}</span></span>`;
-  /** Was die Tasten gerade bewirken, und ob man fertig ist. */
+  /** Was ein Tipp auf dem Knopf n einer Tafel bewirkt. */
+  function knob(n) {
+    const a = n.dataset.a;
+    if (/^(hit|build|power):/.test(a) && n.matches(".h-set, .h-p-plan")) return "Withdraw";
+    if (a.startsWith("hit:")) return "Attack";
+    if (a == "hold" && Game.role() != "M") return "Hold fire";
+    return KNOB[a.replace(/:.*/, "")] || "Confirm";
+  }
+  const kbd = (t) => Split.kbd(t),
+    WAYS = ["up", "left", "right", "down"];
+  /** Unten steht immer, was die Aktionstaste gerade bewirkt, angetippt und mit jeder Richtung: links ←, in der Mitte ↑ über ↓, rechts →
+      und dort auch, ob man fertig ist. */
   function act() {
-    const { E, put, hide, many, ic, emb, sure, open } = kit(),
+    const { E, put, hide, many, ic, emb, sure } = kit(),
       k = Game.phase,
-      s = Game.sel,
       foe = FACTION[3 - on].s,
-      M = Game.S && Game.S.mp == on;
-    let l = [],
+      W = ways(),
+      n = k == "plan" ? Game.idle().length : 0,
+      tip = (c, w = W[c]) => (w ? `<span class="h-key h-at-${c}${w.off ? " h-off" : ""}" data-w="${c}">${kbd(c == "go" ? L.go || "" : "+" + (L[c] || ""))}<span>${w.t}</span></span>` : ""),
+      done = (i, b, s) => `<div class="h-ready h-done">${ic(i)}<span><b>${b}</b><small>${s}</small></span></div>`;
+    const up = W.up != W.go && W.up; // In Listen bewirkt ↑ dasselbe wie der Tipp: Das muss nicht zweimal dastehen
+    let l = tip("go", wheel ? { t: "Close" } : W.go) + tip("left") + (up || W.down ? `<span class="h-col">${tip("up", up)}${tip("down")}</span>` : ""),
       r = "";
     if (k == "plan") {
-      const I = Game.idle(),
-        n = I.length,
-        u = s && !s.foe && s.u,
-        still = u && Game.holds(u),
-        // X lässt sie stehen oder nimmt zurück, was befohlen ist
-        hold = u && (still || Game.orderOf(u) ? [[key("hold"), "Withdraw"]] : I.some((x) => x.id === u.id) ? [[key("hold"), M ? "Stay put" : "Hold fire"]] : []);
-      if (sure) l = [[key("next"), "Show me"], [key("back"), "Not yet"]];
-      else if (pick) {
-        const a = shown ? shown.dataset.a : "",
-          t = /^hit:/.test(a) ? (shown.matches(".h-set") ? "Withdraw" : "Attack") : KNOB[a.replace(/:.*/, "")] || "Confirm",
-          b = sheet();
-        l = [...(shown ? [[cross(), "Choose"], [key("ok"), !M && t == "Stay put" ? "Hold fire" : t]] : b.scrollHeight > b.clientHeight + 4 ? [[cross(), "Read on"]] : []), [key("back"), "Back"]];
-      } else if (s && s.pw != null) l = [[cross(), "Aim"], [key("ok"), "Confirm"], [key("next"), "Next target"], [key("back"), "Back"]];
-      else if (s && s.un != null) l = [[cross(), "Other hex"], [key("ok"), "Go ashore"], [key("back"), "Back"]];
-      else if (aims()) l = [[cross(), "Targets"], [key("ok"), "Attack"], ...hold, [key("back"), "Back"]];
-      else if (u) l = [[cross(), "Cursor"], [key("ok"), verb()[1], 1], ...hold, [key("back"), "Back"]];
-      else l = [[cross(), "Cursor"], [key("ok"), verb()[1], 1], [key("next"), "Next unit"], [key("menu"), "Commands"]];
-      const calm = Game.S.U.some((x) => x.p == on && Game.holds(x));
-      r = `<div class="h-ready">${key("ready")}<span><b>${sure ? "Commit anyway" : "Ready"}</b><small class="num">${n ? `${many(n, "unit")} without orders` : Game.l.length ? many(Game.l.length, "order") + " given" : calm ? "Everyone stands by" : "Nothing to order"}</small></span></div>`;
+      const end = W.right.t != "Back",
+        calm = Game.S.U.some((x) => x.p == on && Game.holds(x)),
+        s = n ? `${many(n, "unit")} without orders` : Game.l.length ? many(Game.l.length, "order") + " given" : calm ? "Everyone stands by" : "Nothing to order";
+      r = `<div class="h-ready${end ? "" : " h-step"}" data-w="right">${kbd("+" + (L.right || ""))}<span><b>${W.right.t}</b>${end ? `<small class="num">${s}</small>` : ""}</span></div>`;
+      if (mate == "ready") r = `<div class="h-mate">${emb(3 - on)}${ic("check")}<span>${foe} is ready</span></div>` + r;
     } else if (k == "wait") {
-      const go = mate == "ready"; // Beide sind so weit, gleich läuft die Runde
-      if (!go) l = [[key("ready"), "Not yet, let me think"], [cross(), "Look around"], [key("menu"), "Commands"]];
-      r = `<div class="h-ready h-done">${ic("check")}<span><b>Ready</b><small>${go ? "So is " + foe : foe + " is still planning"}</small></span></div>`;
-    } else if (k == "play" && !through) l = [[key("ok"), "Next"], [key("ready"), "Skip the round"]];
-    else if (k == "play" && mate == "watch") r = `<div class="h-ready h-done">${ic("eye")}<span><b>One moment</b><small>${foe} is still watching</small></span></div>`;
-    put(E.act, `<div class="h-legend">${l.map((x) => tip(...x)).join("")}</div>` + (k == "plan" && mate == "ready" ? `<div class="h-mate">${emb(3 - on)}${ic("check")}<span>${foe} is ready</span></div>` : "") + r);
+      // Sind beide so weit, läuft gleich die Runde
+      if (mate == "ready") l = "";
+      r = tip("right") + done("check", "Ready", mate == "ready" ? "So is " + foe : foe + " is still planning");
+    } else if (k == "play" && !through) l = tip("go", { t: "Next" }) + tip("right", { t: "Skip the round" });
+    else if (k == "play" && mate == "watch") r = done("eye", "One moment", foe + " is still watching");
+    put(E.act, `<div class="h-legend">${l}</div>${r}`);
     // In kleinen Fenstern nimmt der Haken des anderen den Aufschriften den Platz: Dann rücken sie zusammen
     const b = E.act.firstChild;
     b.classList.remove("h-tight");
     if (b.scrollWidth > b.clientWidth) b.classList.add("h-tight");
     E.act.dataset.k = k;
+    const key = lit && E.act.querySelector(`[data-w="${lit}"] kbd`);
+    if (key) key.animate([{ background: "#efe5cf", color: "#0a1722" }, {}], 320);
+    lit = "";
     hide(E.sure, !(k == "plan" && sure));
     if (k == "plan" && sure)
       put(E.sure, `<p><b>${many(sure, "unit has", "units have")} no orders.</b> ${Game.role() == "M" ? `${sure == 1 ? "It stays" : "They stay"} put. Land units dig in.` : `${sure == 1 ? "It holds its" : "They hold their"} fire.`}</p>`);
+    hide(E.wheel, !wheel);
+    if (!wheel) return;
+    put(E.wheel, `<i></i>` + WAYS.map((c) => (W[c] ? `<div class="h-way h-to-${c}${W[c].off ? " h-off" : ""}">${kbd(L[c] || "")}${ic(W[c].i)}<span><b>${W[c].t}</b>${W[c].s ? `<small>${W[c].s}</small>` : ""}</span></div>` : "")).join(""));
+    hang();
+  }
+  /** Das Rad hängt am Cursor, aber immer ganz im Bild und über der Fußleiste. Gehört es zu einer Tafel, steht es mitten auf der Karte. */
+  function hang() {
+    const { E, u } = kit(),
+      p = (!pick && !kit().sure && Game.hov && View.project(Game.hov.c, Game.hov.r)) || [innerWidth / 2, innerHeight * 0.45],
+      at = (v, a, b) => Math.round(Math.max(a, Math.min(b, v)));
+    E.wheel.style.transform = `translate(${at(p[0], 250 * u, innerWidth - 250 * u)}px,${at(p[1], 108 * u, innerHeight - 160 * u)}px)`;
   }
 
   // ---------- Befehlsmenü ----------
-  /** Alles, wofür es keine eigene Taste braucht, dazu die Tasten zum Nachlesen. */
+  /** Alles, was es außer den vier Richtungen gibt und gerade geht. Was am ehesten zu tun ist, steht oben. */
   function menu() {
-    const { bt, ic, alerts } = kit(),
+    const { bt, ic, esc, alerts } = kit(),
+      { S, hov: h } = Game,
       plan = Game.planning(),
       n = plan ? Game.idle().length : 0,
-      co = Game.S.co || [],
-      go = (a, i, t, k = "", off) => bt(a, "h-line2 h-cmd", `${i.startsWith("<") ? i : ic(i)}<span>${t}</span>${k}`, off ? "disabled" : ""),
-      num = (n) => ` <span class="dim num">${n}</span>`;
+      co = S.co || [],
+      go = (a, i, t, k = "") => bt(a, "h-line2 h-cmd", `${ic(i)}<span>${t}</span>${k}`),
+      num = (n) => ` <span class="dim num">${n}</span>`,
+      way = (d) => (d ? `${d} ${d > 1 ? "hexes" : "hex"} away` : "right here");
     return [
       "Commands",
       (plan
-        ? go("seat:next", "next", "Next unit without orders" + num(n), key("next"), !n) +
-          go("seat:staff", "chat", "Let your staff fill in the rest", "", !n) +
-          (co[on] ? go("panel:co", "cp", "Commander orders", ["p1", "p2", "p3"].map(key).join("")) : "") +
-          go("panel:orders", "flag", "Orders given" + num(Game.l.length), "", !Game.l.length) +
-          go("undo", "undo", "Undo", key("undo"), !Game.canUndo()) +
-          go("redo", "redo", "Redo", "", !Game.canRedo()) +
-          alerts.map(([a, i, t]) => go(a, i, t)).join("") +
-          go("seat:threat", "target", Game.danger ? "Hide enemy reach" : "Show enemy reach", key("threat"))
+        ? yards()
+            .map((t) => go(`seat:yard:${t.c},${t.r}`, "build", `Build at the ${Rules.called(S, t, t.t).toLowerCase()}` + (h ? num(way(Hex.dist(t, h))) : "")))
+            .join("") +
+          (co[on] ? go("panel:co", "cp", "Commander orders" + num(`${Math.floor(S.cp[on])} CP`)) : "") +
+          (n ? go("seat:staff", "chat", "Let your staff fill in the rest" + num(n)) : "") +
+          (Game.l.length ? go("panel:orders", "flag", "Orders given" + num(Game.l.length)) : "") +
+          (Game.canUndo() ? go("undo", "undo", "Undo") : "") +
+          (Game.canRedo() ? go("redo", "redo", "Redo") : "") +
+          alerts.map(([a, sign, t]) => bt(a, "h-line2 h-cmd", `${sign}<span>${esc(t)}</span>`)).join("") +
+          go("seat:threat", "target", Game.danger ? "Hide enemy reach" : "Show enemy reach")
         : "") +
-        go("seat:map", "map", "Whole map, and back", key("map")) +
-        go("seat:in", "plus", "Closer, farther", key("in") + key("out")) +
+        (h ? go("seat:here", "eye", "About this hex") : "") +
+        go("seat:in", "plus", "Closer") +
+        go("seat:out", "minus", "Farther") +
         go("seat:hq", "star", "Go to your headquarters") +
         go("panel:tide", "tide-mid", "Tide and weather") +
         (co[3 - on] ? go("panel:foe", "eye", "Enemy commander") : "") +
         go("panel:goals", "flag", "Objectives") +
         go("panel:log", "log", "Battle log") +
-        go("seat:pause", "menu", "Pause, save, settings", `<kbd>Esc</kbd>`),
+        go("seat:pause", "menu", "Pause, save, settings", kbd("Esc")),
     ];
   }
 
@@ -520,11 +755,11 @@ const Seat = (() => {
         g = (o.gain ?? 1) * e.gain;
       if (g > 0.02) send({ k: "snd", n, o: { ...o, pan: (o.pan || 0) + e.pan, gain: g, far: 1 - Math.max(0, Math.min(1, e.gain)) } });
     };
-    Game.on("start", () => ((mate = ""), (pick = null), (hold = false)));
+    Game.on("start", () => ((mate = ""), (pick = null), (hold = wheel = false)));
     Game.on("round", () => ((through = true), kit().need("act")));
     Game.on("phase", (k) => {
-      through = false;
-      from = null;
+      through = wheel = false;
+      past = null;
       if (k != "plan") pick = null;
       if (k != "plan" || came == Game.S.rd) return;
       came = Game.S.rd;
@@ -546,8 +781,6 @@ const Seat = (() => {
     act,
     menu,
     run,
-    /** Aufschrift der eigenen Taste für den Befehl c. */
-    key,
     bar(v) {
       if (v - done < 0.02 && v < 1) return;
       done = v;
@@ -572,12 +805,12 @@ const Seat = (() => {
       return hold;
     },
     frame() {
-      if (seek && !View.cam.busy && !Cinema.active) {
-        seek = false;
-        if (Game.phase == "plan" && !(Game.hov && inside(Game.hov))) home();
-      }
+      if (!View.cam.busy && !Cinema.active) settle();
       glow();
       clear();
+      // In der Übersicht tritt beiseite, was nur Karte verdeckt; steckt der Cursor in einer Tafel, wird sie gebraucht
+      document.getElementById("hud").classList.toggle("h-bare", Input.far && !pick);
+      if (wheel) hang();
       if (wake && !--wake) send({ k: "awake" });
     },
     /** Für die Selbsteinstellung der Grafik: an den anderen Platz · ins Profil. */

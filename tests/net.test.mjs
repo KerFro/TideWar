@@ -125,6 +125,7 @@ test("Zwei Geräte spielen per Brief dieselbe Partie", async () => {
   const { A, B, s } = await pair();
   assert.equal(s.me, 2);
   assert.equal(s.opt.seed, A.Net.last.setup.opt.seed);
+  assert.deepEqual([A.Game.S.v, B.Game.S.v, s.opt.v], [A.Sim.RULES, A.Sim.RULES, A.Sim.RULES]);
   for (let i = 0; i < 14 && !A.Game.S.over; i++) {
     await Promise.all([until(A.Game, "plan"), until(B.Game, "plan")]);
     assert.deepEqual(essence(A.Game.S), essence(B.Game.S), "Runde " + A.Game.S.rd);
@@ -378,8 +379,12 @@ test("Briefe von fremder Hand: verständlich abgelehnt, nichts bleibt hängen", 
 test("Einladungen von fremder Hand: nur bekannte Karten und Regeln", () => {
   const read = (o) => Net.read(forge("I", "abc123", typeof o == "string" ? o : JSON.stringify(o))).setup,
     good = { map: "k1", host: 1, name: "Green Valley", opt: { seed: 5, fog: 1, co: ["holt", null] } };
-  assert.deepEqual(read(good), good);
-  assert.deepEqual(read({ ...good, map: "KELP-4471", mehr: 1 }), { ...good, map: "KELP-4471" });
+  // Der Stand der Regeln reist mit. Steht keiner darin, ist sie von früher, und die Partie gilt nach den Regeln von damals
+  const old = { ...good, opt: { ...good.opt, v: 3 } };
+  assert.deepEqual(read(good), old);
+  assert.deepEqual(read(old), old);
+  assert.deepEqual(read({ ...good, opt: { ...good.opt, v: Sim.RULES } }).opt.v, Sim.RULES);
+  assert.deepEqual(read({ ...good, map: "KELP-4471", mehr: 1 }), { ...old, map: "KELP-4471" });
   assert.equal(read({ ...good, name: "  <b>x</b>\n\t y " + "z".repeat(99) }).name, ("<b>x</b> y " + "z".repeat(99)).slice(0, 60));
   assert.equal(read({ ...good, name: { a: 1 } }).name, "");
   for (const [o, say] of [
@@ -397,6 +402,8 @@ test("Einladungen von fremder Hand: nur bekannte Karten und Regeln", () => {
     [{ ...good, opt: { fog: 1 } }, /another version/],
     [{ ...good, opt: { ...good.opt, seed: -1 } }, /another version/],
     [{ ...good, opt: { ...good.opt, neu: 1 } }, /another version/],
+    [{ ...good, opt: { ...good.opt, v: Sim.RULES + 1 } }, /another version/],
+    [{ ...good, opt: { ...good.opt, v: 2 } }, /another version/],
     [{ ...good, opt: { ...good.opt, co: ["holt", "niemand"] } }, /another version/],
     [{ ...good, opt: { ...good.opt, limit: "<img src=x>" } }, /another version/],
     [{ ...good, opt: { ...good.opt, mis: { id: "light" } } }, /another version/],
@@ -430,6 +437,7 @@ test("Regeln aus fremder Hand: Was Sim.tame durchlässt, ist spielbar", async ()
       cp: () => [pick([0, 3.5, 12]), pick([0, 12])],
       co: () => [pick(cos), pick(cos)],
       tides: () => ({ intro: some(5, wave), loop: [wave(), ...some(5, wave)] }),
+      v: () => pick([3, Sim.RULES]),
     },
     JUNK = [null, undefined, NaN, Infinity, -1, 0.5, 1e99, "", "1", "<img src=x onerror=1>", [], {}, [1], [null, null], ["holt"], [1, 2, 3], { intro: 1 }, { intro: [], loop: [] }, { intro: [[2, 2]], loop: [[0, 0]] }, true, () => 1],
     go = chaos(C),
@@ -442,7 +450,7 @@ test("Regeln aus fremder Hand: Was Sim.tame durchlässt, ist spielbar", async ()
     for (const k in KNOWN)
       if (z() < 0.5) o[k] = good[k] = KNOWN[k]();
       else if (z() < 0.5) o[k] = pick(JUNK);
-    if (z() < 0.3) o[pick(["mis", "hist", "toString", "__proto__", "v", "over"])] = pick(JUNK);
+    if (z() < 0.3) o[pick(["mis", "hist", "toString", "__proto__", "over"])] = pick(JUNK);
     const t = Sim.tame(o);
     for (const k in good) assert.deepEqual(t[k], good[k], k);
     for (const k in t) assert.ok(k in KNOWN && (k in good || JSON.stringify(t[k]) == JSON.stringify(o[k])), k);
@@ -463,7 +471,7 @@ test("Regeln aus fremder Hand: Was Sim.tame durchlässt, ist spielbar", async ()
   const K = load();
   await K.Net.host({ map: "k1", me: 2, name: "x", opt: { fog: 1, neu: 1, mis: {}, co: ["holt", "fremd"] } });
   const s = await K.Net.join(K.Net.last.code);
-  assert.deepEqual([s.me, s.map, Object.keys(s.opt).sort()], [1, "k1", ["fog", "seed"]]);
+  assert.deepEqual([s.me, s.map, Object.keys(s.opt).sort()], [1, "k1", ["fog", "seed", "v"]]);
 });
 
 test("Zufällige Briefe mit gültiger Prüfsumme: kein Absturz, kein Regelbruch", async () => {

@@ -221,7 +221,7 @@ const Render = (() => {
       hit = new Set();
     for (const l of o.lines) {
       const c = LINE[l.kind] || (LINE[l.kind] = lin(Tags.LINE[l.kind])),
-        a = l.hint ? 0.95 : l.sel ? 0.95 : 0.62;
+        a = l.hint || l.sel ? 0.95 : l.spare ? 0.26 : 0.62; // blass: nur Reserve
       if (l.kind == "attack") {
         const f = units.get(l.id),
           [c1, r1] = l.path[l.path.length - 1],
@@ -230,7 +230,7 @@ const Render = (() => {
           s = f ? [f.x, f.y + 0.35, f.z] : [...Hex.pos(...l.path[0]), 0.5],
           d = [x, (e ? e.y : top(x, z)) + 0.3, z],
           len = hypot(d[0] - s[0], d[2] - s[2]);
-        sheetL.band(Stage.arc(s, d, 0.18 + len * 0.13), l.sel ? 0.055 : 0.042, c, a, K.arc);
+        sheetL.band(Stage.arc(s, d, 0.18 + len * 0.13), l.sel ? 0.055 : l.spare ? 0.034 : 0.042, c, a, K.arc);
         const i = ix(c1, r1);
         if (!hit.has(i)) {
           hit.add(i);
@@ -878,7 +878,7 @@ const Render = (() => {
         return wait(300);
       }
       if (!f) return;
-      Tags.pop(over(f), { range: "OUT OF RANGE", stun: "STUNNED", aground: "AGROUND", unload: "NO ROOM", way: "NO WAY" }[e.why] || "NO EFFECT", "info", { ms: 1.4 });
+      Tags.pop(over(f), { down: "TARGET DOWN", range: "OUT OF RANGE", stun: "STUNNED", aground: "AGROUND", unload: "NO ROOM", way: "NO WAY" }[e.why] || "NO EFFECT", "info", { ms: 1.4 });
       return wait(300);
     },
     contact(e) {
@@ -950,7 +950,7 @@ const Render = (() => {
     turn: Stage.turn,
     tilt: Stage.tilt,
     home,
-    all: (ms = 700) => Stage.go((Stage.box.x0 + Stage.box.x1) / 2, (Stage.box.z0 + Stage.box.z1) / 2, { d: Stage.far, yaw: 0, tilt: 0, ms }),
+    all: (ms = 700) => Stage.all(ms),
     state: Stage.state,
     restore: Stage.restore,
     get yaw() {

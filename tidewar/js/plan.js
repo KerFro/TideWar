@@ -92,6 +92,24 @@ const Plan = (() => {
     }, y.hp);
   }
 
+  /** Wer nicht mehr zum Schuss kommt, weil sein Ziel nach den Befehlen vor ihm schon gefallen ist: ids der Einheiten in Reserve. */
+  function spare(S, p, l) {
+    const o = new Set(),
+      L = l.filter((q) => q.t == "a");
+    if (L.length < 2 || S.v < 4) return o;
+    const V = Rules.known(view(S, p, l), p),
+      hp = new Map();
+    for (const q of L) {
+      const x = byId(V, q.u),
+        y = byId(V, q.e),
+        f = x && y && Rules.fore(V, x, y),
+        h = f && (hp.get(q.e) ?? y.hp);
+      if (!f) continue;
+      h > 0 ? hp.set(q.e, h - f.n) : o.add(q.u);
+    }
+    return o;
+  }
+
   /** Felder, auf denen die Ladung id neben dem Transporter v aussteigen kann. */
   function unloads(S, p, l, v, id) {
     const V = view(S, p, l),
@@ -132,8 +150,9 @@ const Plan = (() => {
     q.t == "a" || q.t == "m"
       ? (x.t == "a" || x.t == "m") && x.u === q.u
       : x.t == q.t && (q.t == "u" ? x.id === q.id : q.t == "b" ? x.c == q.c && x.r == q.r : true);
-  /** Nimmt einen Befehl auf. Ersetzt den alten Befehl der Einheit und räumt Folgefehler auf. */
-  const add = (S, p, l, q) => fix(S, p, [...l.filter((x) => !replaces(q, x)), q]);
+  /** Nimmt einen Befehl auf. Ersetzt den alten Befehl der Einheit und räumt Folgefehler auf. Derselbe Angriff noch einmal ändert
+      nichts, auch nicht, wer wann schießt. */
+  const add = (S, p, l, q) => (q.t == "a" && l.some((x) => x.t == "a" && x.u === q.u && x.e === q.e) ? l : fix(S, p, [...l.filter((x) => !replaces(q, x)), q]));
   /** Streicht die Befehle einer Einheit. */
   const drop = (S, p, l, id) => fix(S, p, l.filter((x) => !((x.t == "a" || x.t == "m") && x.u === id)));
   const remove = (S, p, l, q) => fix(S, p, l.filter((x) => x !== q));
@@ -288,6 +307,7 @@ const Plan = (() => {
     targets,
     fore,
     left,
+    spare,
     unloads,
     sites,
     spent,

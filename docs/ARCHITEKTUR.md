@@ -75,7 +75,9 @@ Befehle = exakt gleiches Ergebnis (Online-Modus, Wiederholungen, Spielstände).
 ## 2. Spielidee in Kürze
 
 - Jede Runde plant **eine Seite Züge, die andere Angriffe**, gleichzeitig und verdeckt. Dann werden zuerst
-  die Angriffe ausgewertet (alle aus dem Stand zu Beginn, Reihenfolge egal), danach ziehen die Überlebenden.
+  die Angriffe ausgewertet, danach ziehen die Überlebenden. Alle Schadenswerte stammen aus dem Stand zu Beginn, geschossen
+  wird in der Reihenfolge der Befehle: Sobald ein Ziel fällt, halten alle, die noch darauf schießen sollten, das Feuer. Sie
+  treffen nichts, verlieren nichts und gelten als Einheiten, die nicht gehandelt haben (`fizzle` mit `down`).
   Nächste Runde tauschen die Rollen. `S.mp` = ziehende Seite; Rolle: `Plan.role(S, p)` → `"M"` oder `"A"`.
 - **Schaden ist ohne Zufall.** Die Vorschau (`Plan.fore`) stimmt genau. Dazwischenkommen kann nur ein Kommandeursbefehl
   des Gegners (in Missionen auch das Drehbuch): Er wirkt vor den Angriffen und bleibt bis dahin geheim.
@@ -99,6 +101,9 @@ Kopf von `sim.js` beschreibt Spielstand und Befehle vollständig. Kurzfassung:
 - Einheit in `S.U` = `{ id, k, p, c, r, c2, r2, hp, x, dig, f, in, st, nm, hero, ai }`. Große Einheiten belegen zwei
   Felder (`c/r` Bug, `c2/r2` Heck). `f` = Blickrichtung 0–5 (0 = Osten, im Uhrzeigersinn), `in` = Transporter.
 - Nach jeder direkten Änderung an `S` muss `Rules.touch(S)` folgen (Zwischenspeicher).
+- `S.v` = Stand der Regeln, unter dem die Partie begann (`Sim.RULES`, Liste in `sim.js`). Spielstände, Wiederholungen und
+  Fernpartien rechnen alte Runden nach. **Wer am Ablauf einer Runde etwas ändert, zählt `RULES` deshalb hoch und lässt laufende
+  Partien nach ihren alten Regeln zu Ende spielen.**
 - **Eine Runde** (`Sim.step`): Kommandeursbefehle, zuerst die ziehende Seite → Angriffe → Züge, Ein- und Ausladen,
   Eroberungen → Bauten → Rundenende (eingraben, reparieren, Flutschaden, Punkte; in geraden Runden handeln die
   Neutralen) → neue Runde (Einkommen, Pegel, Wetter, Nachschub, Leviathan).
@@ -110,7 +115,7 @@ Kopf von `sim.js` beschreibt Spielstand und Befehle vollständig. Kurzfassung:
   Einheit dahintersteckt, bleibt verborgen (`o.hide`, §16).
 - **Beim Planen** gilt `Sim.preview(S, p, Befehle)` (= `Plan.view`): der Stand, in dem der eigene Kommandeursbefehl schon
   gewirkt hat, gerechnet mit demselben Code wie in der Runde, auf Kopien. Nur Aufklärung fehlt darin, sonst wäre sie durch
-  Planen und Zurücknehmen umsonst zu haben. `Plan.moves targets fore left unloads` bauen darauf auf. Wer erst durch den
+  Planen und Zurücknehmen umsonst zu haben. `Plan.moves targets fore left spare unloads` bauen darauf auf. Wer erst durch den
   eigenen Befehl dazukommt, nimmt in dieser Runde noch keine Befehle an. `Plan.dud(S, p, l, i)` nennt den Grund, aus dem der
   Kommandeursbefehl i jetzt verpuffen würde (nach allem, was die Seite sieht), sonst `""`.
 - **Von außen** kommt nichts ungeprüft hinein: `Sim.check(S, p, Befehle)` wirft unerlaubte Befehle heraus, `Sim.tame(opt)`
@@ -142,7 +147,7 @@ Kopf von `sim.js` beschreibt Spielstand und Befehle vollständig. Kurzfassung:
 | `box` | `st` `call`/`land`/`open`, `c, r, at`; bei `open` zusätzlich `id, p, k` (`gold vet cp unit intel mine`), `n` |
 | `fund` | `p, n, v` (Kontostand), `why` (`income capture build refund find bounty stolen`) · `cp`: `v` · `vp`: `v, n` · `reveal`: `p, till` · `stun`: `id, till` |
 | `defect` | `id, p, load`: läuft samt Ladung zur Seite `p` über |
-| `fizzle` | gescheiterter Befehl: `id, why` (`range stun aground way unload`), bei einem Bauauftrag statt `id` `c, r, p, k` mit `why` `yard` (Platz besetzt), `lost` (Werft verloren), `fund` (Geld weg) |
+| `fizzle` | gescheiterter Befehl: `id, why` (`range stun aground way unload`, `down` = das Ziel ist schon gefallen), bei einem Bauauftrag statt `id` `c, r, p, k` mit `why` `yard` (Platz besetzt), `lost` (Werft verloren), `fund` (Geld weg) |
 | `round` | `rd, mp` · `wx`: `on, k, till, next` · `omen`: `c, r` (Leviathan naht) |
 | `say` | `who, t, mood`, im Auftakt auch `at` · `look`: `c, r` · `mis`: `v` (= `S.mis`) · `terrain`: `c, r, t` · `own`: `c, r, p` |
 | `win` | `p, why` (`hq wiped points time` oder Missionstext), `rd` Runde der Entscheidung; `p: 3` = unentschieden |
@@ -301,11 +306,15 @@ Namen: siehe Kopf von `sfx.js`.
 - `tests/duo.test.mjs` lässt den Tisch und beide Plätze (§23) ohne Browser als drei eigene Kerne miteinander spielen (`trio` in
   `tests/lib/duo.mjs`), auch mit Nachrichten im ungünstigsten Augenblick: Nach jeder Runde müssen alle drei denselben Stand haben,
   und niemand darf hängen bleiben. `tests/split.test.mjs` spielt dasselbe im Browser nur mit echten Tastendrücken, auch zugleich,
-  verschränkt und gehämmert, und misst in den Hälften nach, ob etwas verdeckt ist oder hinausragt.
+  verschränkt und gehämmert, und misst in den Hälften nach, ob etwas verdeckt ist oder hinausragt. Zufällige Befehle laufen dort
+  zweimal, einmal mit vorauseilender Richtung (`LATE`), und müssen beide Male dasselbe ergeben.
 - `tests/lib/split.mjs` hat die Handgriffe dafür: `split(P)` → `sit()` Platz nehmen, `do(p, …)` Befehle geben, `seat(p, js)` in
-  einer Hälfte nachsehen, `round()` eine Runde spielen. Nach `guard()` meldet `leaks()`, wenn irgendwo eine Einheit vorkommt, die
-  der Spieler davor nicht kennen kann. Weil Tasten nach einem Wechsel kurz nicht gelten, warten die Handgriffe von selbst ab; wer
-  selbst drückt, muss daran denken.
+  einer Hälfte nachsehen, `round()` eine Runde spielen. `give(p, l)` tippt eine fertige Befehlsliste ein wie ein Spieler, der nur
+  seine fünf Tasten hat, etwa den Rat des Stabs; danach muss die Hälfte dieselben Befehle führen. Nach `guard()` meldet `leaks()`,
+  wenn irgendwo eine Einheit vorkommt, die der Spieler davor nicht kennen kann. Weil Tasten nach einem Wechsel kurz nicht gelten,
+  warten die Handgriffe von selbst ab; wer selbst drückt, muss daran denken. Kommt es auf die Abstände an, gehört die Folge in
+  `play(l, t0)`: Sie trägt genaue Zeitstempel, auch solche, die der Rechner erst verspätet abarbeitet, und hängt damit nicht davon
+  ab, wie schnell er gerade ist.
 - `tests/zaehler.test.mjs` prüft den Zähler von der Liste bis zur Auswertung gegen ein nachgestelltes GitHub
   (`tests/lib/github.mjs`), das ablehnt, was das echte ablehnt, und auf Wunsch bei jeder Anfrage ausfällt. `tests/lib/online.mjs`
   zeigt das Spiel im Browser unter seiner echten Adresse, ohne dass etwas ins Netz geht. Neue fremde Adressen verbietet
@@ -934,9 +943,11 @@ er zielt, niemanden, den die Seite sieht (`Plan.blind`), fragt das Spiel einmal 
 **Auskünfte:** `planning()` · `laid()` die eigenen Befehle liegen auf der Karte, auch schon versiegelt (§23) · `role()` `"M"|"A"` ·
 `thinking()` · `orderOf(u)` · `idle()` Einheiten, die noch auf eine Entscheidung warten · `holds(u)` bleibt mit Absicht ohne
 Befehl · `funds(p)` Rest nach Planung · `yard(t)` hier lässt sich bauen · `fore(a, d)` →
-`{ n, q, kill, dead, fl, ds, had, rest, self }` (Schaden, Gegenschlag, HP danach unter allen bisherigen Befehlen) · `alerts(l)` →
-`[{ k: "flood"|"aground"|"siege", u | c, r, n: Runden }]`, gerechnet von den Plätzen aus, auf denen die Einheiten nach den
-Befehlen `l` stehen (Vorgabe: die eigene Planung), samt geplantem Gezeitenbefehl · `risk(i)` → `{ flood, aground }` wie viele
+`{ n, q, kill, dead, fl, ds, had, rest, self, idle }` (Schaden, Gegenschlag, HP danach unter allen bisherigen Befehlen; `idle`:
+Reserve, das Ziel ist gefallen, bevor `a` an die Reihe kommt, `n` und `q` sind dann 0) · `alerts(l)` →
+`[{ k: "flood"|"aground"|"siege", u, c, r, n: Runden, v }]`, gerechnet von den Plätzen aus, auf denen die Einheiten nach den
+Befehlen `l` stehen (Vorgabe: die eigene Planung), samt geplantem Gezeitenbefehl; `c, r` ist die Stelle auf der Karte, und geht `u`
+erst noch an Land, der Landeplatz und `v` ihr Transporter · `risk(i)` → `{ flood, aground }` wie viele
 eigene Einheiten der Kommandeursbefehl i zusätzlich in Not brächte · `why(u, c, r)` siehe oben · `look(c, r)` → alles über ein
 Feld `{ t, eff, name, def, inc, dries, floods, dark, u, box, zone, move, fore, danger }` · `unitAt(c, r)` · `marks()`.
 
@@ -1172,7 +1183,10 @@ kurzer Druck verloren geht. Zeitverläufe rechnen deshalb immer mit `dt`, und `w
 wer etwas anfasst, übernimmt die Kamera sofort. „Hinunter“ heißt dorthin, wo ein Bild die meisten eigenen Einheiten fasst
 (`Rules.heart`); nach dem Auftaktgespräch einer Mission kehrt sie ebenfalls dorthin zurück. Zu Beginn jeder weiteren Planung
 kehrt sie an die Stelle zurück, die diese Seite zuletzt vor sich hatte, und rückt nach, wenn die Einheiten weitergezogen sind
-(`follow`); hat sie inzwischen jemand selbst bewegt, bleibt sie stehen.
+(`follow`); hat sie inzwischen jemand selbst bewegt, bleibt sie stehen. Endete die Planung in der Übersicht (**V**), beginnt auch
+die nächste dort, und **V** führt so nah heran wie zuvor (`Input.wide` merkt es, `Input.widen` stellt es wieder her). Das gilt auch,
+wenn jemand die Übersicht zurechtschiebt: **V** zeigt dann erst wieder alles. Geht dieselbe Planung weiter, weil jemand doch noch
+nicht fertig ist (`Game.unseal`), bewegt sich gar nichts.
 
 Seitenaufbau (`index.html`): `canvas#c` Karte in 3D · `canvas#c2` Karte in 2D (`main.js`, bei Bedarf) · `canvas#melt` Überblendung
 (`cinema.js`, bei Bedarf) · `canvas#tags` Schilder · `#hud` gehört `ui.js` · `#menu` gehört `menu.js` · `#letter` Briefbogen
@@ -1283,7 +1297,8 @@ Runde. Ist der eigene aber noch nicht hinaus, bleibt der Briefbogen offen, bis j
 Seite in dieser Runde fest.
 
 **Fremder Text:** `Net.read` prüft Prüfsumme, Aufbau, Karte und Regeln. Eine Einladung mit unbekannten oder unmöglichen Regeln wird
-abgelehnt statt still geändert, denn sonst liefen die beiden Partien von der ersten Runde an auseinander. `Net.arrive` prüft Partie,
+abgelehnt statt still geändert, denn sonst liefen die beiden Partien von der ersten Runde an auseinander. Deshalb steht auch der
+Stand der Regeln darin (`opt.v`, §3): Eine ältere Fassung sagt gleich, dass sie ihn nicht kennt. `Net.arrive` prüft Partie,
 Seite, Runde und Spielstand; unerlaubte Befehle darin wirft `Sim.check` heraus.
 
 ## 22. Zähler (`tally.js`, `stats.html`, `tools/zaehler/`)
@@ -1313,7 +1328,7 @@ Partie und Eingaben in den letzten drei Minuten; Darstellung und Bildrate werden
 
 ## 23. Zwei an einer Tastatur (`duo.js`, `split.js`, `seat.js`, `split.css`)
 
-Zwei Spieler sitzen vor einem Bildschirm. Jeder hat eine Hälfte und seine Tasten, beide planen zur selben Zeit: Der eine zieht, der
+Zwei Spieler sitzen vor einem Bildschirm. Jeder hat eine Hälfte und fünf Tasten, beide planen zur selben Zeit: Der eine zieht, der
 andere greift an. Sind beide fertig, läuft die Runde. Gespielt wird nur mit der Tastatur.
 
 **Tisch und Plätze.** Die Seite selbst ist der *Tisch* (`Game.mode == "hot"`): Er führt die Partie, speichert, zählt und zeigt alles
@@ -1329,7 +1344,7 @@ Wissen, ohne dass der übrige Code davon weiß. Der Preis: Beide Hälften rechne
 | `plan` | Befehle, wie sie gerade stehen | `mate` | so weit ist der andere |
 | `seal` · `open` | fertig · doch noch nicht | `play` · `back` | Befehle beider Seiten · die eigenen zurück |
 | `seen` | Runde gesehen | `calm` | Menü offen (`hold`) oder Tisch zu sehen (`rest`) |
-| `lost` | Stand passt nicht: bitte neu austeilen | `do` | Befehl von der Tastatur: `step ok back next menu ready …` |
+| `lost` | Stand passt nicht: bitte neu austeilen | `do` | Tastatur: `step`, `go` angetippt, `wheel` gehalten, `up left right down`; `age`: so viele ms ist der Druck her |
 | `snd` `sting` | Klang, Akzent der Musik | `keys` `set` | Aufschriften der Tasten, Einstellung |
 | `pace` `note` | Auslastung, bewährte Güte | `pace` | Güte |
 | `flat` · `fail` | 3D geht hier nicht · gar nichts geht | `flat` `toast` | beide wechseln auf die flache Karte, Meldung |
@@ -1347,28 +1362,62 @@ nichts und fällt kein Schuss, bleiben sie zu. Die letzte Runde läuft immer auf
 **Es zeichnet nur, wer zu sehen ist.** Unter den Hälften ruht der Tisch (`Split.covers`), während er die Runde zeigt, ruhen die
 Plätze (`Seat.rest`). Vor dem Zusammenfahren wartet er auf ihr erstes frisches Bild (`awake`).
 
-**Tastatur.** Alle Tasten hört der Tisch, noch vor `input.js`; kein Rahmen bekommt je den Fokus. `Split.KEYS` ordnet der *Lage*
-einer Taste (`event.code`) einen Befehl zu, `Split.cap` nennt ihre Aufschrift auf diesem Gerät. Was ein Befehl gerade bewirkt,
+**Fünf Tasten.** Jeder hat vier Richtungen und eine Aktionstaste (`Split.KEYS`), mehr muss sich niemand merken. Die Richtungen führen
+den Cursor. Die Aktionstaste tut angetippt das Naheliegende: auswählen, hinziehen, bestätigen. Mit einer Richtung dazu gibt sie einen
+von vier Befehlen, und jede Richtung behält dabei ihren Sinn:
+
+| Mit | heißt sie | |
+| --- | --- | --- |
+| ↑ | ziehen oder angreifen | mit der Einheit unter dem Cursor, sonst mit der nächsten ohne Befehl |
+| ← | was hier sonst zu tun ist | bauen, reparieren, stehen bleiben, entladen, zurücknehmen; sonst die Liste aller Befehle |
+| → | abschließen | einen Schritt zurück; ist nichts mehr offen, die ganze Runde |
+| ↓ | ganze Karte | und zurück, dorthin, wo der Cursor dann steht |
+
+Wer die Taste hält, dem zeigt das *Rad* rund um den Cursor, was jede Richtung gerade bewirkt. Es bleibt offen, bis er gewählt hat;
+ein Tipp schließt es. Dasselbe steht immer in der Fußleiste. Beides und die Wirkung selbst kommen aus einer einzigen Stelle: `ways()`
+in `seat.js`.
+
+**Die ganze Karte** zeigt wirklich jedes Feld (`Stage.all`; im schmalen Bild schaut die Kamera dafür steiler hinab), und was nur Karte
+verdeckt, tritt so lange beiseite (`.h-bare`). Die Auswahl bleibt, der Cursor lässt sich weiter führen, und auch Befehle gelten. Zurück
+geht es genau dorthin, wo man war, oder, hat sich der Cursor inzwischen bewegt, zu ihm (`Input.overview`). Von selbst verschiebt sich
+hier nichts, auch nicht beim Wählen oder beim Sprung zu einem Befehl: Wer die Kamera führt, fragt vorher `Input.far`. Sonst zeigte sie
+fast alles, und ↓ führte nirgends mehr hin. Ändert sich das Fenster, bleibt es die ganze Karte (`Input.sized`), ebenso in der nächsten
+Runde.
+
+**Tastatur.** Alle Tasten hört der Tisch, noch vor `input.js`; kein Rahmen bekommt je den Fokus. Es zählt die *Lage* einer Taste
+(`event.code`), `Split.cap` nennt ihre Aufschrift auf diesem Gerät. Der Tisch sagt dem Platz nur, was gedrückt wurde; was es bewirkt,
 entscheidet `seat.js`: Der Cursor steht auf der Karte, springt von Ziel zu Ziel oder wandert durch die Knöpfe einer Tafel. Knöpfe
-drückt er mit `click()`, es gibt also keinen zweiten Weg durch die Oberfläche. Was OK auf dem Feld unter ihm täte, sagt `verb()`;
-danach richten sich der Befehl selbst und die Fußleiste. Was selten gebraucht wird, steht im Befehlsmenü (`Seat.menu`). Maus, Finger
-und Gamepad bewirken in den Hälften nichts. Belegte Tasten gelten auch mit Strg oder Alt, denn auf dem einen Ende der Tastatur
-liegt oft noch eine Hand, während am anderen gespielt wird; Kürzel mit freien Tasten bleiben dem Browser. Zwei Richtungstasten,
-die weniger als 70 ms auseinanderliegen (`SAME`), sind ein schräger Schritt. Gemessen wird am Zeitstempel des Ereignisses, sonst
-würden auf einem langsamen Rechner zwei gerade daraus.
+drückt er mit `click()`, es gibt also keinen zweiten Weg durch die Oberfläche. Was selten gebraucht wird, steht in der Liste aller
+Befehle (`Seat.menu`). Maus, Finger und Gamepad bewirken in den Hälften nichts. Belegte Tasten gelten auch mit Strg oder Alt, denn auf
+dem einen Ende der Tastatur liegt oft noch eine Hand, während am anderen gespielt wird; Kürzel mit freien Tasten bleiben dem Browser.
+
+**Zwei Tasten zugleich** treffen nie im selben Augenblick ein. Gemessen wird am Zeitstempel des Ereignisses, sonst entschiede auf
+einem langsamen Rechner das Bild dazwischen:
+
+| | ms | |
+| --- | --- | --- |
+| `SAME` | 70 | so weit auseinander sind zwei Richtungen noch ein schräger Schritt |
+| `WAIT` | 280 | so lange unten gilt die Aktionstaste als gehalten, und das Rad geht auf |
+| `LATE` | 45 | so viel früher darf die Richtung kommen und gehört doch zur Aktionstaste; der Schritt, den sie schon ausgelöst hat, geht zurück (`fix`), samt allem, was er geschlossen hat (`rewind`) |
+| `SLIP` | 350 | so bald nach einem Befehl steuert eine *andere* Richtung schon wieder, auch wenn die Aktionstaste noch nicht ganz oben ist; dieselbe gibt denselben Befehl noch einmal |
 
 **Ein Wechsel für beide überrascht immer einen.** Während der eine noch vorspult, endet die Runde, und sein letzter Druck träfe
-schon die neue Planung. `meant(p, c)` in `split.js` lässt deshalb nach jedem Wechsel *Fertig* 650 ms und *OK* und *Weiter* 450 ms
-lang aus. Wer eine Taste beim Wechsel gerade hämmert, muss sie erst einmal kurz in Ruhe lassen, und zwischen zwei *Fertig* liegen
-immer 300 ms. Geht ein Menü oder am Ende der Bericht auf, war es womöglich der andere: Leertaste und Enter gelten dort erst nach
-900 ms (`echo` in `input.js`).
+schon die neue Planung. `meant(p)` in `split.js` lässt die Aktionstaste deshalb nach jedem Wechsel 450 ms lang aus und mit → 650 ms.
+Wer sie beim Wechsel gerade hält oder hämmert, muss sie erst einmal kurz in Ruhe lassen. Und weil → je nach Lage „zurück“ oder
+„fertig“ heißt, zählt „fertig“ nicht, wenn die Taste binnen 600 ms davor noch etwas anderes hieß oder jemand darauf hämmert (`way` in
+`seat.js`): Zweimal schnell zurück schließt keine Runde ab. Auch dabei zählt, wann die Taste unten war: Gerade beim Wechsel stockt ein
+langsamer Rechner, und was er erst danach abarbeitet, galt noch dem Bild davor. Geht ein Menü oder am Ende der Bericht auf, war es
+womöglich der andere: Leertaste und Enter gelten dort erst nach 900 ms (`echo` in `input.js`).
 
-**Zielen:** Kommandeursbefehle mit Ziel setzen den Cursor auf den nächsten Gegner, den sie treffen können (`prey`), *Weiter* geht
-von dort reihum zu den übrigen.
+**Zielen:** Kommandeursbefehle mit Ziel setzen den Cursor auf den nächsten Gegner, den sie treffen können (`prey`), ← geht von dort
+reihum zu den übrigen (`hunt`). Hat die gewählte Einheit nur einzelne Ziele, springt er von einem zum nächsten (`hop`): dorthin, wohin
+in Tastenrichtung der kleinste Bogen führt, bei Gleichstand geradeaus. So ist mit vier Richtungen praktisch jedes Ziel zu erreichen;
+`duo.test.mjs` rechnet es an Tausenden Lagen nach.
 
 **Der Cursor ist immer zu sehen.** An ihm hängt hier alles. Deshalb liegen seine Klammern auf der Schilderebene über Bäumen und
 Einheiten (`cur` in `Tags.draw`) statt wie sonst auf dem Boden (`hov` im Shader), und gerät er hinter ein Blatt in den oberen Ecken
-oder liegt die Gefechtsvorschau auf dem eigenen Schützen (`UI.kit.miss`), rückt die Karte beiseite (`clear` in `seat.js`).
+oder liegt die Gefechtsvorschau auf dem eigenen Schützen (`UI.kit.miss`), rückt die Karte beiseite (`clear` in `seat.js`). Zu
+Rundenbeginn sucht er sich eine Stelle, an der es etwas zu tun gibt, aber nur, solange der Spieler ihn noch nicht steuert (`settle`).
 
 **Ein Platz hinterlässt nichts.** `Save` hält dort alles im Speicher, `Tally`, Musik und Menüs gibt es nicht. Die Einstellungen
 reisen im Namen des Rahmens, denn aus einer Datei geöffnet teilen Fenster keinen Speicher; aus demselben Grund geht alles über
@@ -1380,8 +1429,11 @@ reisen im Namen des Rahmens, denn aus einer Datei geöffnet teilen Fenster keine
 **Beim Weiterbauen:**
 - Alles Neue in der Oberfläche muss ohne Maus gehen. Ein Knopf mit `data-a` in `#hud [data-n=dos]` oder in einer Tafel genügt, der
   Cursor findet ihn; sonst gehört eine Zeile in `Seat.menu`.
-- Eine neue Taste steht in `Split.KEYS` (beide Spieler), auf der Tafel zum Platznehmen (`card`), in der Fußleiste (`Seat.act`) und
-  im Handbuch (`hands` in `menu.js`).
+- Mehr Tasten kommen nicht dazu. Neues findet seinen Platz in einer der vier Richtungen (`ways`), sofern es deren Sinn trifft, oder in
+  der Liste. Ändert sich der Sinn einer Richtung, dann auch auf der Tafel zum Platznehmen (`card`) und im Handbuch (`hands` in
+  `menu.js`).
+- Tasten zeichnet überall `Split.kbd(aufschrift)`, im Spiel wie im Menü. Pfeile sind dort gemalt, weil Schriftzeichen klein kaum zu
+  erkennen sind. Aufschriften kommen immer aus `Split.caps(p)`, nie fest aus dem Text: Auf einer französischen Tastatur heißt W Z.
 - Was speichert, zählt, Musik macht oder ein Menü öffnet, fragt vorher `Seat.on`.
 - Der Tisch weiß alles. Im Nebel darf er deshalb nichts zeigen, solange die Partie läuft.
 

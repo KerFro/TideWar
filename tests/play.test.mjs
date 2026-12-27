@@ -42,6 +42,65 @@ function lab(units, o = {}) {
   return { Game, u, S: Game.S };
 }
 
+test("Was ein Feld verspricht, geschieht beim Antippen: ziehen, einsteigen, angreifen oder nichts davon", async () => {
+  const f = rng(5),
+    rnd = (k) => (f() * k) | 0,
+    n = { m: 0, on: 0, a: 0, no: 0, leaving: 0 };
+  for (const k of [0, 1, 2])
+    for (const me of [1, 2]) {
+      const { Game: G } = load(),
+        S0 = Sim.create(Maps.classic(k), { seed: 7 + k, wx: 0 });
+      // Ein paar Runden vom Stab gespielt, dann stehen sich beide gegenüber. Neben jedem Transporter wartet noch jemand
+      while (S0.rd < 5 || S0.mp != me) Sim.step(S0, Object.fromEntries([1, 2].map((p) => [p, Plan.fix(S0, p, C.AI.plan(S0, p, 3, {}))])));
+      for (const v of [add(S0, "G", 1, 0, 0), add(S0, "G", 2, 0, 0), ...S0.U.filter((u) => UN[u.k].carry && u.in == null)]) {
+        const free = (q) => S0.G.filter((t) => t.t == "." && !Rules.at(S0, t.c, t.r) && q(t)).sort((a, b) => Hex.dist(a, { c: S0.W / 2, r: S0.H / 2 }) - Hex.dist(b, { c: S0.W / 2, r: S0.H / 2 }))[0];
+        if (!v.c && !v.r) Object.assign(v, (({ c, r }) => ({ c, r }))(free(() => true)));
+        Rules.touch(S0);
+        const t = free((t) => Hex.dist(t, v) == 1);
+        if (t) add(S0, "T", v.p, t.c, t.r);
+      }
+      if (me == 2 && !S0.over) S0.mp = 1; // Seite 2 greift an, Seite 1 zieht
+      Rules.touch(S0);
+      G.start({ mode: "net", S: S0, me, link: { swap: async () => [] } });
+      await until(G, "plan");
+      const S = G.S;
+      // Infanterie steht neben Transportern, die meisten davon mit einem Zugbefehl
+      G.advise(1);
+      for (const u of S.U.filter((u) => u.p == me && u.in == null)) {
+        const q = G.orderOf(u);
+        if (q && !UN[u.k].carry) G.drop(u);
+        for (let i = 0; i < 14; i++) {
+          G.cancel();
+          G.click(u.c, u.r);
+          if (!G.sel || !G.sel.u || G.sel.u.id !== u.id) break;
+          const { go, on, tg } = G.sel,
+            l = [...go.keys(), ...on.keys(), ...on.keys(), ...tg.map((e) => e.r * S.W + e.c)],
+            x = i < 12 && l.length ? l[rnd(l.length)] : rnd(S.W * S.H),
+            [c, r] = [x % S.W, (x / S.W) | 0];
+          if (c == u.c && r == u.r) continue;
+          const { move, fore } = G.look(c, r),
+            was = JSON.stringify(G.l);
+          G.click(c, r);
+          const a = G.orderOf(u),
+            what = `Karte ${k}, Seite ${me}, ${u.k} auf ${c},${r}`;
+          if (move) {
+            assert.deepEqual([a.t, a.on, a.path], ["m", move.on, move.path], what);
+            n[move.on != null ? "on" : "m"]++;
+            if (move.on != null && go.has(x)) n.leaving++; // Der Transporter macht sein Feld frei
+          } else if (fore) {
+            assert.deepEqual([a.t, Rules.byId(S, a.e).c, Rules.byId(S, a.e).r], ["a", c, r], what);
+            n.a++;
+          } else {
+            assert.equal(JSON.stringify(G.l), was, what);
+            n.no++;
+          }
+          if (JSON.stringify(G.l) != was) G.undo();
+        }
+      }
+    }
+  assert.ok(n.m > 200 && n.on > 20 && n.a > 5 && n.no > 40 && n.leaving > 0, JSON.stringify(n));
+});
+
 test("Auswählen, ziehen, rückgängig, wiederholen", async () => {
   const { Game: G } = lab((S) => [add(S, "K", 1, 3, 3), add(S, "T", 1, 5, 3), add(S, "K", 2, 10, 6)]);
   await until(G, "plan");
@@ -113,6 +172,158 @@ test("Angreifen: Vorschau, Bestätigung beim Tippen, gemeinsames Feuer über den
   G.end();
   await until(G, "plan");
   assert.ok(Rules.at(G.S, 5, 3).hp < 10);
+});
+test("Angreifen: Geschossen wird in der Reihenfolge der Befehle, und die Vorschau sagt, wer nur in Reserve steht", async () => {
+  const { Game: G, u } = lab((S) => [add(S, "K", 1, 4, 3), add(S, "L", 1, 6, 3), add(S, "A", 1, 5, 6), add(S, "K", 2, 5, 3), add(S, "T", 2, 9, 6)], { mp: 2 });
+  await until(G, "plan");
+  const [a, b, c, d] = u.map((x) => Rules.byId(G.S, x.id)),
+    at = (x) => G.fore(x, d),
+    lines = () => Object.fromEntries(G.marks().lines.map((l) => [l.id, !!l.spare]));
+  d.hp = at(a).n; // Der erste Panzer genügt gerade eben
+  Rules.touch(G.S);
+  G.put({ t: "a", u: a.id, e: d.id });
+  const f = at(b);
+  assert.deepEqual([f.idle, f.n, f.q, f.had, f.rest, f.self, f.dead, f.kill], [true, 0, 0, 0, 0, 10, false, false], "Schon vor dem Befehl steht fest: nur Reserve");
+  G.put({ t: "a", u: b.id, e: d.id });
+  G.put({ t: "a", u: c.id, e: d.id });
+  assert.deepEqual(lines(), { [a.id]: false, [b.id]: true, [c.id]: true });
+  assert.ok(at(a).kill && at(a).had == d.hp && !at(a).idle, "Wer zuerst dran ist, sieht das unverletzte Ziel");
+  assert.ok(at(b).idle && at(c).idle);
+  // Nimmt der Erste seinen Befehl zurück, rücken die anderen nach
+  G.drop(a);
+  assert.ok(!at(b).idle && at(b).n > 0 && at(b).q > 0);
+  G.put({ t: "a", u: a.id, e: d.id });
+  assert.deepEqual(G.l.map((q) => q.u), [b.id, c.id, a.id], "Wer neu befohlen wird, kommt zuletzt");
+  const say = [a, b, c].map((x) => [x.id, at(x)]),
+    E = [];
+  G.on("ev", (e) => E.push(e));
+  G.end();
+  await until(G, "plan");
+  for (const [id, f] of say) {
+    const x = E.find((e) => e.e == "fight" && e.a === id),
+      z = E.find((e) => e.e == "fizzle" && e.id === id);
+    assert.equal(!!z, !!f.idle);
+    assert.equal(!x, !!f.idle);
+    if (x) assert.deepEqual([x.n, x.q, x.hd, x.ha], [f.n, f.q, f.rest, f.self]);
+    assert.equal(Rules.byId(G.S, id).hp, f.self);
+  }
+  assert.ok(say.some(([, f]) => f.idle) && !Rules.byId(G.S, d.id));
+});
+test("Angreifen: Derselbe Angriff noch einmal bestätigt ändert nichts, auch nicht, wer zuerst schießt", async () => {
+  const { Game: G, u } = lab((S) => [add(S, "T", 1, 4, 3), add(S, "M", 1, 5, 2), add(S, "L", 2, 5, 3, { hp: 4 }), add(S, "K", 2, 4, 2)], { mp: 2 });
+  await until(G, "plan");
+  const [a, b, d, e] = u.map((x) => Rules.byId(G.S, x.id)),
+    hit = (x, y, touch) => {
+      G.cancel();
+      G.click(x.c, x.r);
+      for (let i = 0; i < (touch ? 2 : 1); i++) G.click(y.c, y.r, { touch });
+      assert.equal(G.sel, null);
+    };
+  hit(a, d), hit(b, d);
+  const l = [...G.l],
+    see = () => [a, b].map((x) => G.fore(x, d)),
+    was = see();
+  assert.deepEqual(l.map((q) => [q.u, q.e]), [[a.id, d.id], [b.id, d.id]]);
+  for (const touch of [0, 1]) {
+    hit(a, d, touch);
+    assert.deepEqual([G.l, see()], [l, was]);
+  }
+  G.undo();
+  assert.deepEqual(G.l, [l[0]], "… also gibt es auch nichts zurückzunehmen");
+  G.redo();
+  // Ein anderes Ziel ist ein neuer Befehl, und der kommt zuletzt
+  hit(a, e);
+  assert.deepEqual(G.l.map((q) => [q.u, q.e]), [[b.id, d.id], [a.id, e.id]]);
+});
+test("Angreifen: Der Kommandeursbefehl wirkt vor allen Schüssen, und die Vorschau weiß das, egal wann er kam", async () => {
+  const { Game: G, u } = lab((S) => [add(S, "K", 1, 4, 3), add(S, "L", 1, 6, 3), add(S, "K", 2, 5, 3), add(S, "T", 2, 9, 6)], { mp: 2, co: ["brandt", "holt"] });
+  await until(G, "plan");
+  const [a, b, d] = u.map((x) => Rules.byId(G.S, x.id)),
+    fire = () => [a, b].forEach((x) => G.put({ t: "a", u: x.id, e: d.id })),
+    barrage = () => (G.power(2), G.click(d.c, d.r)),
+    see = () => [a, b].map((x) => G.fore(x, d));
+  fire();
+  assert.equal(see()[0].had, 10);
+  barrage();
+  assert.deepEqual(G.l.map((q) => q.t), ["a", "a", "p"]);
+  const late = see();
+  assert.equal(late[0].had, 7, "Sperrfeuer kostet drei Punkte");
+  G.clear();
+  barrage();
+  fire();
+  assert.deepEqual([G.l.map((q) => q.t), see()], [["p", "a", "a"], late]);
+});
+test("Angreifen: Was die Vorschau verspricht, geschieht, in beliebigen Lagen und mit Befehlen in beliebiger Reihenfolge", async () => {
+  const f = rng(11),
+    rnd = (n) => (f() * n) | 0,
+    kinds = Object.keys(UN).filter((k) => UN[k].land && !UN[k].big && UN[k].mc != "none" && UN[k].hp),
+    cos = Object.keys(CO),
+    n = { a: 0, idle: 0, late: 0 },
+    { Game: G } = load();
+  for (let b = 0; b < 300; b++) {
+    const M = Maps.parse({ n: "T", rows: Array.from({ length: 9 }, () => Array.from({ length: 12 }, () => ".....ffmm"[rnd(9)]).join("")), flats: false }),
+      S = Sim.create(M, { wx: 0, drops: 0, tide: 0 });
+    Object.assign(S, { co: [0, cos[rnd(cos.length)], cos[rnd(cos.length)]], cp: [0, 12, 12], fund: [0, 500, 500], mp: 2 });
+    for (let i = 0; i < 16; i++) {
+      const [c, r, k] = [2 + rnd(8), 1 + rnd(7), kinds[rnd(kinds.length)]];
+      if (!Rules.at(S, c, r)) add(S, k, i % 2 ? 1 : 2, c, r, { hp: 1 + rnd(UN[k].hp), x: rnd(4) });
+    }
+    G.start({ mode: "net", S, me: 1, link: { swap: async () => [] } });
+    await until(G, "plan");
+    const mine = G.S.U.filter((u) => u.p == 1).sort(() => f() - 0.5),
+      when = rnd(mine.length + 1);
+    for (let i = 0; i <= mine.length; i++) {
+      if (i == when) {
+        const [w, t] = [rnd(3), G.S.G[rnd(G.S.G.length)]];
+        G.power(w);
+        if (G.sel && G.sel.pw != null) for (let j = 0; j < 2 && G.sel; j++) G.click(t.c, t.r);
+      }
+      G.cancel();
+      if (i == mine.length) break;
+      G.click(mine[i].c, mine[i].r);
+      const l = G.sel && G.sel.u && [...G.sel.tg].sort((x, y) => x.hp - y.hp); // Gern alle auf dasselbe Ziel
+      if (l && l.length) ((d) => G.click(d.c, d.r))(l[f() < 0.7 ? 0 : rnd(l.length)]);
+    }
+    const p = G.l.findIndex((q) => q.t == "p"),
+      say = G.l.flatMap((q, i) => (q.t == "a" ? [[q, G.fore(Rules.byId(G.S, q.u), Rules.byId(G.S, q.e)), p > i]] : [])),
+      E = Sim.step(Sim.clone(G.S), { 1: structuredClone(G.l), 2: [] });
+    for (const [q, v, late] of say) {
+      const x = E.find((e) => (e.e == "fight" && e.a === q.u) || (e.e == "fizzle" && e.id === q.u)),
+        text = `Lage ${b}: ${JSON.stringify([q, v, x])}`;
+      n.a++;
+      if (late) n.late++;
+      if (v.idle) n.idle++, assert.equal(x.why, "down", text);
+      else assert.deepEqual([x.n, x.q, x.D && x.D.hp, x.hd], [v.n, v.q, v.had, v.rest], text);
+    }
+    G.quit();
+  }
+  assert.ok(n.a > 900 && n.idle > 30 && n.late > 200, JSON.stringify(n));
+});
+test("Angreifen in einer alten Partie: Die Vorschau rechnet nach den Regeln, unter denen sie begann", async () => {
+  const { Game: G, u } = lab((S) => [add(S, "K", 1, 4, 3), add(S, "L", 1, 6, 3), add(S, "K", 2, 5, 3), add(S, "T", 2, 9, 6)], { mp: 2, v: 3 });
+  await until(G, "plan");
+  assert.equal(G.S.v, 3);
+  const [a, b, d] = u.map((x) => Rules.byId(G.S, x.id));
+  d.hp = 1;
+  Rules.touch(G.S);
+  G.put({ t: "a", u: a.id, e: d.id });
+  G.put({ t: "a", u: b.id, e: d.id });
+  const f = G.fore(b, d);
+  assert.ok(!f.idle && f.n > 0 && f.q > 0 && f.had <= 0);
+  assert.ok(G.marks().lines.every((l) => !l.spare));
+  G.end();
+  await until(G, "plan");
+  assert.equal(Rules.byId(G.S, b.id).hp, f.self, "Damals gab es noch Gegenfeuer");
+});
+test("Takte: Fällt das Ziel, heißt es im selben Augenblick, wer nicht mehr schießt", () => {
+  const { beats } = load().Game,
+    S = Sim.create(board(meadow()).M, board(meadow()).opt),
+    d = add(S, "K", 1, 5, 3, { hp: 1 });
+  add(S, "K", 1, 8, 6);
+  const A = [[4, 3], [6, 3], [5, 2], [5, 4]].map(([c, r]) => add(S, "L", 2, c, r)),
+    ev = Sim.step(S, { 1: [], 2: A.map((a) => ({ t: "a", u: a.id, e: d.id })) }),
+    B = beats(ev).filter((b) => b.some((e) => "fight die fizzle".includes(e.e)));
+  assert.deepEqual(B.map((b) => b.filter((e) => "fight die fizzle".includes(e.e)).map((e) => e.e)), [["fight"], ["die", "fizzle", "fizzle", "fizzle"]]);
 });
 test("Bauen: auswählen, tauschen, abbestellen, zu teuer", async () => {
   const rows = meadow();
@@ -1078,6 +1289,38 @@ test("Züge im Nebel: zu sehen ist nur, wo die Einheit auch stehend zu sehen wä
   assert.deepEqual(await run(sea, "Q", [...way].reverse(), [["D", 3, 2]]), []);
   assert.deepEqual(await run(sea, "Q", way.slice(2), [["D", 3, 2]], { fog: 0, hot: 1 }), both("alles", true));
 });
+test("Kommt ein unentdecktes U-Boot nicht mehr zum Schuss, erfährt das nur, wem es gehört", async () => {
+  /** Zerstörer und U-Boot auf dasselbe Schiff: Der erste versenkt es. me: Seite, die zusieht, 0: beide vor einem Bildschirm. */
+  const run = async (me, second) => {
+    const { Game: G } = load(),
+      b = board(Array.from({ length: 6 }, () => "d".repeat(12))),
+      S = Sim.create(b.M, b.opt),
+      d = add(S, "C", 1, 5, 2, { hp: 1 }),
+      A = [add(S, "D", 2, 6, 2), add(S, second, 2, 4, 2)],
+      out = [];
+    add(S, "C", 1, 0, 5);
+    Rules.touch(S);
+    assert.equal(!!Rules.hid(S, A[1], 1), second == "Q");
+    const l = A.map((a) => ({ t: "a", u: a.id, e: d.id }));
+    G.on("ev", (e) => e.e == "fizzle" && out.push([e.why, e.id === A[1].id]));
+    if (me) {
+      G.start({ mode: "net", S, me, link: { swap: async () => (me == 1 ? l : []) } });
+      await until(G, "plan");
+      if (me == 2) l.forEach(G.put);
+      G.end();
+    } else {
+      const both = (S) => (S.rd > 1 ? new Promise(() => {}) : Promise.resolve((G.desk[2] = l)));
+      G.start({ mode: "hot", S, link: { both, show: async () => false } });
+    }
+    for (let i = 0; i < 400 && !(G.S.rd == 2 && /^(plan|split)$/.test(G.phase)); i++) await tick();
+    assert.ok(G.S.rd == 2 && !Rules.byId(G.S, d.id), "Das Schiff ist gesunken");
+    G.quit();
+    return out;
+  };
+  assert.deepEqual([await run(2, "Q"), await run(1, "Q"), await run(0, "Q")], [[["down", true]], [], []]);
+  // Einen zweiten Zerstörer sehen am gemeinsamen Bildschirm ohnehin alle
+  assert.deepEqual(await run(0, "D"), [["down", true]]);
+});
 test("Nebel: Ruinen und Kisten sind öffentlich, wer dort war, nicht", async () => {
   const { Game } = load(),
     b = board(["..............", "..R.......R...", "..............", ".............."], { fog: 1 }),
@@ -1281,6 +1524,20 @@ test("Warnungen gelten dem Feld, auf dem die Einheit nach ihrem Zug steht", asyn
   G.click(5, 1);
   assert.deepEqual(k(), ["flood40"], "der andere fährt gerade hinein");
   assert.deepEqual(G.alerts([]).map((a) => a.u.c + "" + a.u.r), ["41"], "ohne Befehle gerechnet");
+  assert.deepEqual(G.alerts().map((a) => [a.c, a.r, a.v]), [[4, 0, undefined]], "Zu finden ist sie, wo sie jetzt steht");
+  G.quit();
+});
+test("Warnungen gelten auch dem, der erst noch an Land geht: Sie nennen den Landeplatz und das Schiff", async () => {
+  const { Game: G } = await shore(["dddddddddddd", "dddddddddddd", "bbbbbbbbbbbb", "............", "............"], { intro: [], loop: [[0, 1], [1, 3]] }, (S) => {
+      const v = add(S, "C", 1, 5, 1);
+      for (const k of "TL") add(S, k, 1, -1, -1, { in: v.id });
+    }),
+    [v, t] = G.S.U.filter((u) => u.p == 1);
+  assert.deepEqual(G.alerts(), []);
+  G.unload(v, t.id);
+  const [c, r] = G.sel.at.find(([, r]) => r == 2);
+  G.click(c, r);
+  assert.deepEqual(G.alerts().map((a) => [a.k, a.u.id, a.c, a.r, a.v.id]), [["flood", t.id, c, r, v.id]]);
   G.quit();
 });
 

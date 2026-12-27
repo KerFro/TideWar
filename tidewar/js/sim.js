@@ -2,7 +2,7 @@
 // Ereignissen, die play.js abspielt. Gleicher Stand + gleiche Befehle = gleiches Ergebnis (Online-Modus).
 //
 // Spielstand S (reines JSON):
-//   v, seed, rng, n, biome, W, H, rd: Runde, mp: wer zieht (der andere greift an),
+//   v: Stand der Regeln, siehe RULES, seed, rng, n, biome, W, H, rd: Runde, mp: wer zieht (der andere greift an),
 //   over: Sieger (3 = unentschieden), why, last: Runde der Entscheidung (rd zählt am Rundenende schon weiter)
 //   G: Felder { c, r, t, o, fl, rd, q: Ruine durchsucht, look: besonderer Bau, siehe LOOK }
 //   U: Einheiten { id, k, p, c, r, c2, r2, hp, mhp, x: Erfahrung, dig: Schanzstufe, f: Blickrichtung 0-5,
@@ -20,12 +20,16 @@
 const Sim = (() => {
   const { tile, at, byId, cells, grid, touch, mhp, cargo, can, dmg } = Rules;
   const clone = (S) => JSON.parse(JSON.stringify(S));
-  const r2 = (x) => Math.round(x * 100) / 100;
+  const r2 = (x) => Math.round(x * 100) / 100,
+    // Stand der Regeln. Jede Partie behält den, unter dem sie begann: Fernpartien und Wiederholungen rechnen jede Runde nach.
+    //   3  Alle Angriffe gelten zugleich, auch wer auf ein schon gefallenes Ziel schießt, bekommt Gegenfeuer
+    //   4  Geschossen wird der Reihe nach, wessen Ziel schon gefallen ist, der hält das Feuer
+    RULES = 4;
 
   // ---------- Neues Spiel ----------
   function create(M, o = {}) {
     const S = {
-      v: 3,
+      v: o.v || RULES,
       seed: (o.seed ?? M.seed ?? 1) >>> 0,
       rng: Hex.hash("spiel", o.seed ?? M.seed ?? 1),
       n: M.n,
@@ -91,6 +95,7 @@ const Sim = (() => {
       bit = (x) => x === 0 || x === 1,
       own = (T) => (x) => typeof x == "string" && Object.hasOwn(T, x),
       F = {
+        v: int(3, RULES),
         seed: int(0, 2 ** 32 - 1),
         mode: (x) => x === "conquest" || x === "domination",
         goal: int(1, 9999),
@@ -334,7 +339,7 @@ const Sim = (() => {
     // Wer eben übergelaufen ist, führt keinen alten Befehl mehr aus und ist für die neuen Kameraden kein Ziel
     for (const p of [1, 2]) X.ord[p] = X.ord[p].filter((q) => !(byId(S, q.u)?.p == 3 - p || (q.t == "a" && byId(S, q.e)?.p == p)));
 
-    // 2. Angriffe: alle Werte stammen vom Beginn der Phase, die Reihenfolge ist also egal
+    // 2. Angriffe, der Reihe nach. Alle Werte stammen vom Beginn der Phase
     const L = X.ord[ap].filter((q) => q.t == "a");
     if (L.length) {
       X.add({ e: "phase", k: "attack", p: ap });
@@ -354,10 +359,19 @@ const Sim = (() => {
           fl: Rules.flank(S, a, d),
         };
       });
-      for (const f of plan) {
-        if (!f) continue;
-        if (f.fizzle) X.add({ e: "fizzle", id: f.q.u, why: f.fizzle });
-        else fight(X, f);
+      const due = plan.filter(Boolean);
+      for (let f; (f = due.shift()); ) {
+        if (f.fizzle) {
+          X.add({ e: "fizzle", id: f.q.u, why: f.fizzle });
+          continue;
+        }
+        fight(X, f);
+        if (S.v < 4 || byId(S, f.d.id).hp > 0) continue;
+        // Das Ziel ist gefallen: Wer noch darauf schießen sollte, hält das Feuer
+        for (const g of due.filter((g) => g.d && g.d.id === f.d.id)) {
+          due.splice(due.indexOf(g), 1);
+          X.add({ e: "fizzle", id: g.a.id, why: "down" });
+        }
       }
       bury(X);
       if (verdict(X)) return ev;
@@ -953,22 +967,7 @@ const Sim = (() => {
     X.add({ e: "cp", v: [...S.cp] });
   }
   function heal(X, u) {
-    const { S } = X,
-      v = UN[u.k],
-      t = tile(S, u.c, u.r),
-      mine = (z) => !z.o || z.o == u.p,
-      by = (f) => S.U.some((e) => e !== u && e.p == u.p && e.in == null && f(UN[e.k]) && Hex.dist(e, u) == 1);
-    if (u.hp >= mhp(u) || Rules.swamped(S, u)) return;
-    let b = 0;
-    if (!X.acted.has(u.id) && t.o == u.p) b = "HA".includes(t.t) ? 2 : "cFL".includes(t.t) ? 1 : 0;
-    if (
-      (v.land && by((d) => d.fix)) ||
-      (v.fly && (by((d) => d === UN.V) || (t.t == "O" && mine(t)) || (t.t == "A" && t.o == u.p))) ||
-      (v.sea &&
-        ((t.t == "P" && t.o == u.p) || S.G.some((z) => z.t == "O" && mine(z) && Hex.dist(u, z) == 1)))
-    )
-      b = 2;
-    b = Math.min(b, mhp(u) - u.hp);
+    const b = Rules.mend(X.S, u, !X.acted.has(u.id));
     if (b > 0) {
       u.hp += b;
       X.add({ e: "heal", id: u.id, n: b, hp: u.hp });
@@ -1246,5 +1245,5 @@ const Sim = (() => {
     return V;
   }
 
-  return { create, tame, clone, preview, powerOk, defectable, check, walkOk, step, raw, apply, spawn, unit, beaten, hook: null };
+  return { RULES, create, tame, clone, preview, powerOk, defectable, check, walkOk, step, raw, apply, spawn, unit, beaten, hook: null };
 })();

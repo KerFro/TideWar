@@ -330,6 +330,7 @@ const Game = (() => {
   const QUIET = new Set("fund cp vp xp name buff reveal own mis dig".split(" ")),
     // Was unmittelbar zu einem Gefecht gehört. Alles andere beendet die Reihe, sonst überholte es spätere Gefechte
     TIED = new Set("die name fund".split(" ")),
+    tied = (e) => TIED.has(e.e) || (e.e == "fizzle" && e.why == "down"),
     // Was gleichzeitig passieren darf
     JOIN = new Set("move unload die gone heal hit spawn cap stun".split(" "));
   /** Ordnet Ereignisse zu Takten. Gefallene verschwinden direkt nach ihrem letzten Gefecht. */
@@ -342,7 +343,7 @@ const Game = (() => {
       while (j >= 0 && !(l[j].id === e.id || l[j].a === e.id || l[j].d === e.id || l[j].e == "phase" || l[j].e == "power")) j--;
       // nur über Gefechte hinweg vorziehen, damit nichts anderes seine Reihenfolge verliert
       let k = i;
-      while (k > j + 1 && (l[k - 1].e == "fight" || TIED.has(l[k - 1].e))) k--;
+      while (k > j + 1 && (l[k - 1].e == "fight" || tied(l[k - 1]))) k--;
       if (k < i) {
         l.splice(i, 1);
         l.splice(k, 0, e);
@@ -356,7 +357,7 @@ const Game = (() => {
       if (e.e == "fight" && !e.amb) {
         // Alle Gefechte bis zum nächsten andersartigen Ereignis auf einmal ordnen
         let j = i;
-        while (j < l.length && (TIED.has(l[j].e) || (l[j].e == "fight" && !l[j].amb))) j++;
+        while (j < l.length && (tied(l[j]) || (l[j].e == "fight" && !l[j].amb))) j++;
         o.push(...salvos(l.slice(i, j)));
         i = j - 1;
       } else if (b && QUIET.has(e.e)) b.push(e);
@@ -408,8 +409,10 @@ const Game = (() => {
       take.forEach((x) => I.splice(I.indexOf(x), 1));
       // Der Stand der Kommandopunkte steigt mit jedem Gefecht: in der neuen Reihenfolge weitergeben
       const b = take.map((x) => ({ ...x.e, cp: cp[n++] })),
-        d = take.flatMap((x) => x.rest.filter((e) => e.e == "die"));
-      take.forEach((x) => b.push(...x.rest.filter((e) => e.e != "die")));
+        // Erst fällt das Ziel, dann heißt es, wer deshalb nicht mehr schießt
+        late = (e) => e.e == "die" || e.e == "fizzle",
+        d = take.flatMap((x) => x.rest.filter(late));
+      take.forEach((x) => b.push(...x.rest.filter((e) => !late(e))));
       b.head = b[0];
       o.push(b);
       if (d.length) {
@@ -465,8 +468,9 @@ const Game = (() => {
         return u && !veiled(V, u, v) ? { vis } : null;
       case "fizzle":
         // Gescheiterte Befehle gehen den an, der sie gab (ohne Einheit: ein Bauauftrag); vom Gegner sieht man nur
-        // verpuffte Angriffe
-        if (!v || (u ? u.p : e.p) == v) return { vis };
+        // verpuffte Angriffe. Schauen beide auf einen Bildschirm, verrät auch das kein unentdecktes U-Boot
+        if (!v) return u && veiled(V, u, v) ? null : { vis };
+        if ((u ? u.p : e.p) == v) return { vis };
         return u && (e.why == "stun" || e.why == "range") && !veiled(V, u, v) ? { vis } : null;
       case "contact":
         return u && (u.p == v || !veiled(V, u, v)) ? { vis } : null;
@@ -884,18 +888,24 @@ const Game = (() => {
   const orderOf = (u) => (u ? Plan.find(X.l, u) : null);
   const idle = () => (planning() ? Plan.idle(X.S, X.p, X.l).filter((u) => !calm.has(u.id)) : []),
     holds = (u) => planning() && !!u && calm.has(u.id);
-  /** Voraussage für einen Angriff unter allen bisherigen Befehlen. rest = Lebenspunkte danach. */
+  /** Voraussage für einen Angriff unter allen bisherigen Befehlen. Geschossen wird in ihrer Reihenfolge, ein neuer kommt zuletzt:
+      had = Lebenspunkte des Ziels, wenn a an die Reihe kommt, rest = danach. Ist es dann schon gefallen, steht a nur in Reserve
+      (idle), trifft nichts und bekommt nichts ab. */
   function fore(a, d) {
     const f = Plan.fore(X.S, X.p, X.l, a, d);
     if (!f) return null;
     const q = Plan.find(X.l, a),
-      others = q && q.e === d.id ? X.l.filter((x) => x !== q) : X.l,
-      had = Plan.left(X.S, X.p, others, d);
+      k = q && q.e === d.id ? X.l.indexOf(q) : -1,
+      turn = X.S.v > 3, // Ältere Partien kennen keine Reihenfolge, siehe Sim.RULES
+      // Vor a schießt, wer vor ihm befohlen ist. Der Kommandeursbefehl wirkt vor allen Schüssen, auch wenn er zuletzt kam
+      had = Plan.left(X.S, X.p, k < 0 ? X.l : X.l.filter((x, i) => (turn ? i < k || x.t == "p" : i != k)), d);
+    if (turn && had <= 0) Object.assign(f, { n: 0, q: 0, kill: false, dead: false, idle: true });
     return { ...f, had, rest: Math.max(0, had - f.n), self: Math.max(0, f.ha - f.q) };
   }
   /**
-   * Warnungen für die Planung: { k: flood aground siege, u | c, r, n: Runden }. Es zählt, wo die Einheiten nach den Befehlen l
-   * stehen: Wer schon auf dem Weg ins Trockene ist, wird nicht mehr genannt, wer an Bord geht, auch nicht.
+   * Warnungen für die Planung: { k: flood aground siege, u, c, r, n: Runden, v }. Es zählt, wo die Einheiten nach den Befehlen l
+   * stehen: Wer schon auf dem Weg ins Trockene ist, wird nicht mehr genannt, wer an Bord geht, auch nicht. c, r ist die Stelle auf
+   * der Karte. Geht u erst noch an Land, ist das ihr Landeplatz und v der Transporter, in dem sie noch steckt.
    */
   function alerts(l = planning() ? X.l : []) {
     const o = [];
@@ -919,7 +929,7 @@ const Game = (() => {
         ["aground", dry],
       ]) {
         const n = soon(f);
-        if (n != null) o.push({ k, u, n });
+        if (n != null) o.push({ k, u, n, ...(ashore ? { c: ashore.c, r: ashore.r, v: byId(S, ashore.u) } : { c: u.c, r: u.r }) });
       }
     }
     if (S.siege[p]) {
@@ -961,9 +971,11 @@ const Game = (() => {
         zone: zoneAt(V, c, r),
       };
     if (planning() && s && s.u && !s.foe) {
-      const b = s.on && s.on.get(i);
-      if (s.go && s.go.get(i)) o.move = { path: s.go.get(i) };
-      else if (b) o.move = { path: b.path, on: b.v };
+      const b = s.on && s.on.get(i),
+        w = s.go && s.go.get(i);
+      // Wie in click(): Fährt der Transporter noch weg, steigt man ein und zieht nicht auf sein Feld
+      if (b) o.move = { path: b.path, on: b.v };
+      else if (w) o.move = { path: w };
       if (u && s.tg && s.tg.some((x) => x.id === u.id)) o.fore = fore(s.u, u);
     }
     if (planning() && s && s.foe && u && u.p == X.p && s.by.some((x) => x.id === u.id)) o.fore = fore(u, s.u);
@@ -992,6 +1004,7 @@ const Game = (() => {
     if (V.mis && V.mis.zones) for (const z of V.mis.zones) add("zone" + (z.p == 2 ? 2 : 1), z.hex.map(([c, r]) => ix(c, r)));
     // Befehle als Linien, Endstellungen als Schemen
     const lay = () => {
+      const spare = Plan.spare(S, X.p, l);
       for (const q of l) {
         const u = q.u != null ? byId(S, q.u) : null,
           me = s && s.u && u && s.u.id === u.id;
@@ -1014,7 +1027,7 @@ const Game = (() => {
         }
         if (q.t == "a") {
           const e = byId(S, q.e);
-          o.lines.push({ kind: "attack", id: u.id, path: [[u.c, u.r], [e.c, e.r]], sel: me });
+          o.lines.push({ kind: "attack", id: u.id, path: [[u.c, u.r], [e.c, e.r]], sel: me, spare: spare.has(u.id) });
         }
         if (q.t == "u") {
           const e = Plan.end(S, l, u)[0],

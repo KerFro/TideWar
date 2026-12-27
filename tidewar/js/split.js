@@ -9,51 +9,56 @@
 //
 // Kein Rahmen bekommt je den Tastaturfokus. Alle Tasten hört der Tisch und schickt dem Platz, was sie bedeuten; so gehen auch
 // zwei Tasten im selben Augenblick an den Richtigen.
+//
+// Jeder hat vier Richtungen und eine Aktionstaste, mehr nicht. Angetippt tut sie das Naheliegende; mit einer Richtung dazu gibt sie
+// einen von vier Befehlen; gehalten zeigt sie, welche das gerade sind (seat.js, ways).
 const Split = (() => {
   const BOTH = [1, 2],
     SLIDE = 440, // ms, in denen die Hälften auseinander- oder zusammenfahren (split.css)
     HOLD = [260, 95], // ms, bis eine gehaltene Richtungstaste weiterläuft, und dann je Schritt
     SAME = 70, // ms, in denen zwei Richtungstasten als eine schräge gelten
-    CALM = { ready: 650, ok: 450, next: 450 }, // ms nach einem Wechsel, in denen eine Taste noch nicht zählt, siehe meant()
+    WAIT = 280, // ms, ab denen die Aktionstaste nicht mehr angetippt, sondern gehalten ist
+    LATE = 45, // ms, um die ihr eine Richtung vorauseilen darf und trotzdem zu ihr gehört
+    SLIP = 350, // ms nach einem Befehl, in denen eine andere Richtung wieder steuert, auch wenn die Aktionstaste noch nicht ganz oben ist
+    CALM = 450, // ms nach einem Wechsel, in denen sie noch nicht zählt, siehe meant()
+    SURE = 650, // … und in denen sie noch nichts abschließt
     REST = 450, // ms Pause, an denen zu merken ist, dass niemand mehr hämmert
     MUTE = [20, 45]; // s, bis ein Rahmen als gesperrt gilt, aus dem gar nichts kommt, und als hängen geblieben, wenn nichts mehr kommt
 
   // ---------- Tasten ----------
-  // Es zählt die Lage der Taste, nicht ihre Aufschrift: Auf einer deutschen Tastatur liegt unten links Y statt Z
+  // Es zählt die Lage der Taste, nicht ihre Aufschrift: Auf einer französischen Tastatur bilden Z Q S D das Kreuz.
+  // Aktionstasten sind die beiden größten, die nichts anderes bedeuten: Fünfmal Umschalten fragt Windows nach der
+  // Einrastfunktion, und Strg mit W schließt den Browser
   const KEYS = [
     null,
+    { KeyW: "up", KeyA: "left", KeyS: "down", KeyD: "right", Space: "go" },
     {
-      KeyW: "up", KeyA: "left", KeyS: "down", KeyD: "right", Space: "ok", KeyQ: "back", KeyE: "next", KeyR: "menu", KeyF: "ready",
-      Digit1: "p1", Digit2: "p2", Digit3: "p3", KeyZ: "undo", KeyX: "hold", KeyC: "map", KeyV: "threat", KeyT: "in", KeyG: "out",
-    },
-    {
-      ArrowUp: "up", ArrowLeft: "left", ArrowDown: "down", ArrowRight: "right", Enter: "ok", Backspace: "back", KeyL: "next", KeyO: "menu", KeyP: "ready",
-      Digit8: "p1", Digit9: "p2", Digit0: "p3", Comma: "undo", Period: "hold", KeyJ: "map", KeyK: "threat", KeyI: "in", KeyU: "out",
-      // Der Ziffernblock kennt auch die Schrägen
+      ArrowUp: "up", ArrowLeft: "left", ArrowDown: "down", ArrowRight: "right", Enter: "go",
+      // Der Ziffernblock geht auch und kennt die Schrägen
       Numpad8: "up", Numpad4: "left", Numpad2: "down", Numpad6: "right", Numpad7: "nw", Numpad9: "ne", Numpad1: "sw", Numpad3: "se",
-      Numpad5: "ok", NumpadEnter: "ok", NumpadDecimal: "back", NumpadAdd: "next", Numpad0: "menu", NumpadSubtract: "ready",
+      Numpad0: "go", Numpad5: "go", NumpadEnter: "go",
     },
   ]; // prettier-ignore
   const DIR = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], nw: [-1, -1], ne: [1, -1], sw: [-1, 1], se: [1, 1] },
-    SIGNS = { ArrowUp: "↑", ArrowLeft: "←", ArrowDown: "↓", ArrowRight: "→", Comma: ",", Period: "." },
+    SIGNS = { ArrowUp: "↑", ArrowLeft: "←", ArrowDown: "↓", ArrowRight: "→" },
     lang = typeof navigator == "undefined" ? "" : navigator.language || "",
     // Browser, die ihre Tastatur nicht verraten: Die Sprache lässt meist darauf schließen
-    land = /^(de|cs|sk|sl|hr|hu)\b|^(fr|it)-CH/i.test(lang)
-      ? { KeyZ: "Y", KeyY: "Z" }
-      : /^fr(-(FR|BE|LU))?$|^nl-BE/i.test(lang)
-        ? { KeyQ: "A", KeyA: "Q", KeyW: "Z", KeyZ: "W", Comma: ";", Period: ":" }
-        : {},
+    land = /^fr(-(FR|BE|LU))?$|^nl-BE/i.test(lang) ? { KeyA: "Q", KeyW: "Z" } : {},
     typed = new Map(); // … und genau sagt es jede Taste, sobald sie einmal gedrückt war
   let layout = null; // was der Browser über die Tastatur sagt
   /** Aufschrift der Taste auf diesem Gerät. */
   function cap(code) {
-    if (code.startsWith("Digit")) return code[5]; // auch wo ohne Umschalten ein anderes Zeichen kommt, steht die Ziffer darauf
-    const k = !code.startsWith("Arrow") && ((layout && layout.get(code)) || typed.get(code));
+    const k = code.startsWith("Key") && ((layout && layout.get(code)) || typed.get(code));
     return k ? k.toUpperCase() : land[code] || SIGNS[code] || code.replace("Key", "");
   }
-  /** Taste des Spielers p für den Befehl c. */
-  const keyOf = (p, c) => cap(Object.keys(KEYS[p]).find((k) => KEYS[p][k] == c)),
-    caps = (p) => Object.fromEntries("up left down right ok back next menu ready p1 p2 p3 undo hold map threat in out".split(" ").map((c) => [c, keyOf(p, c)]));
+  /** Eine Taste mit der Aufschrift t, so wie sie überall in der Oberfläche steht. Pfeile sind gezeichnet (.k-to in style.css): Als
+      Schriftzeichen sehen sie auf jedem Rechner anders aus und sind klein kaum zu erkennen. */
+  const kbd = (t, cls = "") =>
+    `<kbd${cls && ` class="${cls}"`}>${String(t)
+      .replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+      .replace(/[↑←↓→]/g, (c) => `<i class="k-to" data-to="${{ "↑": "up", "←": "left", "↓": "down", "→": "right" }[c]}">${c}</i>`)}</kbd>`;
+  /** Aufschriften der fünf Tasten des Spielers p. */
+  const caps = (p) => Object.fromEntries("up left down right go".split(" ").map((c) => [c, cap(Object.keys(KEYS[p]).find((k) => KEYS[p][k] == c))]));
 
   // ---------- Rahmen ----------
   const none = () => ({
@@ -66,8 +71,9 @@ const Split = (() => {
     held: new Map(), // gehaltene Richtungstasten → [x, y]
     t: 0, // Zeitgeber der Wiederholung
     at: 0, // wann die letzte Richtungstaste dazukam
-    last: {}, // letzter Druck je Befehl, siehe meant()
-    calm: {}, // … und welche beim letzten Wechsel gerade gehämmert wurden
+    grip: null, // Die Aktionstaste ist unten, siehe grab()
+    last: -1e9, // wann sie zuletzt gedrückt wurde, siehe meant()
+    calm: false, // … und ob sie beim letzten Wechsel gerade gehämmert wurde
     lost: 0, // so oft hat er den Stand in dieser Runde neu verlangt
     up: null, // wartet auf das erste Bild nach dem Ausruhen
   });
@@ -85,7 +91,6 @@ const Split = (() => {
     stung = {}, // wann welcher Akzent zuletzt klang
     said = ""; // was die Plätze zuletzt über Menüs und Ruhe erfuhren
   const el = (q) => box.querySelector(q),
-    kbd = (s) => `<kbd>${s}</kbd>`,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
     /** Zwei Bilder später; in einem verdeckten Fenster, das nichts zeichnet, trotzdem bald. */
     frames = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), sleep(250)]),
@@ -175,18 +180,20 @@ const Split = (() => {
   /** Auf dem Bildschirm beginnt etwas Neues. */
   function turned() {
     since = performance.now();
-    for (const p of BOTH) for (const c in CALM) A[p].calm[c] = since - (A[p].last[c] || -1e9) < 1000;
+    for (const p of BOTH) {
+      const a = A[p];
+      a.calm = since - a.last < 1000;
+      if (a.grip) clearTimeout(a.grip.t), (a.grip.due = false); // Wer sie noch hält, meinte das Bild davor
+    }
   }
-  /** Meint dieser Druck, was jetzt zu sehen ist? Kommt er gleich nach einem Wechsel, galt er noch dem Bild davor. Und wer eben
-      noch vorgespult hat und weiterhämmert, will nicht die neue Runde abschließen: Dann muss die Taste erst kurz ruhen. */
-  function meant(p, c) {
-    const { last, calm } = A[p],
-      now = performance.now(),
-      gap = now - (last[c] || -1e9);
-    if (!CALM[c]) return true;
-    last[c] = now;
-    if (now - since < CALM[c] || gap < (calm[c] ? REST : c == "ready" ? 300 : 0)) return false;
-    calm[c] = false;
+  /** Meint dieser Druck auf die Aktionstaste, was jetzt zu sehen ist? Kommt er gleich nach einem Wechsel, galt er noch dem Bild davor.
+      Und wer eben noch vorgespult hat und weiterhämmert, will in der neuen Runde nichts befehlen: Dann muss sie erst kurz ruhen. */
+  function meant(p, now) {
+    const a = A[p],
+      gap = now - a.last;
+    a.last = now;
+    if (now - since < CALM || (a.calm && gap < REST)) return false;
+    a.calm = false;
     return true;
   }
 
@@ -228,24 +235,27 @@ const Split = (() => {
 
   // ---------- Platz nehmen ----------
   const ic = (n) => `<span class="ic" aria-hidden="true">${Art.icon(n)}</span>`;
-  /** Tafel des Spielers p, solange seine Hälfte lädt: seine Tasten und worum es in dieser Runde geht. */
+  /** Tafel des Spielers p, solange seine Hälfte lädt: seine fünf Tasten und worum es in dieser Runde geht. */
   function card(p) {
     const k = caps(p),
       S = Game.S,
       moves = S && S.mp == p,
       when = S && S.rd > 1 ? "this round" : "first",
-      row = (keys, t) => `<dt>${keys.map(kbd).join("")}</dt><dd>${t}</dd>`;
+      way = (c, i, t, s) => `<div class="s-w-${c}">${kbd(k[c])}${ic(i)}<span><b>${t}</b><small>${s}</small></span></div>`;
     el(`.s-p${p} .s-card`).innerHTML =
       `<div class="s-box h-c${p}"><header><span class="s-emb">${Art.emblem(p)}</span><div><h2>${FACTION[p].n}</h2><p>Player ${p}. ${moves ? `You move ${when}, they attack.` : `You attack ${when}, they move.`}</p></div></header>` +
-      `<div class="s-keys"><div class="s-cross">${["up", "left", "down", "right"].map((c) => `<kbd class="s-${c}">${k[c]}</kbd>`).join("")}</div><dl>` +
-      row([k.ok], "Select, give the order") +
-      row([k.back], "Back") +
-      row([k.next], "Next unit without orders") +
-      row([k.menu], "Everything else") +
-      row([k.ready], "Ready. Again: not yet") +
-      `</dl></div>` +
+      `<div class="s-keys"><div class="s-cross">${["up", "left", "down", "right"].map((c) => kbd(k[c], "s-" + c)).join("")}</div><p>Move the cursor</p>` +
+      `<div class="s-act">${kbd(k.go)}</div><p>Select, confirm</p></div>` +
+      `<p class="s-hold">Hold ${kbd(k.go)} and press a direction for the rest:</p>` +
+      `<div class="s-ways">` +
+      way("up", moves ? "move" : "attack", moves ? "Move" : "Attack", "or the next unit") +
+      way("left", "build", "Build, repair", "and all commands") +
+      `<i></i>` +
+      way("right", "end", "Ready", "or back a step") +
+      way("down", "map", "Whole map", "and back in") +
+      `</div>` +
       `<p class="s-rule">Both sides plan at the same time. Once both are ready, strikes land first, then whatever is left moves. After that you swap roles.</p>` +
-      `<footer><div class="s-load"><i></i></div><p class="s-go">Press ${kbd(k.ok)} when you are ready.</p><p class="s-in">${ic("check")}Ready. Waiting for ${FACTION[3 - p].s}.</p></footer></div>`;
+      `<footer><div class="s-load"><i></i></div><p class="s-go">Press ${kbd(k.go)} when you are ready.</p><p class="s-in">${ic("check")}Ready. Waiting for ${FACTION[3 - p].s}.</p></footer></div>`;
     mark(p);
   }
   function mark(p) {
@@ -326,35 +336,100 @@ const Split = (() => {
   }
 
   // ---------- Tastatur ----------
+  // now ist überall, wann die Taste unten oder oben war, nicht wann der Rechner dazu kam. Sonst würden aus zwei Tasten zugleich zwei
+  // Schritte und aus einem Antippen ein Halten, wenn es stockt, und wer hämmert, schlösse die Runde ab.
+  /** Wann war das? Stempelt ein Browser nach einer anderen Uhr, zählt, wann er es gemeldet hat. */
+  function stamp(e) {
+    const now = performance.now();
+    return Math.abs(now - e.timeStamp) < 6e4 ? e.timeStamp : now;
+  }
+  /** Hält den Cursor des Spielers p an. */
+  function halt(p) {
+    A[p].held.clear();
+    clearTimeout(A[p].t);
+  }
   function release() {
     for (const p of BOTH) {
-      A[p].held.clear();
-      clearTimeout(A[p].t);
+      halt(p);
+      if (A[p].grip) clearTimeout(A[p].grip.t);
+      A[p].grip = null;
     }
+  }
+  /** Läuft gerade eine Runde ab, für beide am Tisch oder für p auf seinem Platz? */
+  const plays = (p) => whole || T.st[p] == "watch";
+  /** Sagt dem Platz p, was seine Tasten bedeuten und wie lange der Druck her ist (age). Solange der Tisch die Runde vorführt, gelten
+      sie ihm. */
+  function tell(p, c, more, now) {
+    if (!whole) return post(p, { k: "do", c, ...more, age: now == null ? 0 : performance.now() - now });
+    if (Cinema.active) return void ((Cinema.opening || /^(go|right)$/.test(c)) && Cinema.skip()); // das Schlussbild beendet jede
+    if (Game.phase != "play") return;
+    if (c == "go") Game.skip(1);
+    if (c == "right") (Game.pause = false), Game.skip(2);
   }
   /** Schickt dem Platz p einen Schritt in die Richtung aller gehaltenen Tasten. d: die zuletzt gedrückte; fix: Sie gehört noch zum
-      vorigen Schritt, aus zwei geraden wird ein schräger. */
-  function go(p, d, fix) {
+      vorigen Schritt, aus zwei geraden wird ein schräger. on: Die Aktionstaste ist noch unten. */
+  function walk(p, d, fix, now) {
     const l = [...A[p].held.values()],
       sum = (i) => Math.sign(l.reduce((a, x) => a + x[i], 0));
-    post(p, { k: "do", c: "step", x: sum(0), y: sum(1), d, fix });
+    tell(p, "step", { x: sum(0), y: sum(1), d, fix, on: !!A[p].grip }, now);
   }
-  /** now: wann die Taste unten war, nicht wann der Rechner dazu kam. Sonst würden aus zwei Tasten zugleich zwei Schritte, wenn es stockt. */
+  /** Eine Richtung: Mit der Aktionstaste ist sie ein Befehl, sonst ein Schritt. */
   function press(p, code, c, now) {
+    const a = A[p],
+      g = a.grip;
+    // Wer schnell spielt, steuert nach einem Befehl schon weiter, ehe die Aktionstaste ganz oben ist. Dabei bleibt es, bis sie es war.
+    // Dieselbe Richtung noch einmal meint denselben Befehl noch einmal: So geht es reihum durch die Einheiten
+    if (g && g.at && c != g.c && now - g.at < SLIP) g.loose = true;
+    if (g && !g.loose) return void (g.due && order(p, c, now));
+    const fix = a.held.size > 0 && now - a.at < SAME;
+    a.held.set(code, DIR[c]);
+    a.at = now;
+    clearTimeout(a.t);
+    const on = () => {
+      walk(p, null);
+      a.t = setTimeout(on, HOLD[1]);
+    };
+    a.t = setTimeout(on, HOLD[0]);
+    walk(p, DIR[c], fix, now);
+  }
+  /** Aktionstaste und Richtung c: einer der vier Befehle. fix: Die Richtung kam zuerst und hat den Cursor schon bewegt. */
+  function order(p, c, now, fix) {
+    const g = A[p].grip;
+    clearTimeout(g.t);
+    g.at = now;
+    g.c = c;
+    halt(p);
+    if (DIR[c][0] && DIR[c][1]) return; // Schräg liegt keiner. Wer danebengreift, hat sie aber auch nicht angetippt
+    // Rechts schließt ab. Gleich nach einem Wechsel will das noch niemand
+    if (c != "right" || now - since > SURE) tell(p, c, { fix }, now);
+  }
+  /** Aktionstaste unten. Was sie bewirkt, entscheidet sich danach: Kommt eine Richtung dazu, ist es deren Befehl; lässt der Spieler
+      sie gleich wieder los, hat er sie angetippt; hält er sie, geht das Rad auf und bleibt offen, bis er gewählt hat. Während eine
+      Runde abläuft, zählt schon der Druck. */
+  function grab(p, code, now) {
     const a = A[p];
-    if (DIR[c]) {
-      const fix = a.held.size > 0 && now - a.at < SAME;
-      a.held.set(code, DIR[c]);
-      a.at = now;
-      clearTimeout(a.t);
-      const on = () => {
-        go(p, null);
-        a.t = setTimeout(on, HOLD[1]);
-      };
-      a.t = setTimeout(on, HOLD[0]);
-      return go(p, DIR[c], fix);
-    }
-    post(p, { k: "do", c });
+    if (a.grip) return;
+    const due = meant(p, now) || (whole && Cinema.active),
+      // c at: der letzte Befehl damit und wann er kam · loose: Richtungen steuern schon wieder · sent: was ohne Richtung schon galt
+      g = (a.grip = { code, due, t0: now, t: 0, c: "", at: 0, loose: false, sent: "" }),
+      [c] = [...a.held.keys()].map((k) => KEYS[p][k]),
+      early = a.held.size == 1 && now - a.at < LATE; // Wer beides zugleich drückt, trifft die Richtung manchmal einen Wimpernschlag früher
+    halt(p);
+    if (!due) return;
+    if (plays(p)) tell(p, (g.sent = "go"));
+    else if (early) order(p, c, now, true);
+    else g.t = setTimeout(() => tell(p, (g.sent = "wheel")), WAIT);
+  }
+  /** Aktionstaste oben. */
+  function free(p, now) {
+    const a = A[p],
+      g = a.grip,
+      tap = now - g.t0 < WAIT;
+    a.grip = null;
+    clearTimeout(g.t);
+    if (!g.due || g.at || g.sent == "go") return;
+    if (tap) tell(p, "go", { over: !!g.sent }); // Hat der Rechner gestockt, ging das Rad zu Unrecht auf
+    else if (!g.sent) tell(p, "wheel");
   }
   function key(e) {
     mod = e.ctrlKey || e.metaKey;
@@ -370,23 +445,19 @@ const Split = (() => {
     if (e.repeat) return;
     if (!p) return void (e.key == "Escape" && HEAR.menu());
     Snd.on();
-    if (!layout && !odd && !e.shiftKey && /^(Key.|Comma|Period)$/.test(e.code) && /^[^A-Z]$/u.test(e.key) && cap(e.code) != e.key.toUpperCase()) typed.set(e.code, e.key), names();
-    const c = KEYS[p][e.code],
-      due = meant(p, c);
-    if (!seated) return void (/^(ok|ready)$/.test(c) && sit(p));
-    if (!whole) return void (due && press(p, e.code, c, e.timeStamp));
-    if (Cinema.active) return void ((Cinema.opening || /^(ok|next|ready)$/.test(c)) && Cinema.skip()); // das Schlussbild beendet jede
-    if (Game.phase != "play" || !due) return;
-    if (c == "ok" || c == "next") Game.skip(1);
-    if (c == "ready") (Game.pause = false), Game.skip(2);
+    if (!layout && !odd && !e.shiftKey && /^Key.$/.test(e.code) && /^[^A-Z]$/u.test(e.key) && cap(e.code) != e.key.toUpperCase()) typed.set(e.code, e.key), names();
+    const c = KEYS[p][e.code];
+    if (!seated) return void (c == "go" && sit(p));
+    c == "go" ? grab(p, e.code, stamp(e)) : press(p, e.code, c, stamp(e));
   }
   function lift(e) {
     mod = e.ctrlKey || e.metaKey;
     if (e.key == "Meta") release(); // Solange ⌘ unten ist, meldet ein Mac kein Loslassen anderer Tasten
-    const p = BOTH.find((p) => A[p].held.has(e.code));
-    if (!p) return;
-    A[p].held.delete(e.code);
-    if (!A[p].held.size) clearTimeout(A[p].t);
+    for (const p of BOTH) {
+      const a = A[p];
+      if (a.grip && a.grip.code == e.code) free(p, stamp(e));
+      if (a.held.delete(e.code) && !a.held.size) clearTimeout(a.t);
+    }
   }
 
   /** Die Aufschriften der Tasten haben sich geklärt. */
@@ -431,8 +502,8 @@ const Split = (() => {
   }
   /** Zeile unten rechts, während der Tisch die Runde vorführt. */
   function legend() {
-    const two = (c) => BOTH.map((p) => kbd(keyOf(p, c))).join("");
-    return `<div class="h-legend slate"><span class="h-key">${two("ok")}<span>Next</span></span><span class="h-key">${two("ready")}<span>Skip the round</span></span><span class="h-key">${kbd("Esc")}<span>Menu</span></span></div>`;
+    const each = (f) => BOTH.map((p) => kbd(f(caps(p)))).join("");
+    return `<div class="h-legend slate"><span class="h-key">${each((k) => k.go)}<span>Next</span></span><span class="h-key">${each((k) => `${k.go} + ${k.right}`)}<span>Skip the round</span></span><span class="h-key">${kbd("Esc")}<span>Menu</span></span></div>`;
   }
   return {
     init,
@@ -442,6 +513,7 @@ const Split = (() => {
     KEYS,
     cap,
     caps,
+    kbd,
     /** Verdecken die Hälften den Tisch? */
     get covers() {
       return !!box && !whole;

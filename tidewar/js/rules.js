@@ -427,6 +427,24 @@ const Rules = (() => {
     return best;
   }
 
+  /** Lebenspunkte, die u am Ende der Runde dort zurückbekommt, wo sie steht. still: Sie hat weder gezogen noch gefeuert. */
+  function mend(S, u, still) {
+    const v = UN[u.k],
+      t = tile(S, u.c, u.r),
+      mine = (z) => !z.o || z.o == u.p,
+      by = (f) => S.U.some((e) => e !== u && e.p == u.p && e.in == null && f(UN[e.k]) && Hex.dist(e, u) == 1);
+    if (u.hp >= mhp(u) || swamped(S, u)) return 0;
+    let b = 0;
+    if (still && t.o == u.p) b = "HA".includes(t.t) ? 2 : "cFL".includes(t.t) ? 1 : 0;
+    if (
+      (v.land && by((d) => d.fix)) ||
+      (v.fly && (by((d) => d === UN.V) || (t.t == "O" && mine(t)) || (t.t == "A" && t.o == u.p))) ||
+      (v.sea &&
+        ((t.t == "P" && t.o == u.p) || S.G.some((z) => z.t == "O" && mine(z) && Hex.dist(u, z) == 1)))
+    )
+      b = 2;
+    return Math.min(b, mhp(u) - u.hp);
+  }
   return {
     mem,
     touch,
@@ -482,5 +500,6 @@ const Rules = (() => {
     yard,
     power,
     heart,
+    mend,
   };
 })();

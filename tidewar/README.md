@@ -4,6 +4,8 @@ Rundenbasiertes Hex-Strategiespiel im Browser (Land, Luft, See). Reines HTML, CS
 keine Abhängigkeiten, keine fremden Dateien. 3D-Modelle, Werkstoffe, Landschaft, Wolken, Explosionen, Musik, Geräusche und
 Porträts entstehen im Code.
 
+Tidewar is free and open source, released under the [MIT License](../LICENSE).
+
 ![Mission „Nineteen Days“: Saltgate vor dem Angriff, oben der Fahrplan des Meeres](../docs/bilder/karte.jpg)
 ![Kampfszene: Ein Panzer hat einen Spähwagen in Brand geschossen](../docs/bilder/kampf.jpg)
 
@@ -17,10 +19,10 @@ WebGL 2. Beides lässt sich unter *Settings → Picture* auch fest wählen; *Fra
 
 ## Das Spiel in fünf Sätzen
 Jede Runde plant eine Seite ihre **Züge**, die andere ihre **Angriffe**, gleichzeitig und verdeckt; danach tauschen die Rollen.
-Schaden ist nie Zufall: Was die Vorschau zeigt, passiert auch, solange der gegnerische Kommandeur nicht dazwischenfunkt. Das
-Meer hält sich an einen **Fahrplan**: Bei Ebbe wird die Bucht zur Straße und Schiffe sitzen fest, bei Flut verschwinden die
-Strände, und wer noch darauf steht, geht langsam unter. Kommandeure geben aus Kommandopunkten Befehle, die ein Gefecht drehen
-können. Gewonnen hat, wer das Hauptquartier nimmt oder als Letzter steht.
+Schaden ist nie Zufall: Was die Vorschau zeigt, passiert auch, solange der gegnerische Kommandeur nicht dazwischenfunkt. Fällt
+ein Ziel, halten alle übrigen Schützen das Feuer. Das Meer hält sich an einen **Fahrplan**: Bei Ebbe wird die Bucht zur Straße
+und Schiffe sitzen fest, bei Flut verschwinden die Strände, und wer noch darauf steht, geht langsam unter. Kommandeure geben
+aus Kommandopunkten Befehle, die ein Gefecht drehen können. Gewonnen hat, wer das Hauptquartier nimmt oder als Letzter steht.
 
 - **Kampagne**: acht Missionen mit eigener Geschichte, Vorspann, Entscheidungen und je drei Orden
 - **Gefecht** gegen vier Stufen der KI auf 18 Karten oder auf Zufallskarten (gleicher Code = gleiche Karte)
@@ -46,20 +48,19 @@ Maus, Finger, Tastatur und Gamepad. Alle Tasten stehen im Spiel unter *Manual �
 | `G` | Gefahrenbereich der Gegner |
 | `Strg Z` `Strg Y` | zurück, wiederholen |
 
-**Zu zweit** gilt nur die Tastatur. Was die Tasten gerade bewirken, steht in jeder Hälfte unten, alles Übrige im Befehlsmenü.
+**Zu zweit** gilt nur die Tastatur. Jeder hat vier Richtungen und eine Aktionstaste. Was sie gerade bewirkt, steht in jeder Hälfte
+unten; wer sie hält, sieht es rund um den Cursor.
 
-![Geteilter Bildschirm: Links wählt Meridian einen Weg für seinen Panzer, rechts zielt Cinder auf ein Jagdflugzeug](../docs/bilder/zu-zweit.jpg)
+![Geteilter Bildschirm: Links zeigt das Rad um den Cursor, was Leertaste und Richtung gerade bewirken, rechts zielt Cinder auf ein Jagdflugzeug](../docs/bilder/zu-zweit.jpg)
 
 | Spieler 1, links | Spieler 2, rechts | Wirkung |
 | --- | --- | --- |
 | `W` `A` `S` `D` | `↑` `←` `↓` `→` | Cursor bewegen, zwei zugleich: schräg |
 | `Leertaste` | `Enter` | auswählen, befehlen |
-| `Q` · `E` | `⌫` · `L` | zurück · nächste Einheit ohne Befehl |
-| `R` | `O` | Befehlsmenü |
-| `F` | `P` | fertig; noch einmal: doch nicht |
-| `1` `2` `3` | `8` `9` `0` | Befehle des Kommandeurs |
-| `X` · `Z` (deutsche Tastatur: `Y`) | `.` · `,` | bleibt stehen · zurücknehmen |
-| `C` · `V` | `J` · `K` | ganze Karte · Gefahrenbereich der Gegner |
+| `Leertaste` + `W` | `Enter` + `↑` | ziehen oder angreifen, mit dieser Einheit oder der nächsten ohne Befehl |
+| `Leertaste` + `A` | `Enter` + `←` | bauen, reparieren, entladen, zurücknehmen; gibt es da nichts: alle Befehle |
+| `Leertaste` + `D` | `Enter` + `→` | einen Schritt zurück; ist nichts gewählt: fertig |
+| `Leertaste` + `S` | `Enter` + `↓` | ganze Karte und zurück |
 
 Spieler 2 kann auch den Ziffernblock nehmen. Nach jeder Planung läuft die Runde groß für beide, im Nebel sieht sie jeder in seiner
 Hälfte (*Settings → Play → Two players watch a round*).

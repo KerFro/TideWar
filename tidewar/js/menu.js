@@ -1512,11 +1512,11 @@ const Menu = (() => {
       `</article>`
     );
   }
-  const kbd = (l) => l.map((k) => `<kbd>${esc(k)}</kbd>`).join("");
+  const kbd = (l) => l.map((k) => lib.split.kbd(k)).join("");
   /** Zu zweit: welche Hälfte des Schirms und der Tastatur Spieler p bekommt. */
   function hand(p) {
     const k = lib.split && lib.split.caps(p);
-    return k ? `<p class="m-hand-of"><span>${p == 1 ? "Left" : "Right"} half</span><span>${kbd([k.up, k.left, k.down, k.right])}</span><span>${kbd([k.ok])}</span><span>${kbd([k.ready])}</span></p>` : "";
+    return k ? `<p class="m-hand-of"><span>${p == 1 ? "Left" : "Right"} half</span><span>${kbd([k.up, k.left, k.down, k.right])}</span><span>${kbd([k.go])}</span></p>` : "";
   }
   /** Ohne Tastatur geht es zu zweit nur mit zwei Geräten. Ob eine da ist, verrät kein Browser; ein Touchschirm ohne Maus lässt es ahnen. */
   const bare = () =>
@@ -2087,6 +2087,11 @@ const Menu = (() => {
       top = Rules.stars({ x: 999 });
     const FINE = [
       [
+        "Several on one target",
+        "Strikes go off in the order you gave them. The moment a target is destroyed, everybody still waiting to shoot at it holds fire: no shot, no return fire, nothing lost. So put the guns nobody can answer first, and keep a unit in reserve in case an enemy order saves the target.",
+        "attack order overkill reserve combat fight queue sequence",
+      ],
+      [
         "Victory",
         `Conquest: take the enemy headquarters, or leave them with no units and no way to build any. Domination: the same, and every radar station you hold scores ${word(SIGNAL)} points each time both sides have moved; first to the target wins. If there is a round limit, whoever has more points or the stronger army when it runs out wins. A mission comes with objectives of its own.`,
         "win lose defeat goal",
@@ -2262,25 +2267,22 @@ const Menu = (() => {
   /** Zwei an einer Tastatur: wer welche Tasten hat. */
   function hands() {
     const [a, b] = lib.split ? [1, 2].map(lib.split.caps) : [],
-      row = (t, ...l) => `<tr data-find><th scope="row">${t}</th>${[a, b].map((k) => `<td>${kbd(l.map((c) => k[c]))}</td>`).join("")}</tr>`;
+      line = (t, f) => `<tr data-find><th scope="row">${t}</th><td>${f(a)}</td><td>${f(b)}</td></tr>`,
+      row = (t, ...l) => line(t, (k) => kbd(l.map((c) => k[c]))),
+      both = (t, s, c) => line(`${t}<small>${s}</small>`, (k) => `${kbd([k.go])}<i>+</i>${kbd([k[c]])}`);
     if (!a) return "";
     return (
       `<section class="m-fine" data-group id="m-two"><h2>Two players, one keyboard</h2>` +
       `<p>Each of you has half the screen, and both plan at the same time: one moves, the other attacks. When both are ready, the round is played. Then you swap roles.</p>` +
       `<div class="m-wide-table scroll" tabindex="-1"><table class="m-hands"><thead><tr><th scope="col"><span class="sr">What it does</span></th><th scope="col">Player 1, left</th><th scope="col">Player 2, right</th></tr></thead><tbody>` +
       row("Move the cursor", "up", "left", "down", "right") +
-      row("Select, give the order", "ok") +
-      row("Back", "back") +
-      row("Next unit without orders", "next") +
-      row("All commands", "menu") +
-      row("Ready. Again: not yet", "ready") +
-      row("Commander orders", "p1", "p2", "p3") +
-      row("Stay put, hold fire", "hold") +
-      row("Undo", "undo") +
-      row("Enemy threat range", "threat") +
-      row("Whole map, and back", "map") +
-      row("Closer, farther", "in", "out") +
-      `</tbody></table></div><p data-find>Two direction keys at once take the cursor along the diagonal. Player 2 can use the number pad instead. On it, ${kbd(["5"])} selects, ${kbd(["0"])} opens the commands, ${kbd(["+"])} finds the next unit and ${kbd(["−"])} means ready. ${kbd(["Esc"])} pauses for both.</p></section>`
+      row("Select, give the order", "go") +
+      both("Move or attack", "with this unit, or the next one without orders", "up") +
+      both("Build, repair, unload, withdraw", "or, with none of that at hand, all commands", "left") +
+      both("Ready", "or, with something selected, one step back", "right") +
+      both("Whole map", "and back in, wherever the cursor is", "down") +
+      `</tbody></table></div><p data-find>Hold ${kbd([a.go])} or ${kbd([b.go])}, and a wheel round the cursor shows what each direction does right now. It stays until you choose. Tap the key again to close it.</p>` +
+      `<p data-find>Two direction keys at once take the cursor along the diagonal. Player 2 can use the number pad instead: ${kbd(["0"])} and ${kbd(["5"])} do what ${kbd([b.go])} does. ${kbd(["Esc"])} pauses for both.</p></section>`
     );
   }
   const keysPage = () => {

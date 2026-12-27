@@ -71,9 +71,11 @@ const GUARD = `(() => {
   return 0;
 })()`;
 
-// ms: So lange zählen OK und „Next unit“ nach einem Wechsel nicht, und so lange muss eine Taste ruhen, auf der jemand schon vor dem
-// Wechsel gehämmert hat (CALM und REST in split.js)
+// ms: So lange zählt die Aktionstaste nach einem Wechsel nicht, und so lange muss sie ruhen, wenn jemand schon vor dem Wechsel darauf
+// gehämmert hat (CALM und REST in split.js)
 const SOON = 480;
+/** ms: So lange zählt → nicht, wenn es inzwischen etwas anderes heißt als beim letzten Mal (way in seat.js). */
+export const TWICE = 620;
 
 /** P: ein Spieler aus player.mjs. */
 export function split(P) {
@@ -88,43 +90,102 @@ export function split(P) {
         if (Date.now() - t0 > ms) throw new Error(`Timeout auf Platz ${p}: ${s}`);
       }
     },
-    /** Lage der Taste, mit der Spieler p den Befehl c gibt, etwa key(2, "ok") → "Enter". */
+    /** Lage der Taste c (up left down right go) des Spielers p, etwa key(2, "go") → "Enter". */
     key: (p, c) => P.eval(`Object.keys(Split.KEYS[${p}]).find((k) => Split.KEYS[${p}][k] == "${c}")`),
-    /** Spieler p gibt nacheinander Befehle: do(1, "next", "right", "ok"). */
+    /** Spieler p gibt nacheinander Befehle: do(1, "+up", "right", "go"). right ist ein Schritt, go die Aktionstaste angetippt, +up sie
+        mit einer Richtung dazu und hold so lange gehalten, bis das Rad aufgeht. */
     async do(p, ...l) {
+      const K = P.page,
+        go = await D.key(p, "go");
       for (const c of l) {
-        await P.page.key(await D.key(p, c));
+        const k = c == "hold" ? [go] : c[0] == "+" ? [go, await D.key(p, c.slice(1))] : [await D.key(p, c)],
+          down = k.map((x) => K.down(x));
+        if (c == "hold") await D.until(p, `!document.querySelector(".h-wheel").hidden`, 3000);
+        // Sonst geht alles ohne Warten hinaus: Stockt die Seite, würde aus einem Antippen ein Halten
+        await Promise.all([...down, ...k.reverse().map((x) => K.up(x))]);
         await sleep(90); // so lange braucht ein Mensch, und zwei Richtungen kurz hintereinander gälten als eine schräge
       }
+      await D.drawn(p);
+    },
+    /** Zeichnet auf dem Platz p, was an der Oberfläche fällig ist. Sonst läse ein Test auf einem vollen Rechner manchmal noch das Bild
+        von vor dem Befehl. */
+    drawn: (p) => D.seat(p, `typeof UI != "undefined" && Game.S && UI.frame(0), 0`),
+    /** Spielt Tasten mit genauen Abständen ab: [ms, "KeyW"] drückt, [ms, "-KeyW"] lässt los. Auf Hundertstel kommt es dabei an, und
+        ein voller Rechner hielte sie sonst nicht ein. Der Tisch misst am Zeitstempel, also geht alles in einem Zug. t0: Von diesem
+        Augenblick an zählen die ms, sonst von jetzt; so lässt sich auch spielen, dass etwas verspätet ankommt. */
+    play: (l, t0 = "performance.now()") =>
+      P.eval(`(() => {
+        const t0 = ${t0};
+        for (const [ms, k] of ${JSON.stringify(l)}) {
+          const e = new KeyboardEvent(k[0] == "-" ? "keyup" : "keydown", { code: k.replace("-", ""), key: "x", bubbles: true, cancelable: true });
+          Object.defineProperty(e, "timeStamp", { value: t0 + ms });
+          dispatchEvent(e);
+        }
+      })()`),
+    /** Spieler p meint die Aktionstaste mit der Richtung c, trifft die Richtung aber 20 ms zu früh. */
+    async early(p, c) {
+      const [k, go] = [await D.key(p, c), await D.key(p, "go")];
+      await D.play([[0, k], [20, go], [90, "-" + k], [110, "-" + go]]);
+      await sleep(90);
+    },
+    /** Was die Aktionstaste des Spielers p laut Fußleiste gerade bewirkt: { go, up, left, right, down }. */
+    ways: (p) => D.seat(p, `(UI.frame(0), Object.fromEntries([...document.querySelectorAll(".h-act [data-w]")].map((e) => [e.dataset.w, (e.querySelector("b") || e.lastChild).textContent])))`),
+    /** Spieler p geht zurück, bis nichts mehr gewählt und keine Tafel offen ist. */
+    async back(p) {
+      for (let i = 0; i < 6; i++) {
+        const [on, sure] = await D.seat(p, "[!!(Game.sel || UI.kit.open), UI.kit.sure > 0]");
+        if (!on && !sure) return;
+        await D.do(p, sure ? "+left" : "+right");
+      }
+      assert.fail(`Platz ${p}: Es bleibt etwas offen`);
+    },
+    /** Spieler p öffnet die Liste aller Befehle: Dazu ist nichts gewählt, und unter dem Cursor liegt ein leeres Feld. */
+    async menu(p) {
+      await D.back(p);
+      const h = await D.seat(p, `(() => {
+        const ends = Game.l.map((q) => String(q.t == "m" ? q.path.at(-1) : q.c != null ? [q.c, q.r] : "")), at = Game.hov,
+          free = (t) => !Rules.at(Game.S, t.c, t.r) && !Game.yard(t) && !ends.includes(t.c + "," + t.r);
+        return Game.phase == "plan" && Game.S.G.filter(free).sort((a, b) => Hex.dist(a, at) - Hex.dist(b, at)).map((t) => [t.c, t.r])[0];
+      })()`);
+      if (h) await D.go(p, ...h);
+      await D.do(p, "+left");
+      await D.until(p, `UI.kit.open == "cmd" && !!document.querySelector(".h-panel .h-cursor")`, 3000);
     },
     /** Schreibt ab jetzt auf beiden Plätzen mit, welche Befehle der Tisch schickt. got(p) liefert die seit dem letzten Mal; damit keiner
         noch unterwegs ist, schickt der Tisch eine Marke hinterher. */
     async hear() {
-      for (const p of [1, 2]) await D.seat(p, `window.GOT = []; addEventListener("message", ({ data: m }) => m.k == "do" && GOT.push(m)); 0`);
+      for (const p of [1, 2]) await D.seat(p, `window.GOT = []; addEventListener("message", ({ data: m }) => /^(do|mark)$/.test(m.k) && GOT.push(m)); 0`);
     },
     async got(p) {
-      await P.eval(`document.querySelectorAll("#split iframe")[${p - 1}].contentWindow.postMessage({ k: "do", c: "mark" }, "*"); 0`);
+      await P.eval(`document.querySelectorAll("#split iframe")[${p - 1}].contentWindow.postMessage({ k: "mark", c: "mark" }, "*"); 0`);
       await D.until(p, `GOT.at(-1)?.c == "mark"`, 5000);
+      await D.drawn(p);
       return D.seat(p, "GOT.splice(0).slice(0, -1)");
     },
-    /** Führt den Cursor des Spielers p mit den Richtungstasten auf das Feld (c, r). */
+    /** Führt den Cursor des Spielers p mit den Richtungstasten auf das Feld (c, r). Springt er von Ziel zu Ziel und war er hier schon
+        einmal, nimmt er eine andere Richtung, wie es jeder täte, der sieht, dass er im Kreis geht. */
     async go(p, c, r) {
+      const been = new Set();
       for (let i = 0; i < 40; i++) {
         const [x, y] = await D.seat(p, "[Game.hov.c, Game.hov.r]");
         if (x == c && y == r) return;
-        await D.do(p, y < r ? "down" : y > r ? "up" : x < c ? "right" : "left");
+        const v = y < r ? "down" : "up",
+          h = x < c ? "right" : "left",
+          [k = v] = [...(y == r ? [h] : x == c ? [v] : [v, h]), "left", "right", "up", "down"].filter((k) => !been.has([x, y, k].join()));
+        been.add([x, y, k].join());
+        await D.do(p, k);
       }
       assert.fail(`Platz ${p}: Der Cursor kommt nicht nach ${c},${r}`);
     },
     /** Spieler p schickt seine nächste Einheit ohne Befehl auf das nächste freie Feld in ihrer Reichweite. Liefert den Befehl. */
     async move(p) {
-      await D.do(p, "next");
+      await D.do(p, "+up");
       const [c, r] = await D.seat(p, `(() => {
         const { u, go } = Game.sel, W = Game.S.W, to = { c: u.c + 2, r: u.r };
         return [...go.keys()].map((i) => ({ c: i % W, r: (i / W) | 0 })).filter((h) => !Rules.at(Game.S, h.c, h.r)).sort((a, b) => Hex.dist(a, to) - Hex.dist(b, to)).map((h) => [h.c, h.r])[0];
       })()`);
       await D.go(p, c, r);
-      await D.do(p, "ok");
+      await D.do(p, "go");
       const q = await D.seat(p, "Game.l.at(-1)");
       assert.deepEqual([q?.t, q?.path?.at(-1)], ["m", [c, r]], `Platz ${p}: Zug auf ${c},${r}`);
       return q;
@@ -137,43 +198,141 @@ export function split(P) {
         const y = q(to).y - q(n).y;
         return Math.abs(y) > 4 ? (y > 0 ? "down" : "up") : q(to).x > q(n).x ? "right" : "left";
       })()`;
-      await D.until(p, `!!document.querySelector(".h-cursor")`, 3000);
+      await D.until(p, `${way} != "?"`, 3000).catch(() => {});
       for (let i = 0; i < 30; i++) {
         const c = await D.seat(p, way);
-        if (!c) return D.do(p, "ok");
+        if (!c) return D.do(p, "go");
         assert.notEqual(c, "?", `Platz ${p}: Der Knopf ${a} ist nicht da`);
         await D.do(p, c);
       }
       assert.fail(`Platz ${p}: Der Cursor kommt nicht zum Knopf ${a}`);
+    },
+    /** Was der Stab dem Spieler p für seine Runde rät, in einer Reihenfolge, in der es das Spiel annimmt. */
+    advice: (p) => D.seat(p, `(({ S, p }) => Plan.fix(S, p, AI.plan(S, p, 3, {}).filter((q) => q.t != "x")))(Game)`),
+    /** Spieler p gibt die Befehle l, wie es ein Mensch mit fünf Tasten täte: Mit ↑ geht er von Einheit zu Einheit, steuert dorthin, wohin
+        sie soll, und tippt. Was keinen Befehl hat, bleibt stehen. Tauschen zwei die Plätze, macht einer vorläufig Platz. Liefert, was
+        gefehlt hat oder zu viel war. */
+    async give(p, l) {
+      const at = (h) => D.go(p, ...h),
+        // Wählt die Einheit u dort, wo sie steht, auch wenn sie schon einen Befehl hat
+        grab = async (u) => {
+          await D.back(p);
+          await at(await D.seat(p, `(({ c, r }) => [c, r])(Rules.byId(Game.S, ${u}))`));
+          await D.do(p, "go");
+          assert.equal(await D.seat(p, "Game.sel && Game.sel.u && Game.sel.u.id"), u, `Platz ${p}: Einheit ${u} wählen`);
+        },
+        // Wohin ein Befehl führt; der Weg dorthin darf ein anderer sein
+        name = (q) => (q.t == "m" ? `m${q.u}>${q.on ?? q.path.at(-1)}` : q.t == "a" ? `a${q.u}>${q.e}` : q.t == "b" ? `b${q.c},${q.r}:${q.k}` : q.t == "u" ? `u${q.id}>${q.c},${q.r}` : `${q.t}${q.i}>${q.c},${q.r}`),
+        fresh = async () => {
+          await D.back(p);
+          await D.menu(p);
+        };
+      for (const q of l.filter((q) => q.t == "p")) {
+        await fresh();
+        await D.press(p, "panel:co");
+        await D.press(p, "power:" + q.i);
+        if (q.c != null) await at([q.c, q.r]), await D.do(p, "go");
+        // Sieht er dort niemanden, wird einmal nachgefragt
+        if (await D.seat(p, "Game.sel && Game.sel.pw != null")) await D.do(p, "go");
+      }
+      const todo = new Map(l.filter((q) => /^[ma]$/.test(q.t)).map((q) => [q.u, q])),
+        off = l.filter((q) => q.t == "u"),
+        later = [], // machen vorläufig Platz und bekommen ihren Befehl am Schluss
+        held = new Set();
+      let idle = 0; // wie oft hintereinander nichts ging, weil das Feld noch besetzt ist
+      await D.back(p);
+      for (let i = 0; i < 200; i++) {
+        await D.do(p, "+up");
+        const u = await D.seat(p, "Game.sel && Game.sel.u && Game.sel.u.id");
+        if (u == null) break; // Alle haben ihren Befehl
+        const q = todo.get(u);
+        if (q && q.t == "a") await at(await D.seat(p, `(({ c, r }) => [c, r])(Rules.byId(Game.S, ${q.e}))`));
+        else if (q && (await D.seat(p, `!!(${q.on != null} ? Game.sel.on : Game.sel.go).get(${q.path.at(-1)[1]} * Game.S.W + ${q.path.at(-1)[0]})`))) await at(q.path.at(-1));
+        else {
+          // Auf dem eigenen Feld heißt ↑ „nächste Einheit“; wer nichts tun soll, bleibt ausdrücklich stehen
+          if (!q && !off.some((x) => x.u == u) && !held.has(u) && /^(Stay put|Hold fire|Repair)$/.test((await D.ways(p)).left)) {
+            held.add(u);
+            await D.do(p, "+left");
+            idle = 0; // Auch das ist ein Befehl: Es ging etwas
+            continue;
+          }
+          if (idle++ <= (await D.seat(p, "Game.idle().length"))) continue;
+          // Einmal herum, und nichts geht mehr: Einer von denen, die tauschen wollen, fährt erst einmal irgendwohin
+          const ends = JSON.stringify([...todo.values()].map((q) => String(q.path?.at(-1))));
+          for (const x of [...todo.values()].filter((q) => q.t == "m" && q.on == null)) {
+            await grab(x.u);
+            const h = await D.seat(p, `[...Game.sel.go.keys()].map((i) => [i % Game.S.W, (i / Game.S.W) | 0]).find(([c, r]) => !Game.unitAt(c, r) && !${ends}.includes(c + "," + r))`);
+            if (!h) continue;
+            await at(h);
+            await D.do(p, "go");
+            todo.delete(x.u);
+            later.push(x);
+            idle = 0;
+            break;
+          }
+          if (idle) break;
+          continue;
+        }
+        const w = await D.ways(p);
+        assert.match(w.go, q.t == "a" ? /^Attack$/ : q.on != null ? /^Board$/ : /^Go there$/, `Platz ${p}: ${name(q)}`);
+        await D.do(p, i % 2 ? "go" : "+up");
+        idle = 0;
+        todo.delete(u);
+      }
+      for (const q of later) {
+        await grab(q.u);
+        await at(q.path.at(-1));
+        await D.do(p, "go");
+      }
+      for (const q of off) {
+        // Erst den Transporter wählen: Fährt er von einem Flugplatz ab, böte ← sonst an, dort zu bauen
+        await grab(q.u);
+        await D.do(p, "+left");
+        await D.press(p, "unload:" + q.id);
+        await at([q.c, q.r]);
+        await D.do(p, "go");
+      }
+      for (const q of l.filter((q) => q.t == "b")) {
+        await fresh();
+        await D.press(p, `seat:yard:${q.c},${q.r}`);
+        await D.press(p, "build:" + q.k);
+      }
+      await D.back(p);
+      const has = new Set((await D.seat(p, "Game.l")).map(name)),
+        want = new Set(l.map(name));
+      return { fehlt: [...want].filter((x) => !has.has(x)), extra: [...has].filter((x) => !want.has(x)), n: want.size };
     },
     /** Wartet, bis beide Plätze die Partie angenommen haben und ihr erstes Bild steht. */
     loaded: () => P.until(`Split.table && Split.table.up[1] && Split.table.up[2] && document.querySelectorAll("#split .s-here").length == 2`, 40000),
     /** Beide nehmen Platz und kürzen den Auftakt ab; danach planen beide, und jeder Cursor hat seinen ersten Platz gefunden. */
     async sit() {
       await D.loaded();
-      await D.do(1, "ok");
-      await D.do(2, "ok");
+      await D.do(1, "go");
+      await D.do(2, "go");
       await P.until(`Split.state == "halves"`, 5000);
       const t0 = Date.now();
       for (const p of [1, 2]) await D.until(p, `Cinema.opening && Cinema.skip(), Game.phase == "plan" && !Cinema.active && !!Game.hov && !View.cam.busy`);
       await sleep(Math.max(0, t0 + SOON - Date.now()));
     },
+    rush: false, // true: Zu Rundenbeginn nicht abwarten, bis die Kamera ruht
     /** Beide planen die Runde rd (0: irgendeine), und die Hälften liegen wieder über dem Tisch. */
     async plan(rd = 0) {
       await P.until(`Game.phase == "over" || (Game.phase == "split" && Split.state == "halves" && (!${rd} || Game.S.rd == ${rd}))`, 60000);
       if ((await P.eval("Game.phase")) == "over") return false;
       for (const p of [1, 2]) await D.until(p, `Game.phase == "plan" && Game.S.rd == ${await P.eval("Game.S.rd")}`);
       await sleep(SOON);
+      if (!D.rush) for (const p of [1, 2]) await D.until(p, "!View.cam.busy", 5000);
       return true;
     },
-    /** Spieler p drückt auf „Ready“, so oft es braucht: Kurz nach einem Wechsel zählt es nicht, und ohne Befehle wird nachgefragt. */
+    /** Spieler p drückt die Aktionstaste mit →, bis er fertig ist: Vielleicht geht es damit erst zurück, kurz nach einem Wechsel zählt es
+        nicht, und ohne Befehle wird nachgefragt. */
     async ready(p) {
       const rd = await P.eval("Game.S.rd"),
         done = `Split.table.st[${p}] == "ready" || Game.phase != "split" || Game.S.rd != ${rd}`;
       for (let i = 0; i < 8; i++) {
         if (await P.eval(done)) return;
-        await D.do(p, "ready");
-        for (const t0 = Date.now(); Date.now() - t0 < SOON; await sleep(30)) if (await P.eval(done)) return;
+        await D.do(p, "+right");
+        for (const t0 = Date.now(); Date.now() - t0 < TWICE; await sleep(30)) if (await P.eval(done)) return;
       }
       assert.fail(`Spieler ${p} wird nicht fertig`);
     },

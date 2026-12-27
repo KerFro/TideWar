@@ -3282,7 +3282,7 @@ const Classic = (() => {
     G.lineCap = "round";
     for (const l of mk.lines) {
       if (l.kind != "attack") continue;
-      const a = l.sel || l.hint ? 1 : 0.78;
+      const a = l.sel || l.hint ? 1 : l.spare ? 0.36 : 0.78; // blass: nur Reserve
       G.globalAlpha = a * 0.5;
       G.strokeStyle = "#0a1822";
       G.lineWidth = max(0.13, 4.4 / q);
@@ -4745,7 +4745,7 @@ const Classic = (() => {
         return wait(300);
       }
       if (!f) return;
-      Tags.pop(over(f), { range: "OUT OF RANGE", stun: "STUNNED", aground: "AGROUND", unload: "NO ROOM", way: "NO WAY" }[e.why] || "NO EFFECT", "info", { ms: 1.4 });
+      Tags.pop(over(f), { down: "TARGET DOWN", range: "OUT OF RANGE", stun: "STUNNED", aground: "AGROUND", unload: "NO ROOM", way: "NO WAY" }[e.why] || "NO EFFECT", "info", { ms: 1.4 });
       return wait(300);
     },
     contact(e) {

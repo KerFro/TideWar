@@ -73,7 +73,13 @@ async function player(srv, [query, w, h, mobile], seed) {
       async (st) => {
         if (st.phase == "play") return P.eval("Game.skip(2); 0");
         if (st.two == "halves" && !st.page) await seats(`Game.phase == "play" && Game.skip(2); Game.planning() && Game.advise(1); 0`);
-        if (st.two && !st.page) for (const c of st.two == "join" ? ["Space", "Enter"] : ["KeyF", "KeyP"]) await P.key(c);
+        // Platz nehmen, sonst abschließen: Aktionstaste mit → bei beiden
+        if (st.two && !st.page)
+          for (const [go, right] of [["Space", "KeyD"], ["Enter", "ArrowRight"]]) {
+            await P.down(go);
+            if (st.two != "join") await P.key(right);
+            await P.up(go);
+          }
         if (st.phase == "plan" && !st.page && !st.modal) return P.eval("Game.advise(1); Game.end(); 0");
       },
     ],
@@ -110,9 +116,10 @@ async function player(srv, [query, w, h, mobile], seed) {
       },
     ],
   ];
-  /** Zwei vor einem Bildschirm: Bis zu vier Tasten sind zugleich unten, kurz angetippt oder gehalten. */
+  /** Zwei vor einem Bildschirm: Bis zu vier Tasten sind zugleich unten, kurz angetippt oder gehalten, oft eine Aktionstaste dabei. */
   const hammer = async () => {
     const l = Array.from({ length: 1 + int(4) }, () => pick(two));
+    if (rnd() < 0.4) l.unshift(pick(["Space", "Enter"]));
     for (const c of l) await P.down(c);
     await sleep(rnd() < 0.2 ? 500 : rnd() * 120);
     for (const c of l) await P.up(c);

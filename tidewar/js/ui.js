@@ -134,6 +134,7 @@ const UI = (() => {
     <div class="h-ui h-hint sheet" data-n="hint" role="note" hidden></div>
     <div class="h-say" data-n="say" role="dialog" aria-label="Message" hidden></div>
     <div class="h-ask" data-n="ask" role="dialog" aria-modal="true" aria-label="Decision" hidden></div>
+    <div class="h-wheel" data-n="wheel" aria-hidden="true" hidden></div>
     <div class="h-ui h-tip" data-n="tip" role="tooltip" hidden></div>
     <div class="sr" data-n="live" aria-live="polite"></div>`;
 
@@ -493,7 +494,7 @@ const UI = (() => {
             return bt(
               "power:" + i,
               `h-power h-p-${st}`,
-              `<span class="h-cost"><b class="num">${w.c}</b>${st == "plan" ? ic("check") : w.role != "*" ? ic(SIGN[w.role]) : ""}</span><span>${esc(w.n)}</span>${seat ? Seat.key("p" + (i + 1)) : ""}`,
+              `<span class="h-cost"><b class="num">${w.c}</b>${st == "plan" ? ic("check") : w.role != "*" ? ic(SIGN[w.role]) : ""}</span><span>${esc(w.n)}</span>`,
               `data-tip="${esc([w.n, w.d, why].filter(Boolean).join("|"))}" aria-pressed="${st == "plan"}" aria-disabled="${st != "plan" && st != "ready" && st != "aim"}" aria-label="${esc(`${w.n}, ${w.c} CP. ${w.d} ${why}`)}"`,
             );
           })
@@ -504,6 +505,7 @@ const UI = (() => {
 
   // ---------- Warnungen am Pegel ----------
   let groups = [],
+    found = null, // die Warnung, zu der es zuletzt ging
     turn = {}; // Gruppe -> zuletzt angesprungene Einheit
   function alerts() {
     const G = new Map();
@@ -629,7 +631,7 @@ const UI = (() => {
     if (q.t == "a") {
       const d = Rules.byId(S, q.e),
         f = Game.fore(u, d);
-      return `Attacks ${tag(d)}${f ? ` for <b class="num">${f.n}</b>` : ""}`;
+      return f && f.idle ? `In reserve against ${tag(d)}` : `Attacks ${tag(d)}${f ? ` for <b class="num">${f.n}</b>` : ""}`;
     }
     if (q.t == "u") return `Goes ashore: ${tag(Rules.byId(S, q.id))}`;
     if (q.t == "b") return `Builds ${tag({ k: q.k, p: Game.p })} for <b class="num">${num(Rules.price(S, Game.p, q.k))}</b>`;
@@ -705,10 +707,11 @@ const UI = (() => {
             set = q && q.e === d.id;
           return bt(
             `hit:${a.id}`,
-            `h-row h-hit${set ? " h-set" : q ? " h-busy" : ""}`,
+            `h-row h-hit${set ? " h-set" : q ? " h-busy" : ""}${f.idle ? " h-idle" : ""}`,
             `${pic(a.k, a.p, 40)}<span>${esc(called(a))}<span class="dim num"> ${a.hp}/${Rules.mhp(a)}</span></span>` +
-              `<b class="num">−${f.n}</b><span class="num h-back2">${f.q ? "−" + f.q : "0"}</span>${set ? ic("check") : ic("attack")}`,
-            `aria-pressed="${!!set}" aria-label="${esc(`${called(a)}: deals ${f.n}, takes ${f.q}`)}"`,
+              (f.idle ? `<span class="h-back2 h-res">reserve</span>` : `<b class="num">−${f.n}</b><span class="num h-back2">${f.q ? "−" + f.q : "0"}</span>`) +
+              (set ? ic("check") : ic("attack")),
+            `aria-pressed="${!!set}" aria-label="${esc(`${called(a)}: ${f.idle ? "in reserve" : `deals ${f.n}, takes ${f.q}`}`)}"`,
           );
         })
         .join("") +
@@ -856,13 +859,15 @@ const UI = (() => {
     dosK = k;
   }
   let veil = null; // { s: Auswahl, n } Es ist noch zu prüfen, ob ihre Karte Ziele verdeckt
+  /** Zeigt eine Hälfte die ganze Karte, bleibt die stehen: Zu sehen ist schon alles, und die Tafeln treten beiseite (.h-bare). */
+  const whole = () => seat && Input.far;
   /** Rückt die Karte so weit, dass kein Zielfeld unter der Tafel der Einheit liegt; die Einheit selbst bleibt im Bild. */
   function uncover() {
     if (View.cam.busy) return;
     const { s, n } = veil,
       S = Game.S;
     veil = null;
-    if (Game.sel !== s || E.dos.hidden || !Game.planning()) return;
+    if (Game.sel !== s || E.dos.hidden || !Game.planning() || whole()) return;
     const b = E.dos.getBoundingClientRect(),
       up = lay == "tall", // Blatt unten: nach oben, sonst nach links
       me = View.project(s.c, s.r),
@@ -954,9 +959,9 @@ const UI = (() => {
       line(d, f.had, md, min(f.n, f.had), d.hp - f.had, f.n, 1) +
         line(a, f.ha, ma, min(f.q, f.ha), 0, f.q) +
         `<div class="h-ffoot"><span>${
-          f.fl ? `<span class="h-pips">${"<i></i>".repeat(f.fl)}${"<i class=h-off></i>".repeat(HIT.flankMax - f.fl)}</span>Flanked +${round(f.fl * HIT.flank * 100)}%` : f.q ? "No flank" : "No return fire"
+          f.idle ? "In reserve" : f.fl ? `<span class="h-pips">${"<i></i>".repeat(f.fl)}${"<i class=h-off></i>".repeat(HIT.flankMax - f.fl)}</span>Flanked +${round(f.fl * HIT.flank * 100)}%` : f.q ? "No flank" : "No return fire"
         }</span>${f.rest <= 0 && f.had > 0 ? `<span class="h-stamp">Destroyed</span>` : ""}</div>` +
-        (f.had <= 0 ? `<p>Your other orders destroy it already.</p>` : "") +
+        (f.had <= 0 ? `<p>${f.idle ? "It is gone before this one’s turn. The unit fires only if that fails." : "Your other orders destroy it already."}</p>` : "") +
         (f.self <= 0 ? `<p class="h-dn">Your unit is lost.</p>` : "") +
         (aim ? `<div class="h-fgo">${dock ? bt("close", "bt", "Back") : ""}${bt("fire", "bt main h-fire", `${ic("attack")}Attack`)}</div>` : ""),
     );
@@ -981,8 +986,8 @@ const UI = (() => {
       return;
     }
     pin.h = E.fore.offsetHeight; // Zeilen und Knopf wechseln mit der Lage
-    // In einer halben Bildbreite reichte sie sonst bis über das Blatt der eigenen Einheit und die Warnungen in der Mitte
-    pin.wall = seat && !E.dos.hidden ? [E.dos.offsetLeft, E.dos.offsetTop + E.dos.offsetHeight] : [W * U, 0];
+    // Am rechten Rand reichte sie sonst bis über das Blatt der eigenen Einheit, in einer halben Bildbreite auch über die Warnungen
+    pin.wall = (seat || lay == "wide") && !E.dos.hidden ? [E.dos.offsetLeft, E.dos.offsetTop + E.dos.offsetHeight] : [W * U, 0];
     const l = seat ? [...E.alerts.children].map((e) => e.getBoundingClientRect()) : [];
     pin.sign = l.length ? [min(...l.map((b) => b.left)), max(...l.map((b) => b.right)), max(...l.map((b) => b.bottom))] : null;
     place();
@@ -1292,7 +1297,7 @@ const UI = (() => {
       mine: () => "opens a crate. It was a mine",
     },
     WHY = { flood: "the water", wave: "the wave", strike: "the strike", mine: "a mine" },
-    FIZZ = { range: "target out of reach", stun: "blacked out", aground: "aground", unload: "no room to unload", way: "no way through" },
+    FIZZ = { down: "fire held, the target is already gone", range: "target out of reach", stun: "blacked out", aground: "aground", unload: "no room to unload", way: "no way through" },
     NOYARD = { yard: "the yard was blocked", fund: "the money was gone", lost: "the yard was lost" },
     COME = {
       rise: (u) => `${tag(u)} takes up arms`,
@@ -1455,7 +1460,7 @@ const UI = (() => {
               return bt(
                 "power:" + i,
                 `h-full h-power h-p-${st}`,
-                `<b class="num">${w.c}</b><span><b>${esc(w.n)}</b><span>${esc(w.d)}</span>${bad ? `<span class="h-harm">${bad}</span>` : ""}${why ? `<span class="dim">${why}</span>` : ""}</span>${st == "plan" ? ic("check") : w.role != "*" ? ic(SIGN[w.role]) : ""}${seat ? Seat.key("p" + (i + 1)) : ""}`,
+                `<b class="num">${w.c}</b><span><b>${esc(w.n)}</b><span>${esc(w.d)}</span>${bad ? `<span class="h-harm">${bad}</span>` : ""}${why ? `<span class="dim">${why}</span>` : ""}</span>${st == "plan" ? ic("check") : w.role != "*" ? ic(SIGN[w.role]) : ""}`,
                 `aria-pressed="${st == "plan"}"`,
               );
             })
@@ -1971,11 +1976,11 @@ const UI = (() => {
       if (!l) return;
       const k = l[0].k,
         n = (turn[k] = ((turn[k] ?? -1) + 1) % l.length),
-        a = l[n],
-        [c, r] = a.u ? [a.u.c, a.u.r] : [a.c, a.r];
+        { u, v, c, r } = (found = l[n]);
       seek(c, r);
       snd("select");
-      a.u ? Game.pickUnit(a.u) : Game.select({ tile: Rules.tile(Game.S, c, r), c, r });
+      // Wer erst noch an Land geht, steckt im Transporter: An dessen Tafel lässt es sich ändern
+      u ? Game.pickUnit(v || u) : Game.select({ tile: Rules.tile(Game.S, c, r), c, r });
     },
     askagain: () => ask && decide(ask.a),
     pause: () => ((Game.pause = !Game.pause), snd("tick"), need("act")),
@@ -1998,6 +2003,7 @@ const UI = (() => {
   };
   /** Holt ein Feld ins Bild, wenn es nicht schon bequem zu sehen ist. */
   function seek(c, r) {
+    if (whole()) return;
     const p = View.project(c, r),
       b = lay == "tall" ? 260 : 150,
       s = lay == "tall" ? 30 : 320;
@@ -2393,6 +2399,10 @@ const UI = (() => {
       get open() {
         return open;
       },
+      /** Bildpunkte je Einheit der Oberfläche. */
+      get u() {
+        return U;
+      },
       get sure() {
         return sure;
       },
@@ -2408,6 +2418,10 @@ const UI = (() => {
           p = View.project(pin.by.c, pin.by.r),
           m = 14 * U;
         return p && p[0] > b.left - m && p[0] < b.right + m && p[1] > b.top - m && p[1] < b.bottom + m && p[1] + pin.miss < H * U * 0.7 ? ceil(pin.miss * 1.35) + 6 : 0; // hinten im Bild rückt die Karte weniger weit
+      },
+      /** Die Warnung, zu der es zuletzt ging, siehe Game.alerts. */
+      get alert() {
+        return found;
       },
       /** Warnungen der Runde als [Aktion, Symbol, Text], siehe alerts(). */
       get alerts() {

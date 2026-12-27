@@ -36,7 +36,7 @@ const Input = (() => {
     vy = 0,
     hold = 0, // Zeitgeber für langes Drücken
     pinch = null, // Geste der beiden Finger, die am längsten liegen
-    wide = null, // Kamerastand vor der Übersicht (V)
+    wide = null, // Übersicht (V): { was: Kamerastand davor, at: ihrer, hov: Feld unter dem Cursor }
     volume = 0.7;
   const P = new Map(), // gedrückte Zeiger
     down = new Set(); // gehaltene Tasten
@@ -285,6 +285,7 @@ const Input = (() => {
     hot = null;
     Game.hover(c, r);
     if (!quiet) say("hover");
+    if (Seat.on && far()) return; // In der Übersicht ist alles zu sehen
     const p = View.project(c, r),
       a = cv.clientWidth,
       b = cv.clientHeight;
@@ -395,6 +396,7 @@ const Input = (() => {
       case "h":
       case "home":
         take();
+        vx = vy = 0;
         return void View.cam.home(Game.p || 1);
       case "v":
         return overview();
@@ -412,13 +414,34 @@ const Input = (() => {
         return void Menu.open("manual");
     }
   }
-  /** Ganze Karte, und zurück. Zurück geht es nur, solange niemand die Übersicht selbst verschoben hat. */
+  /** Zeigt die Karte gerade die Übersicht, unverschoben? */
+  const far = () => !!wide && JSON.stringify(View.cam.state()) == wide.at;
+  /** Fährt zur Übersicht. w: wohin es von dort zurückgeht, { was, hov }. */
+  function widen(w, ms) {
+    View.cam.all(ms);
+    wide = { ...w, at: JSON.stringify(View.cam.state()) };
+  }
+  /** Wie nah eine Kamera ist: in 2D ihr Maßstab, in 3D ihr Abstand. */
+  const size = (s) => s.k ?? s.d;
+  /** Ganze Karte, und zurück. Hat jemand die Übersicht selbst verschoben, zeigt sie erst wieder alles. */
   function overview() {
     const was = View.cam.state(),
-      same = wide && JSON.stringify(was) == wide.at;
-    if (same) View.cam.restore(wide.was, 600);
-    else View.cam.all(600);
-    wide = same ? null : { was, at: JSON.stringify(View.cam.state()) };
+      { c, r } = Game.hov || {},
+      hov = `${c},${r}`;
+    vx = vy = 0; // Der Schwung vom Schieben gehörte noch zum alten Blick
+    if (far()) {
+      // Am geteilten Bildschirm führt der Cursor: Wer ihn in der Übersicht versetzt hat, kommt dort wieder herunter
+      const [x, z] = Seat.on && c != null && hov != wide.hov ? Hex.pos(c, r) : [wide.was.x, wide.was.z];
+      View.cam.restore({ ...wide.was, x, z }, 600);
+      wide = null;
+      // Nur geschoben und nicht näher geholt: Zurück geht es weiter dorthin, wo man vor der Übersicht war
+    } else widen(wide && size(was) == size(JSON.parse(wide.at)) ? wide : { was, hov }, 600);
+  }
+  /** Das Bild bekommt eine andere Größe, und f stellt es um. Wer gerade die ganze Karte sieht, sieht sie danach wieder ganz. */
+  function sized(f) {
+    const w = far() && wide;
+    f();
+    if (w) widen(w, 0);
   }
   function music() {
     const v = Save.get("music");
@@ -583,5 +606,25 @@ const Input = (() => {
     Game.on("start quit", () => (wide = null));
     Game.on("phase", () => (moved = true));
   }
-  return { KEYS, init, bind, frame, poll, back, act, step, point, overview };
+  return {
+    KEYS,
+    init,
+    bind,
+    frame,
+    poll,
+    back,
+    act,
+    step,
+    point,
+    overview,
+    sized,
+    widen,
+    get far() {
+      return far();
+    },
+    /** Zum Merken, solange die Übersicht zu sehen ist: Damit stellt widen() sie wieder her. */
+    get wide() {
+      return far() ? wide : null;
+    },
+  };
 })();

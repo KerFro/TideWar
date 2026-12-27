@@ -73,6 +73,19 @@ function mends() {
     "aircraft in the open": run([["H", 1, 5, 4]]),
   };
 }
+/** Drei Panzer auf ein Ziel, das schon der erste Treffer zerstört, für das Handbuch: Wer schießt, und wem geschieht etwas? */
+function queue() {
+  const { UN, Maps, Sim, Rules } = core();
+  return [[2, 3, 4], [4, 2, 3]].map((order) => {
+    const S = Sim.create(Maps.parse({ n: "Test", rows: Array(7).fill(".".repeat(20)), flats: false }), { wx: 0, drops: 0, tide: 0 });
+    S.U = [["K", 2, 9, 3], ["K", 1, 8, 3], ["K", 1, 10, 3], ["K", 1, 9, 2], ["T", 2, 19, 0]].map(([k, p, c, r], i) => ({ id: i + 1, k, p, c, r, hp: i ? UN[k].hp : 1, x: 0, dig: 0, f: 0 }));
+    S.nid = 6;
+    S.mp = 2;
+    Rules.touch(S);
+    const ev = Sim.step(S, { 1: order.map((u) => ({ t: "a", u, e: 1 })), 2: [] });
+    return { shot: ev.filter((e) => e.e == "fight").map((e) => e.a), hp: order.slice(1).map((u) => Rules.byId(S, u).hp / UN.K.hp), dead: !Rules.byId(S, 1) };
+  });
+}
 /** Übersetzen nach den Regeln, für das Handbuch: Was passt wo hinein, und wie läuft eine Runde mit Transporter ab? */
 function ferry() {
   const { UN, Maps, Sim, Rules, Plan } = core(),
@@ -174,6 +187,15 @@ const KIT = `window.Kit = {
       if (b.width && !side && (b.left < -1 || b.right > innerWidth + 1)) bad.push(e.className + " " + e.textContent.trim().slice(0, 30));
       const s = getComputedStyle(e);
       if (s.overflowX == "visible" && e.children.length == 0 && e.scrollWidth > e.clientWidth + 2 && s.display != "inline") bad.push("läuft über: " + e.textContent.trim().slice(0, 30));
+    }
+    return bad;
+  },
+  /** Tasten ohne Aufschrift und Texte, in denen statt eines Werts „undefined“ steht. */
+  hollow() {
+    const gap = /undefined|NaN|\\[object|\\bnull\\b/, bad = [];
+    for (const e of Kit.root().querySelectorAll("*")) {
+      if (e.tagName == "KBD" && !e.textContent.trim()) bad.push("leere Taste: " + e.closest("p, tr, div").textContent.trim().slice(0, 40));
+      for (const t of [...[...e.childNodes].filter((n) => n.nodeType == 3).map((n) => n.data), e.getAttribute("aria-label"), e.dataset.tip]) if (gap.test(t || "")) bad.push("ohne Wert: " + t.trim().slice(0, 40));
     }
     return bad;
   },
@@ -423,7 +445,7 @@ describe("Menüs", { concurrency: 2 }, () => {
           for (const p of PAGES) {
             await show(p);
             const where = `${p} ${w}×${h}: `,
-              l = [...(await contrast(P)).map((x) => "Kontrast " + x), ...(await P.eval(`Kit.spill()`)), ...(await P.eval(`Kit.reach(${!!m})`))];
+              l = [...(await contrast(P)).map((x) => "Kontrast " + x), ...(await P.eval(`Kit.spill()`)), ...(await P.eval(`Kit.reach(${!!m})`)), ...(await P.eval("Kit.hollow()"))];
             bad.push(...l.map((x) => where + x));
           }
         }
@@ -937,7 +959,10 @@ describe("Menüs", { concurrency: 2 }, () => {
           return [T, { foot: Rules.digMax(S, I1), tank: Rules.digMax(S, T1), hover: Rules.digMax(S, { ...T1, k: Object.keys(UN).find((k) => UN[k].mc == "hover") }), star: [4, 5, 24, 25].map((x) => Rules.stars({ x })) }];
         })()`);
         const W = "no one two three four five".split(" ");
-        assert.deepEqual(Object.keys(T), ["Victory", "Healing and repairs", "Digging in", "Experience", "Transports", "Zones of control", "What both sides know", "Rescue"]);
+        assert.deepEqual(Object.keys(T), ["Several on one target", "Victory", "Healing and repairs", "Digging in", "Experience", "Transports", "Zones of control", "What both sides know", "Rescue"]);
+        // Wer an der Reihe ist, sagt die Reihenfolge der Befehle, und nach dem Ende des Ziels geschieht niemandem mehr etwas
+        assert.deepEqual(queue(), [{ shot: [2], hp: [1, 1], dead: true }, { shot: [4], hp: [1, 1], dead: true }]);
+        assert.match(T["Several on one target"], /in the order you gave them\. The moment a target is destroyed, .* holds fire: no shot, no return fire, nothing lost\./);
         assert.match(T["Digging in"], new RegExp(`up to ${W[R.foot]} on foot and ${W[R.tank]} on wheels`));
         assert.equal(R.hover, 0, "Luftkissen gräbt sich nicht ein");
         assert.deepEqual(R.star, [0, 1, 4, 5], "ein Stern je fünf Punkte, höchstens fünf");
@@ -976,6 +1001,7 @@ describe("Menüs", { concurrency: 2 }, () => {
         const find = (w) =>
           P.eval(`(() => { const f = document.getElementById("m-find"); f.value = ${JSON.stringify(w)}; f.dispatchEvent(new Event("input", { bubbles: true })); return [...document.querySelectorAll("${LIVE}.m-fine dt")].filter((e) => e.offsetParent).map((e) => e.textContent) })()`);
         for (const [n, l] of [
+          ["Several on one target", "overkill reserve order destroyed fight"],
           ["Victory", "conquest domination win wins victory lose limit goal"],
           ["Healing and repairs", "heal healing repair repairs mend engineer recover"],
           ["Digging in", "dig digs"],

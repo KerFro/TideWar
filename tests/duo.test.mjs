@@ -292,17 +292,72 @@ test("Wer langsamer zusieht, hält die nächste Runde auf: Beide beginnen zuglei
   X.quit();
 });
 
-test("Auf jeder Tastatur steht zu jedem Befehl, was wirklich auf der Taste steht, auch wenn der Browser sie nicht verrät", () => {
+test("Mit den vier Richtungen kommt der Cursor von jedem Ziel zu jedem anderen, und das zügig", () => {
+  const src = readFileSync(new URL("../tidewar/js/seat.js", import.meta.url), "utf8"),
+    a = src.indexOf("  function hop("),
+    hop = new Function("hypot", "abs", src.slice(a, src.indexOf("\n  }\n", a) + 5) + "return hop")(Math.hypot, Math.abs),
+    DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]],
+    ALL = [...DIRS, [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  assert.ok(a > 0);
+  const { Hex } = core();
+  let seed = 11,
+    lost = 0,
+    sum = 0,
+    n = 0;
+  const rnd = (k) => ((seed = (seed * 16807) % 2147483647) / 2147483647) * k | 0,
+    /** Schritte von s zu jedem erreichbaren Ziel. */
+    ways = (l, s, dirs) => {
+      const m = new Map([[s, 0]]);
+      for (const x of m.keys()) for (const [dx, dy] of dirs) ((t) => t && !m.has(t) && m.set(t, m.get(x) + 1))(hop(l, x, dx, dy, true));
+      return m;
+    };
+  for (let i = 0; i < 12000; i++) {
+    // Zwei bis zehn Ziele rund um einen Schützen, bis sieben Felder weit
+    const R = 1 + rnd(7),
+      ring = [];
+    for (let c = 0; c < 15; c++) for (let r = 0; r < 15; r++) if (Hex.dist({ c, r }, { c: 7, r: 7 }) && Hex.dist({ c, r }, { c: 7, r: 7 }) <= R) ring.push({ x: Hex.pos(c, r)[0], y: Hex.pos(c, r)[1] });
+    const l = Array.from({ length: Math.min(ring.length, 2 + rnd(9)) }, () => ring.splice(rnd(ring.length), 1)[0]);
+    for (const s of l) {
+      const m = ways(l, s, DIRS);
+      if (m.size < l.length) lost++;
+      for (const k of m.values()) (sum += k), n++;
+      if (m.size < l.length) assert.equal(ways(l, s, ALL).size, l.length, "schräg geht es immer");
+    }
+  }
+  assert.ok(lost < 12, lost + " Fälle, in denen es nur schräg weitergeht");
+  assert.ok(sum / n < 1.5, "im Mittel " + sum / n + " Schritte");
+  // Rund um einen Transporter: Liegt genau in der Richtung ein freies Feld, geht es dorthin und nicht schräg an ihm vorbei
+  let odd = 0,
+    even = 0;
+  for (const r of [7, 8])
+    for (let m = 3; m < 64; m++) {
+      const l = Hex.DIR[r & 1].filter((_, i) => m & (1 << i)).map(([dc, dr]) => ({ x: Hex.pos(7 + dc, r + dr)[0], y: Hex.pos(7 + dc, r + dr)[1] }));
+      for (const s of l) {
+        assert.equal(ways(l, s, DIRS).size, l.length, "von jedem Feld auf jedes andere");
+        for (const dx of [1, -1]) {
+          const to = l.find((b) => Math.abs(b.y - s.y) < 1e-6 && (b.x - s.x) * dx > 0);
+          if (to) hop(l, s, dx, 0, true) === to ? even++ : odd++;
+        }
+      }
+    }
+  assert.deepEqual([odd, even > 100], [0, true]);
+});
+
+test("Auf jeder Tastatur steht zu jeder Taste, was wirklich darauf steht, auch wenn der Browser sie nicht verrät", () => {
   const src = readFileSync(new URL("../tidewar/js/split.js", import.meta.url), "utf8"),
-    caps = (language) => [1, 2].map(new Function("navigator", src + "\nreturn Split")({ language }).caps),
+    split = (language) => new Function("navigator", src + "\nreturn Split")({ language }),
     US = [
-      { up: "W", left: "A", down: "S", right: "D", ok: "Space", back: "Q", next: "E", menu: "R", ready: "F", p1: "1", p2: "2", p3: "3", undo: "Z", hold: "X", map: "C", threat: "V", in: "T", out: "G" },
-      { up: "↑", left: "←", down: "↓", right: "→", ok: "Enter", back: "Backspace", next: "L", menu: "O", ready: "P", p1: "8", p2: "9", p3: "0", undo: ",", hold: ".", map: "J", threat: "K", in: "I", out: "U" },
+      { up: "W", left: "A", down: "S", right: "D", go: "Space" },
+      { up: "↑", left: "←", down: "↓", right: "→", go: "Enter" },
     ],
-    but = (a, b = {}) => [{ ...US[0], ...a }, { ...US[1], ...b }],
-    FR = but({ up: "Z", left: "Q", back: "A", undo: "W" }, { undo: ";", hold: ":" });
-  for (const [l, want] of [["en-US", US], ["en-GB", US], ["", US], ["fr-CA", US], ["nl-NL", US], ["de-DE", but({ undo: "Y" })], ["de", but({ undo: "Y" })], ["fr-CH", but({ undo: "Y" })], ["cs-CZ", but({ undo: "Y" })], ["fr-FR", FR], ["fr", FR], ["nl-BE", FR]])
-    assert.deepEqual(caps(l), want, l || "unbekannt");
+    FR = [{ ...US[0], up: "Z", left: "Q" }, US[1]];
+  for (const [l, want] of [["en-US", US], ["en-GB", US], ["", US], ["fr-CA", US], ["nl-NL", US], ["de-DE", US], ["de", US], ["fr-CH", US], ["cs-CZ", US], ["fr-FR", FR], ["fr", FR], ["nl-BE", FR]])
+    assert.deepEqual([1, 2].map(split(l).caps), want, l || "unbekannt");
+  // Jeder hat genau diese fünf Befehle, der Ziffernblock dazu die vier Schrägen, und keine Taste gehört beiden
+  const { KEYS } = split("de");
+  assert.deepEqual([...new Set(Object.values(KEYS[1]))].sort(), ["down", "go", "left", "right", "up"]);
+  assert.deepEqual([...new Set(Object.values(KEYS[2]))].sort(), ["down", "go", "left", "ne", "nw", "right", "se", "sw", "up"]);
+  assert.ok(!Object.keys(KEYS[1]).some((k) => k in KEYS[2]));
 });
 
 // ---------- Spielstand ----------

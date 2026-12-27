@@ -43,9 +43,13 @@ const Stage = (() => {
           right = dx * cos(A.yaw) - dz * sin(A.yaw);
         return abs(right) * side + (away > 0 ? away * 0.26 : -away * 0.19) * d - 0.9;
       },
-      fitIn = (v, a, b, l, r, more = 0) => (b - a <= l + r ? clamp(v, (a + l + b - r) / 2, (a + l + b - r) / 2 + more) : clamp(v, a + l, b - r + more));
-    A.x = fitIn(A.x, box.x0, box.x1, m(-1, 0), m(1, 0), (slack * 2 * tan(FOV / 2) * d) / H);
-    A.z = fitIn(A.z, box.z0, box.z1, m(0, -1), m(0, 1));
+      // Passt die Karte in dieser Richtung ganz ins Bild, liegt sie darin mittig. k: wie weit die Richtung zum Betrachter weist;
+      // die nahe Hälfte wirkt größer, dafür rückt der Blickpunkt zu ihm hin
+      c = cos(pitch(A.d, A.tilt)) / d,
+      mid = (a, b, k) => (a + b) / 2 + k * ((b - a) / 2) ** 2 * c,
+      fitIn = (v, a, b, l, r, k, more = 0) => (b - a <= l + r ? clamp(v, mid(a, b, k), mid(a, b, k) + more) : clamp(v, a + l, b - r + more));
+    A.x = fitIn(A.x, box.x0, box.x1, m(-1, 0), m(1, 0), sin(A.yaw), (slack * 2 * tan(FOV / 2) * d) / H);
+    A.z = fitIn(A.z, box.z0, box.z1, m(0, -1), m(0, 1), cos(A.yaw));
     A.yaw = A.yaw - 2 * PI * Math.round(A.yaw / (2 * PI));
     A.tilt = clamp(A.tilt, -0.3, 0.3);
   };
@@ -53,11 +57,12 @@ const Stage = (() => {
     Object.assign(box, { x0: -0.9, z0: -1, x1: Hex.X * (w + 0.5) - 0.8, z1: 1.5 * (h - 1) + 1 });
     fit();
   }
-  /** Größter Abstand: die ganze Karte passt ins Bild. */
+  /** Größter Abstand: Die ganze Karte passt ins Bild, auch mit ihrer nahen Kante, die am breitesten wirkt. */
   function fit() {
-    const a = W / H,
-      need = max((box.x1 - box.x0) / a, (box.z1 - box.z0) * 0.94) / 2 / tan(FOV / 2);
-    far = clamp((need * 1.12) / wide(), 16, 75);
+    const t = 2 * tan(FOV / 2),
+      w = box.x1 - box.x0,
+      h = box.z1 - box.z0;
+    far = clamp(max((w * H) / W / t + h * 0.25, (h * 1.05) / t) / wide(), 16, 130);
   }
   function size(w, h) {
     W = w;
@@ -79,6 +84,8 @@ const Stage = (() => {
     if (abs(A.yaw - s.yaw) > PI) s.yaw += A.yaw > s.yaw ? 2 * PI : -2 * PI;
     return new Promise((ok) => (glide = { s, e: { ...A }, t: 0, ms, ok }));
   }
+  /** Fährt zur Übersicht. Ist das Bild schmal, bleibt in der Höhe viel frei: Von weiter oben gesehen, füllt die Karte mehr davon. */
+  const all = (ms) => go((box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2, { d: far, yaw: 0, tilt: W / H < 1.25 ? 0.2 : 0, ms });
   /** Vergisst eine laufende Fahrt samt ihrem Versprechen (siehe Tween.drop). */
   const drop = () => void (glide = null);
   const stop = () => {
@@ -526,6 +533,7 @@ const Stage = (() => {
     focus,
     span,
     drop,
+    all,
     state,
     restore,
     rect,

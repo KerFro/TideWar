@@ -75,7 +75,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  padding: calc(20 * var(--x)) calc(20 * var(--x)) calc(70 * var(--x));
+  padding: calc(16 * var(--x)) calc(20 * var(--x)) calc(84 * var(--x));
   overflow: auto;
   background:
     radial-gradient(120% 90% at 50% 0, color-mix(in srgb, var(--b) 22%, transparent), transparent 70%),
@@ -127,10 +127,16 @@
   text-align: center;
 }
 .s-keys {
-  display: grid;
-  grid-template-columns: auto 1fr;
+  display: flex;
   align-items: center;
-  gap: calc(30 * var(--x));
+  gap: calc(14 * var(--x));
+}
+.s-act {
+  margin-left: calc(24 * var(--x));
+}
+#split .s-act kbd {
+  padding: calc(12 * var(--x)) calc(18 * var(--x));
+  font-size: calc(16 * var(--x));
 }
 .s-cross {
   display: grid;
@@ -151,18 +157,68 @@
 .s-left {
   grid-column: 1;
 }
-.s-keys dl {
+/* Die vier Befehle, angeordnet wie das Rad im Spiel (.h-wheel) */
+.s-hold {
+  margin-bottom: calc(-14 * var(--x));
+}
+.s-ways {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: 1fr calc(34 * var(--x)) 1fr;
   align-items: center;
-  gap: calc(7 * var(--x)) calc(12 * var(--x));
-  margin: 0;
+  gap: calc(6 * var(--x));
 }
-.s-keys dt {
-  justify-self: end;
+.s-ways > div {
+  display: flex;
+  align-items: center;
+  gap: calc(9 * var(--x));
+  min-height: calc(54 * var(--x));
+  padding: calc(6 * var(--x)) calc(10 * var(--x));
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--ink);
+  line-height: 1.2;
+  white-space: nowrap;
 }
-.s-keys dd {
-  margin: 0;
+.s-ways > i {
+  justify-self: center;
+  width: calc(26 * var(--x));
+  height: calc(26 * var(--x));
+  border: calc(2 * var(--x)) solid var(--brass);
+  border-radius: 50%;
+}
+.s-ways b,
+.s-ways small {
+  display: block;
+}
+.s-ways b {
+  font-size: calc(16 * var(--x));
+}
+.s-ways small {
+  color: var(--dim);
+  font-size: calc(12 * var(--x));
+}
+.s-ways .ic {
+  flex: none;
+  width: calc(20 * var(--x));
+  height: calc(20 * var(--x));
+  color: var(--brass);
+}
+.s-ways > :is(.s-w-up, .s-w-down) {
+  grid-column: 1 / -1;
+  justify-self: center;
+  min-width: calc(50% - 20 * var(--x));
+}
+.s-ways > .s-w-up {
+  border-top: calc(3 * var(--x)) solid var(--brass);
+}
+.s-ways > .s-w-down {
+  border-bottom: calc(3 * var(--x)) solid var(--brass);
+}
+.s-ways > .s-w-left {
+  border-left: calc(3 * var(--x)) solid var(--brass);
+}
+.s-ways > .s-w-right {
+  border-right: calc(3 * var(--x)) solid var(--brass);
 }
 .s-rule {
   padding-top: calc(18 * var(--x));
@@ -215,12 +271,35 @@
 .s-ready:not(.s-here) .s-load {
   align-self: end;
 }
+/* Niedrige Fenster: alles bleibt da, nur enger beisammen */
+@media (max-height: 700px) {
+  .s-box {
+    gap: calc(14 * var(--x));
+  }
+  .s-emb {
+    width: calc(54 * var(--x));
+    height: calc(54 * var(--x));
+  }
+  .s-hold {
+    margin-bottom: calc(-5 * var(--x));
+  }
+  .s-ways > div {
+    min-height: calc(45 * var(--x));
+    padding-block: calc(3 * var(--x));
+  }
+  .s-rule {
+    padding-top: calc(12 * var(--x));
+  }
+  .s-box footer {
+    min-height: calc(42 * var(--x));
+  }
+}
 
 /* ---- Ausweg für Maus und Finger ---- */
 .s-esc {
   position: absolute;
   left: 50%;
-  bottom: calc(76 * var(--x)); /* über den Fußleisten: Dort steht, was die Tasten gerade tun */
+  bottom: calc(76 * var(--x)); /* über den Fußleisten: Dort steht, was die Aktionstaste gerade bewirkt */
   display: flex;
   align-items: center;
   gap: calc(14 * var(--x));
@@ -230,7 +309,10 @@
   background: var(--ink);
   white-space: nowrap;
   transform: translateX(-50%);
-  transition: opacity 0.2s, visibility 0.2s;
+  transition: opacity 0.2s, visibility 0.2s, bottom 0s 0.2s;
+}
+#split:not(.s-sat) .s-esc {
+  bottom: calc(14 * var(--x));
 }
 .s-esc kbd {
   margin-right: calc(8 * var(--x));

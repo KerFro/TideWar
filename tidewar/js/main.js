@@ -81,6 +81,7 @@ const App = (() => {
       // Mitten im Geschehen: Die Partie wartet nicht länger auf das alte Bild, die Ränder der Oberfläche gelten weiter
       was.leave();
       v.pad(was.pad());
+      cams = {}; // Jede Darstellung hat ihre eigene Kamera
     }
     Input.bind(canvas(v.kind));
     for (const k of ["3d", "2d"]) {
@@ -98,7 +99,7 @@ const App = (() => {
     const w = innerWidth,
       h = innerHeight,
       d = devicePixelRatio || 1;
-    View.resize(w, h, d);
+    Input.sized(() => View.resize(w, h, d));
     Tags.size(w, h, d);
   }
   function settings(k, v) {
@@ -435,12 +436,13 @@ const App = (() => {
     });
     Game.on("phase", (k) => {
       const V = k == "plan" ? Game.S : Game.V,
-        p = Game.viewer;
+        p = Game.viewer,
+        again = k == "plan" && own && own == p; // Doch noch nicht fertig: Dieselbe Planung geht weiter, der Blick bleibt
       let hold = null; // darauf wartet das Auftaktgespräch
       if (k == "plan" && Auto.due()) View.load(V, p, true);
       else View.sync(V, p);
       fresh = true;
-      if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect() }; // Blick dessen, der eben geplant hat
+      if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect(), wide: Input.wide }; // Blick dessen, der eben geplant hat
       if (k == "split") {
         // Beide planen in ihren Hälften. Darunter steht die ganze Karte bereit für die nächste Runde
         View.cam.all(0);
@@ -455,7 +457,7 @@ const App = (() => {
       if (k == "plan") {
         // Nach dem Auftaktgespräch schaut die Kamera noch dorthin, wovon zuletzt die Rede war
         if (!cams[p]) met[p] ? View.free || View.cam.home(p, 1100) : descend(p);
-        else if (!View.free) View.cam.restore(follow(cams[p]), 700);
+        else if (!again && !View.free) cams[p].wide ? Input.widen(cams[p].wide, 700) : View.cam.restore(follow(cams[p]), 700);
         View.phase && View.phase();
       }
       // Wer gleich nach dem Versiegeln schließt, soll nicht noch einmal versiegeln müssen

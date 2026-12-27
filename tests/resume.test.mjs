@@ -52,8 +52,12 @@ scene("Zu zweit im Nebel: Blick und Protokoll gehören der eigenen Seite, auch n
   await D.sit();
   // Zwei Blicke, in die jeweils alle eigenen Truppen passen (sonst rückt die Kamera ihnen nach), und zwei stille Runden: Was die andere
   // Seite mit ihrer Kamera treibt, verrückt die eigene nicht
-  await D.do(1, "out");
-  await D.do(2, "out", "out", "out");
+  for (const [p, n] of [[1, 1], [2, 3]]) {
+    await D.menu(p);
+    await D.press(p, "seat:out");
+    for (let i = 1; i < n; i++) await D.do(p, "go"); // Die Liste bleibt dafür offen
+    await D.back(p);
+  }
   await D.ready(1);
   await D.ready(2);
   await D.skim();
@@ -86,7 +90,7 @@ scene("Zu zweit im Nebel: Blick und Protokoll gehören der eigenen Seite, auch n
   // … und wer will, sieht sie sich noch einmal an, während die andere Seite plant. Die Musik gehört beiden, sie macht das nicht mit
   await D.seat(1, `window.EV = []; Game.on("ev", (e) => void EV.push(e.e)); 0`);
   await P.eval(`(() => { window.STING = []; const { sting } = Score; Score.sting = (n) => (STING.push(n), sting(n)) })()`);
-  await D.do(1, "menu");
+  await D.menu(1);
   await D.press(1, "panel:log");
   await D.press(1, "again");
   await D.until(1, `Game.phase == "play" && Game.encore`, 5000);

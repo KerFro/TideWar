@@ -366,19 +366,139 @@ test("Kampf: Vorschau trifft immer genau zu, auch mit Gegenschlag", () => {
     assert.equal(!get(S, d), f.kill && !UN[d.k].big ? true : !get(S, d));
   }
 });
-test("Kampf: Reihenfolge der Angriffe ist egal", () => {
-  const mkS = () => {
-    const S = board(meadow());
-    const d = add(S, "K", 1, 5, 3);
-    const l = [add(S, "K", 2, 6, 3), add(S, "Z", 2, 4, 3), add(S, "A", 2, 5, 6)];
-    return [S, d, l];
+/** Drei gegen einen Panzer mit hp Lebenspunkten; o: in welcher Reihenfolge sie schießen. */
+function gang(hp, o, opt = {}) {
+  const S = board(meadow(), opt),
+    d = add(S, "K", 1, 5, 3, { hp }),
+    l = [add(S, "K", 2, 6, 3), add(S, "L", 2, 4, 3), add(S, "A", 2, 5, 6)],
+    f = l.map((a) => Rules.fore(S, a, d)),
+    ev = Sim.step(S, { 1: [], 2: o.map((i) => ({ t: "a", u: l[i].id, e: d.id })) });
+  return { S, d, l, f, ev, hp: S.U.map((u) => [u.id, u.hp]).sort((a, b) => a[0] - b[0]) };
+}
+test("Kampf: Solange das Ziel steht, ist die Reihenfolge egal: Alle Werte stammen vom Beginn der Phase", () => {
+  const O = [[0, 1, 2], [2, 1, 0], [1, 2, 0]],
+    [a, ...R] = O.map((o) => gang(10, o)),
+    sum = a.f.reduce((s, f) => s + f.n, 0);
+  assert.ok(a.f.every((f) => f.n > 0) && a.f[0].q > 0 && a.f[1].q > 0 && a.f[2].q == 0, JSON.stringify(a.f));
+  // Mit genau so vielen Lebenspunkten, dass er alle drei übersteht, und mit so vielen, dass erst der Letzte ihn fällt
+  for (const hp of [sum + 1, sum]) {
+    const [x, ...Y] = O.map((o) => gang(hp, o));
+    for (const y of Y) assert.deepEqual(y.hp, x.hp, hp + " Lebenspunkte");
+    assert.equal(x.ev.filter((e) => e.e == "fight").length, 3);
+  }
+  for (const y of R) assert.equal(get(y.S, y.d)?.hp, get(a.S, a.d)?.hp);
+});
+test("Kampf: Ist das Ziel gefallen, wird nicht weitergekämpft: Wer noch an der Reihe wäre, verliert nichts und gewinnt nichts", () => {
+  const n = gang(10, []).f.map((f) => f.n);
+  for (const o of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]])
+    for (const v of [4, 3]) {
+      // So viele Lebenspunkte, dass schon der erste Schuss reicht
+      const hp = n[o[0]],
+        { S, d, l, f, ev } = gang(hp, o, { v }),
+        F = ev.filter((e) => e.e == "fight"),
+        Z = ev.filter((e) => e.e == "fizzle");
+      assert.equal(S.v, v);
+      assert.equal(get(S, d), undefined);
+      if (v < 4) {
+        // Eine Partie, die unter den alten Regeln begann, rechnet weiter wie damals
+        assert.deepEqual([F.length, Z.length], [3, 0]);
+        for (const i of o) assert.equal(get(S, l[i]).hp, 10 - f[i].q);
+        continue;
+      }
+      assert.deepEqual(F.map((e) => e.a), [l[o[0]].id], "nur einer schießt");
+      assert.deepEqual(Z.map((e) => [e.id, e.why]), o.slice(1).map((i) => [l[i].id, "down"]));
+      assert.equal(get(S, l[o[0]]).hp, 10 - f[o[0]].q);
+      for (const i of o.slice(1)) assert.deepEqual([get(S, l[i]).hp, get(S, l[i]).x], [10, 0], "Einheit " + i);
+      // Gefallen ist er einmal, und niemand schießt mehr, nachdem er liegt
+      const at = ev.findIndex((e) => e.e == "fight" && !e.hd);
+      assert.ok(at >= 0 && !ev.slice(at + 1).some((e) => e.e == "fight"));
+      assert.equal(ev.filter((e) => e.e == "die").length, 1);
+      assert.equal(S.stat[2].kills, 1);
+    }
+});
+test("Kampf: Verschont wird nur, wessen eigenes Ziel gefallen ist", () => {
+  const S = board(meadow()),
+    d = add(S, "K", 1, 5, 3, { hp: 1 }),
+    e = add(S, "K", 1, 8, 3),
+    a = add(S, "L", 2, 4, 3),
+    b = add(S, "L", 2, 6, 3),
+    c = add(S, "L", 2, 9, 3),
+    far = add(S, "L", 2, 0, 7),
+    ev = Sim.step(S, {
+      1: [],
+      2: [
+        { t: "a", u: a.id, e: d.id },
+        { t: "a", u: c.id, e: e.id },
+        { t: "a", u: b.id, e: d.id },
+      ],
+    });
+  assert.deepEqual(ev.filter((x) => x.e == "fight").map((x) => [x.a, x.d]), [[a.id, d.id], [c.id, e.id]]);
+  assert.deepEqual(ev.filter((x) => x.e == "fizzle").map((x) => [x.id, x.why]), [[b.id, "down"]]);
+  assert.equal(get(S, b).hp, 10);
+  assert.ok(get(S, c).hp < 10 && get(S, e).hp < 10, "anderswo wird weitergekämpft");
+  assert.equal(get(S, far).hp, 10);
+});
+test("Kampf: Wer in Reserve blieb, hat nicht gehandelt und erholt sich auf eigenem Boden", () => {
+  const heal = (hp) => {
+    const S = board([".......", ".Hc....", "......."]);
+    for (const t of S.G) if (t.t == "H" || t.t == "c") t.o = 2;
+    add(S, "T", 1, 6, 2); // Sonst wäre die Partie mit dem Ziel zu Ende
+    const d = add(S, "T", 1, 3, 1, { hp }),
+      a = add(S, "K", 2, 3, 0, { hp: 5 }),
+      b = add(S, "K", 2, 2, 1, { hp: 5 });
+    const ev = Sim.step(S, { 1: [], 2: [a, b].map((u) => ({ t: "a", u: u.id, e: d.id })) });
+    return { b: get(S, b), ev };
   };
-  const run = (o) => {
-    const [S, d, l] = mkS();
-    Sim.step(S, { 1: [], 2: o.map((i) => ({ t: "a", u: l[i].id, e: d.id })) });
-    return S.U.map((u) => [u.id, u.hp]).sort((a, b) => a[0] - b[0]);
+  const down = heal(1);
+  assert.equal(down.ev.filter((e) => e.e == "fight").length, 1);
+  assert.equal(down.b.hp, 6, "in der eigenen Stadt einen Lebenspunkt");
+  const full = heal(10),
+    f = full.ev.filter((e) => e.e == "fight");
+  assert.equal(f.length, 2, "Beide werden gebraucht");
+  assert.equal(full.b.hp, 5 - f[1].q, "Wer geschossen hat, erholt sich nicht");
+});
+test("Kampf: Rettet ein Befehl des Gegners das Ziel, greift die Reserve doch ein", () => {
+  const run = (cp) => {
+    const S = board(meadow(), { co: ["stahl", null], cp: [cp, 0] });
+    S.mp = 1;
+    const i = CO.stahl.pw.findIndex((w) => w.fx.some((f) => f.t == "buff" && f.s == "def" && !f.foe));
+    assert.ok(i >= 0 && CO.stahl.pw[i].role != "A", "Der Kommandeur kann seine Truppen schützen");
+    const d = add(S, "K", 1, 5, 3),
+      a = add(S, "K", 2, 6, 3),
+      b = add(S, "L", 2, 4, 3);
+    d.hp = Rules.fore(S, a, d).n; // Der Erste genügt gerade eben
+    Rules.touch(S);
+    const l = [a, b].map((u) => ({ t: "a", u: u.id, e: d.id }));
+    assert.deepEqual([...Plan.spare(S, 2, l)], [b.id]);
+    return Sim.step(S, { 1: cp ? [{ t: "p", i }] : [], 2: l }).filter((e) => e.e == "fight").length;
   };
-  assert.deepEqual(run([0, 1, 2]), run([2, 1, 0]));
+  assert.equal(run(0), 1);
+  assert.equal(run(12), 2);
+});
+test("Reserve: Der Plan weiß genau, wer nicht mehr zum Schuss kommt", () => {
+  const z = rng(77);
+  let held = 0,
+    shot = 0;
+  for (let n = 0; n < 900; n++) {
+    const S = board(meadow(9, 7), { v: n % 9 ? 4 : 3, fog: 0 }),
+      ks = Object.keys(UN).filter((k) => UN[k].armed && UN[k].land),
+      pick = (l) => l[Math.floor(z() * l.length)];
+    S.mp = 1;
+    const D = Array.from({ length: 2 }, (_, i) => add(S, pick(ks), 1, 3 + i * 2, 3, { hp: 1 + Math.floor(z() * 10) }));
+    const A = [[2, 3], [3, 2], [4, 3], [6, 3], [5, 2], [4, 5]].map(([c, r]) => add(S, pick(ks), 2, c, r));
+    const l = A.flatMap((a) => {
+        const t = Plan.targets(S, 2, [], a);
+        return t.length ? [{ t: "a", u: a.id, e: pick(t).id }] : [];
+      }).sort(() => z() - 0.5),
+      want = [...Plan.spare(S, 2, l)].sort(),
+      ev = Sim.step(S, { 1: [], 2: l }),
+      got = ev.filter((e) => e.e == "fizzle").map((e) => e.id).sort();
+    assert.deepEqual(got, want, `Lage ${n}`);
+    if (S.v < 4) assert.equal(got.length, 0);
+    held += got.length;
+    shot += ev.filter((e) => e.e == "fight").length;
+  }
+  assert.ok(held > 300 && shot > 2000, `${held} in Reserve, ${shot} Schüsse`);
 });
 test("Kampf: Umfassung, Schanze, Deckung und Spähdrohne wirken", () => {
   const S = board([...meadow(12, 3), ".....f......", ...meadow(12, 4)]);
