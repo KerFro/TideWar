@@ -489,7 +489,8 @@ describe("Eingaben", { concurrency: 4 }, () => {
         go("down", 0);
         for (let i = 1; i < 9; i++) await next(), go("move", i);
         go("up", 8);
-        await next();
+        // Wo ein Feld im Bild liegt, weiß die Ansicht erst mit dem nächsten Bild, und das lässt auf einem vollen Rechner auf sich warten
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
         const a = at();
         await next(350);
         const b = at();
