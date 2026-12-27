@@ -252,6 +252,13 @@ const Plan = (() => {
       });
     return why.every(Boolean) ? why[0] : "";
   }
+  /** Trifft der gezielte Kommandeursbefehl i auf dem Feld c, r niemanden, den Seite p sieht? Im Nebel oder unter Wasser kann
+      dort trotzdem jemand sein; deshalb fragt das Spiel nur nach. */
+  const blind = (S, p, i, c, r) => {
+    const { fx } = CO[S.co[p]].pw[i],
+      foes = Rules.foes(S, p);
+    return fx.every((f) => (f.t == "strike" || f.t == "stun") && !foes.some((u) => Hex.dist(u, { c, r }) <= f.r));
+  };
   /** Gefahrenkarte: Wie viele sichtbare Gegner könnten nach ihrem nächsten Zug auf jedes Feld schießen? */
   function threat(S, p) {
     const N = new Uint8Array(S.W * S.H),
@@ -293,6 +300,7 @@ const Plan = (() => {
     after,
     idle,
     dud,
+    blind,
     threat,
   };
 })();

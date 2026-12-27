@@ -92,7 +92,6 @@ const Render = (() => {
   function sync(v, p, now) {
     V = v;
     who = p;
-    if (V.fog) Fx.whose(p);
     const ids = new Set();
     for (const u of V.U) {
       ids.add(u.id);
@@ -305,7 +304,7 @@ const Render = (() => {
     }
     const hov = mk && mk.hov,
       sel = mk && mk.sel;
-    if (hov) L.hov = [hov.c, hov.r, 1, mk.hovKind || 0];
+    if (hov) L.hov = [hov.c, hov.r, Seat.on ? -1 : 1, mk.hovKind || 0];
     else L.hov[2] = 0;
     if (sel) L.sel = [sel.c, sel.r, 1, 0];
     else L.sel[2] = 0;
@@ -317,6 +316,7 @@ const Render = (() => {
     sheetR.clear();
     const film = Stage.filming, // Szene oder Titel: nur das Schlachtfeld, keine Kartenzeichen
       plan = Game.phase == "plan",
+      laid = Game.laid(),
       ring = Stage.KIND;
     // Ringe liegen auf dem Boden, fallen an Steilküsten aber nicht mit ab
     let foot = 0;
@@ -352,7 +352,7 @@ const Render = (() => {
       Army.step(f, dt);
       Army.put(f);
     }
-    if (mk && mk.figs && plan) for (const f of mk.figs) (Army.step(f, dt), Army.ghost(f));
+    if (mk && mk.figs && laid) for (const f of mk.figs) (Army.step(f, dt), Army.ghost(f));
     for (const b of crates.values()) {
       const q = Army.thing("crate", V.biome),
         y = top(b.x, b.z) + b.y + (Terrain.h(b.x, b.z) < Terrain.level ? sin(GL.time * 1.6) * 0.02 : 0);
@@ -383,7 +383,7 @@ const Render = (() => {
       water: () => Terrain.water(),
       blend: () => {
         sheetR.draw();
-        if (plan) {
+        if (laid) {
           sheetL.draw();
           Army.ghosts();
         }
@@ -401,7 +401,12 @@ const Render = (() => {
         l.push(o);
       }
     l.sort((a, b) => a.fig.z - b.fig.z);
-    Tags.draw(dt, V, l, (o) => Stage.toScreen(o.fig.x, o.fig.y + (o.fig.q.m.h || 0.5) + 0.2, o.fig.z));
+    let cur = null;
+    if (Seat.on && hov && !film) {
+      const y = top(...Hex.pos(hov.c, hov.r)) + 0.05;
+      cur = { c: hov.c, r: hov.r, kind: mk.hovKind, dim: Seat.aside, at: (x, z) => Stage.toScreen(x, y, z) };
+    }
+    Tags.draw(dt, V, l, (o) => Stage.toScreen(o.fig.x, o.fig.y + (o.fig.q.m.h || 0.5) + 0.2, o.fig.z), cur);
   }
 
   // ---------- Vorführen ----------
@@ -936,6 +941,8 @@ const Render = (() => {
     pan: Stage.pan,
     /** Schiebt das Bild in ms um Punkte weiter. */
     shift: Stage.shift,
+    /** Liegt rechts ein Blatt über der Karte, darf sie um dessen Breite px weiter nach links rücken. */
+    slack: Stage.slack,
     get busy() {
       return Stage.busy;
     },

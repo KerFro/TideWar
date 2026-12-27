@@ -20,10 +20,10 @@ const Lab = (() => {
     Classic.resize(innerWidth, innerHeight, devicePixelRatio);
     Tags.size(innerWidth, innerHeight, devicePixelRatio);
   };
-  /** Zeigt einen Stand als laufende Partie (Seite p am Zug, ohne Gegner). */
-  function show(S, me = 1, mode = "hot") {
-    Game.start({ mode, S, me, lvl: 1, name: "Lab" });
-    if (Game.phase == "pass") Game.go();
+  /** Zeigt einen Stand als laufende Partie: Seite me plant, ohne Gegner. mode "hot": der Tisch zweier Spieler, der niemandem gehört. */
+  function show(S, me = 1, mode = "net") {
+    const wait = () => new Promise(() => {}); // Die Gegenseite schließt nie ab
+    Game.start({ mode, S, me, lvl: 1, name: "Lab", link: { swap: wait, both: wait } });
   }
   /** Ein Bild von Hand: dt Spielzeit, rt echte Zeit für die Kamera, ft Spielzeit seit dem letzten gezeichneten Bild. */
   function step(dt, rt = dt, ft = dt) {

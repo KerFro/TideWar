@@ -26,6 +26,7 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `plan.js` | `Plan` | Planungsphase: was darf man befehlen (für Oberfläche und KI) |
 | `ai.js` | `AI` | Computergegner |
 | `campaign.js` | `Campaign CAST` | Missionen, Dialoge |
+| `duo.js` | `Duo` | zwei an einer Tastatur: Ablauf zwischen dem Tisch und den beiden Plätzen (§23) |
 | `save.js` | `Save` | Spielstände, Fortschritt, Einstellungen |
 | `glsl.js` | `GLSL` | gemeinsame Shader-Bausteine: Block `Env`, Licht, Schatten, Spiegelung, Werkstoffe, Dunst |
 | `sky.js` | `Sky` | Tageslauf und Wetter als Lichtstimmung, Himmel, Wolken; Quelle aller Spiegelungen |
@@ -63,6 +64,8 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `ui.js` | `UI` | Bedienoberfläche im Spiel |
 | `menu.js` | `Menu` | Titel, Kampagne, Gefecht, Einstellungen, Handbuch, Auswertung |
 | `input.js` | `Input` | Maus, Touch, Tastatur |
+| `split.js` | `Split` | geteilter Bildschirm am Tisch: die beiden Rahmen, die gemeinsame Tastatur (§23) |
+| `seat.js` | `Seat` | ein Platz am geteilten Bildschirm: Cursor, Befehle, Fußleiste (§23) |
 | `tally.js` | `Tally` | Zähler: Starts, Partien, Spielzeit (§22); die Liste darin gilt auch für `stats.html` und `tools/zaehler/` |
 | `main.js` | `App View` | Start, Bildschleife, Partien beginnen und beenden, Tonregie |
 
@@ -288,13 +291,21 @@ Namen: siehe Kopf von `sfx.js`.
   Minute. Lange Prüfungen auf Threads verteilen (`tests/lib/pool.mjs`; Funktionen dafür liegen in Modulen ohne Tests, z. B.
   `tests/lib/games.mjs`), die ganz großen laufen nur mit `FULL=1`.
 - Mehrere Reihen gleichzeitig laufen zu lassen ist in Ordnung (sie teilen nichts), Messungen von Bildraten nicht.
-- `tests/e2e.test.mjs` spielt das fertige Spiel in echten Browsern durch: Menüs, Gefecht, Mission, ein Gerät für zwei,
+- `tests/e2e.test.mjs` spielt das fertige Spiel in echten Browsern durch: Menüs, Gefecht, Mission, zu zweit an einer Tastatur,
   Fernpartie zwischen zwei Browsern, Speichern, zwei Fenster, Zurück-Taste, fremde Adressen, Handy, `file://`, ohne WebGL,
   nach Verlust der Grafikkarte. Schlägt ein Szenario fehl, nennt die Meldung ein Bild davon.
 - `tests/net.test.mjs` und `tests/save.test.mjs` schicken Briefe, Einladungen und Spielstände, wie sie kein Spiel erzeugt:
   verstümmelt, falsch adressiert, mit gültiger Prüfsumme und unsinnigem Inhalt, dazu mehrere Fenster und gesperrten Speicher.
 - `tests/resume.test.mjs` schließt das Fenster in ungünstigen Augenblicken (mitten in der entscheidenden Runde, zu zweit im Nebel,
   nach versiegeltem Brief) und prüft, dass danach jede Seite genau das weiß und sieht, was sie vorher wusste und sah.
+- `tests/duo.test.mjs` lässt den Tisch und beide Plätze (§23) ohne Browser als drei eigene Kerne miteinander spielen (`trio` in
+  `tests/lib/duo.mjs`), auch mit Nachrichten im ungünstigsten Augenblick: Nach jeder Runde müssen alle drei denselben Stand haben,
+  und niemand darf hängen bleiben. `tests/split.test.mjs` spielt dasselbe im Browser nur mit echten Tastendrücken, auch zugleich,
+  verschränkt und gehämmert, und misst in den Hälften nach, ob etwas verdeckt ist oder hinausragt.
+- `tests/lib/split.mjs` hat die Handgriffe dafür: `split(P)` → `sit()` Platz nehmen, `do(p, …)` Befehle geben, `seat(p, js)` in
+  einer Hälfte nachsehen, `round()` eine Runde spielen. Nach `guard()` meldet `leaks()`, wenn irgendwo eine Einheit vorkommt, die
+  der Spieler davor nicht kennen kann. Weil Tasten nach einem Wechsel kurz nicht gelten, warten die Handgriffe von selbst ab; wer
+  selbst drückt, muss daran denken.
 - `tests/zaehler.test.mjs` prüft den Zähler von der Liste bis zur Auswertung gegen ein nachgestelltes GitHub
   (`tests/lib/github.mjs`), das ablehnt, was das echte ablehnt, und auf Wunsch bei jeder Anfrage ausfällt. `tests/lib/online.mjs`
   zeigt das Spiel im Browser unter seiner echten Adresse, ohne dass etwas ins Netz geht. Neue fremde Adressen verbietet
@@ -322,9 +333,10 @@ Namen: siehe Kopf von `sfx.js`.
   bei verlorener Grafikkarte. Jede Einstellung wird in allen drei Güten vermessen (Helligkeit, schwarze Punkte, Kamera über
   Grund, Figuren auf dem Boden).
 - `tests/landmark.test.mjs` nimmt Leuchtturm und Torhaus in 3D und 2D ein, mit `SHOT=pfad/anfang` legt es Bilder davon ab.
-- `node tests/affe.mjs` lässt neun Zufallsspieler 45 s lang wild durchs Spiel klicken und meldet Fehler in der Konsole, hängende
-  Phasen und eingefrorene Bilder (`--dauer 120 --saat 40 --n 4 --nur "mission=below"`). Er spielt in Echtzeit, also nie zweimal
-  gleich: ein Werkzeug vor größeren Änderungen, kein Testlauf mit festem Ergebnis.
+- `node tests/affe.mjs` lässt zehn Zufallsspieler 45 s lang wild durchs Spiel klicken, am geteilten Bildschirm auf den Tasten
+  beider hämmern, und meldet Fehler in der Konsole, hängende Phasen und eingefrorene Bilder
+  (`--dauer 120 --saat 40 --n 4 --nur "mission=below"`). Er spielt in Echtzeit, also nie zweimal gleich: ein Werkzeug vor größeren
+  Änderungen, kein Testlauf mit festem Ergebnis.
 - `node tests/feldzug.mjs` spielt die ganze Kampagne im Browser durch, vom ersten Vorspann bis zum Epilog, und meldet Fehler,
   hängende Phasen und wachsenden Speicher; `--bilder ordner` legt von jeder Station ein Bild ab, `--handy` spielt mit Fingern auf
   390×844, `--ab ironclad` beginnt später. Dauert knapp drei Minuten.
@@ -865,12 +877,12 @@ Symbole:
 Zuhörer ein Versprechen, wartet das Abspielen darauf (Dialoge, Banner, Animationen).
 
 **Zustand** (nur lesen): `S` wahrer Stand · `V` gerade gezeigter Stand (hinkt beim Abspielen hinterher) · `mode`
-`ai hot net camp demo replay` · `p` planende Seite · `me` Seite dieses Geräts · `viewer` wessen Sicht gezeigt wird (0 = Zuschauer) ·
-`phase` `plan pass wait play over` · `l` Befehle · `sel` Auswahl · `hov` Feld unter dem Zeiger · `danger` Gefahrenkarte an ·
-`info` `{ name, mis, map, lvl }` · `log init` für Wiederholungen · `held` versiegelte Befehle von Spieler 1, während Spieler 2
-plant (`hot`) · `fresh` die Partie hat gerade begonnen, wurde also nicht fortgesetzt · `pause rate rush` · `tempo` (1 … 1,7:
-volle Runden laufen von selbst schneller) · `encore` die letzte Runde läuft noch einmal, geplant wird danach weiter · `hurry` eine
-Wiederholung rechnet nur noch zu Ende, ohne etwas zu zeigen.
+`ai hot duo net camp demo replay` (`hot` und `duo`: Tisch und Platz am geteilten Bildschirm, §23) · `p` planende Seite · `me` Seite
+dieses Geräts · `viewer` wessen Sicht gezeigt wird (0 = Zuschauer) · `phase` `plan split wait play over` · `l` Befehle · `sel`
+Auswahl · `hov` Feld unter dem Zeiger · `danger` Gefahrenkarte an · `info` `{ name, mis, map, lvl }` · `log init` für
+Wiederholungen · `desk` `{ 1, 2 }` Befehle beider Plätze, auch halbfertige (`hot`) · `fresh` die Partie hat gerade begonnen, wurde
+also nicht fortgesetzt · `pause rate rush` · `tempo` (1 … 1,7: volle Runden laufen von selbst schneller) · `encore` die letzte
+Runde läuft noch einmal, geplant wird danach weiter · `hurry` eine Wiederholung rechnet nur noch zu Ende, ohne etwas zu zeigen.
 **Anzeigestand immer als `Game.phase == "plan" ? Game.S : Game.V` lesen.** Für alles Gegnerische gilt §3 (verdeckte Informationen);
 `Game.veiled(u)` sagt, ob der Zuschauer eine Einheit nicht sehen darf (in Wiederholung und Vorführung sieht er alle).
 
@@ -878,12 +890,12 @@ Wiederholung rechnet nur noch zu Ende, ohne etwas zu zeigen.
 | --- | --- |
 | `start (o)` · `quit` · `over (S)` · `crash (e)` | Partie beginnt, wird verlassen, ist entschieden, ist an einem Fehler im Kern gescheitert |
 | `error (e)` | ein Zuhörer hat einen Fehler geworfen; die Partie läuft weiter. Hört niemand darauf, fliegt der Fehler durch (Tests) |
-| `phase (k)` | `pass` Gerät weitergeben (Hotseat; weiter mit `Game.go()`) · `plan` · `wait` Gegner überlegt · `play` · `over` |
+| `phase (k)` | `plan` · `split` beide Plätze planen (nur `hot`) · `wait` Gegner überlegt · `play` · `over` |
 | `sel` · `hover (h)` · `orders` · `order (q)` | Auswahl, Zeiger, Befehlsliste geändert, ein Befehl angenommen |
 | `marks` | dieselbe Auswahl, aber andere Markierungen auf der Karte (Reichweite eines Gegners, Gefahrenkarte) |
 | `beat (l, i, n, O)` | nächster Takt des Abspielens: gleichzeitige sichtbare Ereignisse `l`, Takt `i` von `n`, `O[k]` = Angaben zu `l[k]` (siehe unten). Bis zu drei benachbarte Gefechte ohne gemeinsame Beteiligte bilden eine Salve |
 | `ev (e, o)` · `after (e, o)` | einzelnes sichtbares Ereignis, bevor es in `V` gilt · nachdem es gilt |
-| `round (rd)` · `shown (V)` | Runde fertig abgespielt · Anzeigestand hat sich geändert |
+| `round (rd)` · `shown (V)` · `missed` | Runde fertig abgespielt · Anzeigestand hat sich geändert · die Runde lief woanders, hier wurde sie nur nachgetragen (§23) |
 | `ask (ask)` · `toast (text, art)` · `skip (n)` | Frage der Mission · kurze Meldung (`info no warn`) · vorgespult |
 
 **Was eine Seite sieht**, entscheidet `seen` in `play.js`; Darstellung und Oberfläche richten sich danach. Ereignisse, von denen
@@ -895,14 +907,16 @@ Gefechts bleibt verborgen · `on[i]` bei Zügen, ob die Einheit auf dem i-ten We
 **Auswahl** `Game.sel`: `{ u, go, on, tg, c, r, aim }` eigene Einheit (`go/on` = Zielfelder/Transporter beim Ziehen, `tg` = Ziele
 beim Angriff, `aim` = am Touchgerät schon anvisiert, `no` = eben vergeblich angeklicktes Feld) · `{ u, foe: 1, go, by }` fremde
 Einheit, `by` = eigene, die sie treffen können · `{ site, list }` Bauplatz mit baubaren Kürzeln (nur mit Geld oder Einkommen) ·
-`{ v, un, at }` Ausladen, Zielfeld wählen · `{ pw, r }` Kommandeursbefehl, Ziel wählen · `{ tile, c, r }` nur ansehen · `null`.
+`{ v, un, at }` Ausladen, Zielfeld wählen · `{ pw, r, asked }` Kommandeursbefehl, Ziel wählen (`asked` = Feld, bei dem schon
+einmal nachgefragt wurde) · `{ tile, c, r }` nur ansehen · `null`.
 
 **Handeln:** `click(c, r, { touch })` · `hover(c, r)` · `cancel()` · `pickUnit(u)` · `pickSite(t)` · `unload(v, id)` · `build(k)`
 (erneut = zurück) · `power(i)` (erneut = zurück; ein wirkungsloser Befehl wird mit Begründung abgelehnt, `Plan.dud`) · `answer(i)`
 · `drop(u)` · `remove(q)` · `hold(u)` (bleibt mit Absicht stehen oder hält das Feuer; erneut = zurück) · `clear()` ·
 `undo() redo() canUndo() canRedo()` · `advise(all)` (Stab füllt Befehle für Einheiten ohne Befehl auf, liefert Anzahl; wen er
-stehen lässt, für den gilt `hold`; Geld gibt er nur mit `all` aus, das brauchen Tests und Vorführung) · `next(back)` nächste
-Einheit ohne Befehl · `end()` Planung abschließen · `go()` · `skip(1|2)` · `quit()`.
+stehen lässt, für den gilt `hold`; Geld gibt er nur mit `all` aus, das brauchen Tests und Vorführung) · `next(back, feld)` nächste
+Einheit ohne Befehl, von `feld` aus gesehen · `end()` Planung abschließen · `unseal()` doch noch nicht (`duo`) · `skip(1|2)` ·
+`quit()`.
 
 `hold` ist kein Befehl für den Spielkern: Er steht nicht in `Game.l`, reist in keinem Brief mit und gilt nur für die laufende
 Planung. Er sorgt nur dafür, dass `idle()` und `next()` die Einheit nicht mehr als vergessen behandeln.
@@ -914,10 +928,12 @@ nicht mehr als Einheit ohne Befehl.
 **Knapp daneben:** Ein Klick auf ein Feld, das die gewählte Einheit nicht erreicht, hebt die Auswahl nicht auf, sondern nennt den
 Grund (`why(u, c, r)`: zu weit, unter Wasser und wann es trockenfällt, versperrt …). Das gilt bis zwei Felder über die Reichweite
 hinaus und in markierten Zielgebieten; der zweite Klick auf dasselbe Feld und jeder weiter entfernte zeigen das Gelände. `why`
-rechnet mit dem, was die Seite weiß: Ein verborgener Gegner auf dem Weg bleibt unerwähnt.
+rechnet mit dem, was die Seite weiß: Ein verborgener Gegner auf dem Weg bleibt unerwähnt. Träfe ein Kommandeursbefehl dort, wohin
+er zielt, niemanden, den die Seite sieht (`Plan.blind`), fragt das Spiel einmal nach, und dasselbe Feld noch einmal gilt.
 
-**Auskünfte:** `planning()` · `role()` `"M"|"A"` · `thinking()` · `orderOf(u)` · `idle()` Einheiten, die noch auf eine
-Entscheidung warten · `holds(u)` bleibt mit Absicht ohne Befehl · `funds(p)` Rest nach Planung · `fore(a, d)` →
+**Auskünfte:** `planning()` · `laid()` die eigenen Befehle liegen auf der Karte, auch schon versiegelt (§23) · `role()` `"M"|"A"` ·
+`thinking()` · `orderOf(u)` · `idle()` Einheiten, die noch auf eine Entscheidung warten · `holds(u)` bleibt mit Absicht ohne
+Befehl · `funds(p)` Rest nach Planung · `yard(t)` hier lässt sich bauen · `fore(a, d)` →
 `{ n, q, kill, dead, fl, ds, had, rest, self }` (Schaden, Gegenschlag, HP danach unter allen bisherigen Befehlen) · `alerts(l)` →
 `[{ k: "flood"|"aground"|"siege", u | c, r, n: Runden }]`, gerechnet von den Plätzen aus, auf denen die Einheiten nach den
 Befehlen `l` stehen (Vorgabe: die eigene Planung), samt geplantem Gezeitenbefehl · `risk(i)` → `{ flood, aground }` wie viele
@@ -929,8 +945,10 @@ bleiben liegen. `recall(v, f, skip, n)` ruft `f(e, o, V)` für jedes Ereignis de
 hat, in der Reihenfolge des Abspielens; damit baut die Oberfläche ihr Protokoll nach dem Laden wieder auf. Beides rechnet aus
 `init` und `log`, es wird nichts zusätzlich gespeichert, und wegen des Kerns ohne Zufall kommt dasselbe heraus.
 
-**Spielstand:** `save()` → reines JSON `{ v, mode, me, lvl, info, S, l, held, log, init, net }` oder null (Vorführung,
-Wiederholung) · `resume(s, link)` · `fold(o)` neue Partie als Spielstand, ohne sie zu beginnen (Einladung zu einer Fernpartie) ·
+**Spielstand:** `save()` → reines JSON `{ v, mode, me, lvl, info, S, l, l2, log, init, net }` oder null (Vorführung,
+Wiederholung, Platz am geteilten Bildschirm); zu zweit an einem Gerät gehört `l` Spieler 1 und `l2` Spieler 2. In alten Ständen
+steht stattdessen `held`, siehe `resume` · `resume(s, link)` · `fold(o)` neue Partie als Spielstand, ohne sie zu beginnen
+(Einladung zu einer Fernpartie) ·
 `replay(s)` spielt `init` und `log` nach, `finish()` bricht das Zusehen ab und springt zum Ende. Läuft gerade die Runde, die alles
 entscheidet, liefert `save()` den Stand **davor** samt allen Befehlen: Wer das Fenster dabei schließt, sieht sie noch einmal, und
 das Ergebnis zählt genau einmal.
@@ -957,6 +975,7 @@ View.ear(c, r) → { pan, gain } · View.rect() → [[x, z] × 4]   // Kameraaus
 View.cam.to(c, r, { ms, zoom }) · pan(dx, dy) · zoom(f, x, y) · turn(rad) · tilt(d) · home(p, ms) · all(ms) · state() · restore(s, ms) · yaw
 View.cam.shift(dx, dy, ms)      // Bild um CSS-Punkte verschieben, als ruhige Fahrt (die Oberfläche gibt damit Verdecktes frei)
 View.cam.busy                   // eine Fahrt läuft
+View.cam.slack(px)              // so weit darf die Karte rechts über ihren Rand hinaus nach links rücken, weil dort ein Blatt liegt
 ```
 
 Felder mit gestricheltem Rand (`zone1` Messing, `zone2` Rot) sind Zielgebiete einer Mission, durchgezogene gehören zur Auswahl:
@@ -1066,6 +1085,7 @@ App.deliver(text)           // Brief zu seiner Partie legen und sie dafür öffn
 App.film()                  // Vorspann der Kampagne (§17)
 App.title() · App.wipe()    // zum Titelbild · Fortschritt und alle Partien löschen, auch die auf dem Tisch
 App.can() → { resume, restart, replay } · App.setup · App.done    // Angaben der laufenden · Ergebnis der letzten Partie
+App.flat(grund)             // auf die 2D-Karte wechseln und sagen, warum
 App.mapOf(id | code) → M
 Save.get(k) · Save.set(k, v) · Save.on(f) · Save.SET                        // Einstellungen und ihre Vorgaben (Kopf von save.js)
 Save.lend(k, v)                                                             // gilt nur in diesem Fenster, z. B. ?gfx=
@@ -1086,7 +1106,8 @@ auch in `Sim.tame` eintragen (§3).
 **Adresse:** `?quick=<Karte|Code>` springt ins Gefecht (dazu `mode=hot`, `lvl=1…4`, `me=1|2`, `opt=<JSON>`), `?mission=<id>` in
 eine Mission (dazu `lvl`), beides ohne Auftakt, außer mit `intro`; `?film` zeigt den Vorspann; `?view=2d|3d`,
 `?gfx=low|mid|high|ultra` und `?mute` gelten nur für dieses Fenster. Regeln daraus gehen durch `Sim.tame`, Unsinn führt mit einer
-Meldung zum Titel. `#TW3…` ist eine Einladung oder ein Brief (§21).
+Meldung zum Titel. `#TW3…` ist eine Einladung oder ein Brief (§21). `?seat=1|2` tragen nur die Rahmen des geteilten Bildschirms
+(§23); allein geöffnet bewirkt es nichts.
 
 **Spielstände:** Kampagne, Gefecht, zwei an einem Gerät haben je einen eigenen Platz, Fernpartien liegen einzeln nach Kennung. Nur
 im eigenen Platz verdrängt eine neue Partie eine angefangene, und davor fragt das Menü (`spare`). *Continue* auf dem Titelbild
@@ -1106,7 +1127,8 @@ früheren `tidewar-save3` zieht von selbst um.
 Leertaste beim Vorspulen der Abschluss der nächsten Planung. `input.js` fängt `keydown` und `click` deshalb vor allen anderen ab und
 verwirft denselben Druck, wenn er nach einem Wechsel (Phase, Rückfrage, Menüblatt) binnen 350 ms auf den vorigen folgt; gehaltene
 Tasten zählen einmal. Nach einem Gespräch oder dem Abspielen sind es 900 ms (`TALK`): Wo eben noch „Continue“ stand, steht dann der
-Abschluss der Planung. Tests, die nach einem Wechsel dieselbe Taste drücken, warten so lange.
+Abschluss der Planung. Tests, die nach einem Wechsel dieselbe Taste drücken, warten so lange. Am geteilten Bildschirm gilt eine
+eigene Fassung davon (§23).
 
 **Zurück-Taste:** Solange mehr als das Titelbild offen ist, hält `main.js` einen eigenen Eintrag im Verlauf. „Zurück“ führt dann wie
 Escape eine Ebene hinauf, statt die Seite zu verlassen.
@@ -1132,11 +1154,13 @@ tief.
 
 Gemessen wird in Fenstern von 1 s; Laden, Umschalten, Menüseiten, ein verdecktes Fenster und einzelne Hänger zählen nicht, in Ruhe
 nur, was weit unter 30 Bildern bleibt. Hinauf geht es erst nach einer Weile mit viel Luft, und jeder misslungene Aufstieg
-verdoppelt die Pause bis zum nächsten. **In einer Kampfszene ändert sich nie etwas:** Szenen haben ihre eigene Bildgröße (`f`),
+verdoppelt die Pause bis zum nächsten. Wie viel Luft da ist, sagt der teuerste Blick der letzten Zeit; was mehr als doppelt so
+viel gekostet hat wie das Bild von jetzt, war eine Überlastung und ist nach ein paar Sekunden vergessen. **In einer Kampfszene ändert sich nie etwas:** Szenen haben ihre eigene Bildgröße (`f`),
 die erst nach dem letzten Bild neu bestimmt wird. Eine neue Stufe wartet, bis das Bild ruht, eine Menüseite davorliegt oder ein
 Schnitt kommt, und das alte Bild vergeht über dem neuen (`Cinema.melt`). Reicht auch das kleinste Bild auf *low* nicht für 14
 Bilder je Sekunde, wechselt das Spiel auf die 2D-Karte und merkt sich das in `Save.prof.weak`, bis jemand unter *Map* wieder
-*Auto* wählt. Eine selbst gewählte Güte rührt niemand an.
+*Auto* wählt; war es erst mit zwei Hälften zu viel, steht es in `weak2` und gilt nur dort. Eine selbst gewählte Güte rührt niemand
+an.
 
 **Takt:** Gezeichnet wird bei jedem n-ten Takt des Bildschirms, nie unregelmäßig: 60 Bilder auf 60 Hz, 99 auf 99, je nach Karte
 144 oder 72 auf 144. Bewegt sich 1,5 s lang nichts, genügen 30 bis 37 für Wellen und Fahnen, das spart Strom; die erste Regung
@@ -1168,9 +1192,10 @@ UI.show(on)      // sichtbar (Partie) oder nicht (Menü, Titel)
 UI.frame()       // jedes Bild: Veraltetes einmal neu zeichnen (need("…") merkt es vor), Angeheftetes nachführen (View.project)
 UI.back() → bool // Escape: schließt das Oberste, true = hat etwas geschlossen
 UI.advance() → bool   // Leertaste/Enter/Klick: Dialog weiter, true = verbraucht
-UI.modal         // true: Dialog, Frage oder Übergabe offen, Karte nimmt keine Klicks an
-UI.state         // worauf sie eine Antwort erwartet: "say" "ask" "pass" "sure" oder ""
-UI.toggle(name)  // "log" "orders" "tide" "goals" "co" "foe" "more" "map" "danger" "commit"
+UI.modal         // true: Dialog oder Frage offen, Karte nimmt keine Klicks an
+UI.state         // worauf sie eine Antwort erwartet: "say" "ask" "sure" oder ""
+UI.toggle(name)  // "log" "orders" "tide" "goals" "co" "foe" "more" "map" "danger" "commit" "hold" "staff" "rate"
+UI.kit           // Teile und Werkzeuge für seat.js, das am geteilten Bildschirm Fußleiste und Befehlsmenü zeichnet (§23)
 UI.end()         // Planung abschließen, fragt nach, wenn Einheiten ohne Befehl sind
 UI.stay()        // der Spieler ist da: Eine leere Runde wartet auf ihn
 UI.drift         // true: Diese Runde lief von selbst weiter
@@ -1194,8 +1219,8 @@ Texte und Zahlen aus `S.opt` und `S.mis` können aus einer Einladung stammen und
 in `innerHTML` kommen. Bilder der Einheiten bleiben leer, solange die Grafikkarte weg ist; beim Fensterereignis `pictures` holen
 `ui.js` und `menu.js` sie nach.
 
-**Protokoll:** Jede Seite hat ihr eigenes, aus dem, was sie gesehen hat (`chronicle`); am gemeinsamen Gerät wechselt es mit der
-Übergabe. Nach dem Laden entsteht es aus `Game.recall` neu. *Watch round N again* im Protokoll ruft `Game.rerun`.
+**Protokoll:** Jede Seite hat ihr eigenes, aus dem, was sie gesehen hat (`chronicle`). Nach dem Laden entsteht es aus `Game.recall`
+neu; ebenso eine Runde, die am geteilten Bildschirm woanders lief (`missed`). *Watch round N again* im Protokoll ruft `Game.rerun`.
 
 Dialoge: `ev`-Zuhörer für `say` liefert ein Versprechen und erfüllt es beim Weiterklicken. Bei `Game.mode == "demo"` zeigt `UI`
 nichts.
@@ -1205,6 +1230,7 @@ nichts.
 ```js
 Menu.init()
 Menu.open(page, arg)   // title campaign mission skirmish hotseat online manual settings pause result credits
+                       // manual mit "two": die Tasten der beiden Spieler vor einem Bildschirm
 Menu.close()           // Karte frei
 Menu.back() → bool     // Escape
 Menu.page              // "" = geschlossen
@@ -1219,6 +1245,13 @@ Schlussgespräch, die Karte bleibt dabei frei (`solid` = false, `body.in-tale`),
 gerade eine Runde, nennt sie den gezeigten Stand, nicht den schon errechneten, und aus einer Wiederholung führt sie zurück zum
 Bericht. Was hinter einer Seite liegt (Karte und Oberfläche), ist `inert`. Eine Seite ist ein Eintrag in `PAGES`; ihre
 Bedienelemente tragen `data-do="aktion"`.
+
+**Tasten im Menü:** Pfeile und W A S D bewegen den Fokus (`steer`), Enter und Leertaste drücken, Esc geht zurück. Wohin ein Pfeil
+führt, ergibt sich aus der Lage der Elemente (`nearest`); neue sind also von selbst erreichbar, solange sie Knopf, Feld oder
+`tabindex="0"` sind und nicht `aria-hidden`. Drei Ausnahmen: In den Einstellungen geht es Zeile für Zeile (`row`), bei den Regeln
+eines Gefechts Spalte für Spalte (`column`), weil links und rechts dort den Wert ändern, und in eine Auswahlgruppe hinein immer zur
+getroffenen Wahl. Gruppen wählen beim Wandern gleich mit, außer denen, durch die man auf dem Einrichtungsblatt nur hindurchkommt.
+`tests/menu.test.mjs` läuft das ganze Blatt so ab: Alles muss zu erreichen sein, und nichts darf sich dabei verstellen.
 
 ## 21. Partien auf zwei Geräten (`net.js`)
 
@@ -1277,3 +1310,80 @@ Wert. `verlauf.mjs` und `stats.html` rechnen das getrennt, ein Test hält sie gl
 Track“, „Global Privacy Control“ und abgeschalteter Einstellung `count`. Spielzeit läuft nur bei sichtbarem Fenster, laufender
 Partie und Eingaben in den letzten drei Minuten; Darstellung und Bildrate werden einmal nach zwei Minuten Spiel gemessen
 (`window.frames_`).
+
+## 23. Zwei an einer Tastatur (`duo.js`, `split.js`, `seat.js`, `split.css`)
+
+Zwei Spieler sitzen vor einem Bildschirm. Jeder hat eine Hälfte und seine Tasten, beide planen zur selben Zeit: Der eine zieht, der
+andere greift an. Sind beide fertig, läuft die Runde. Gespielt wird nur mit der Tastatur.
+
+**Tisch und Plätze.** Die Seite selbst ist der *Tisch* (`Game.mode == "hot"`): Er führt die Partie, speichert, zählt und zeigt alles
+Gemeinsame, also die ausgeführte Runde, Menüs und Ergebnis. Darüber liegen zwei Rahmen mit derselben Seite noch einmal, die *Plätze*
+(`?seat=1|2`, `Game.mode == "duo"`), jeder ein vollständiges Spiel aus der Sicht seiner Seite. Rahmen deshalb, weil `Game`, `View`,
+`GL` und `UI` je Seite nur einmal da sind: So hat jeder Spieler seine Kamera, seine Auswahl, seine Tafeln und im Nebel sein
+Wissen, ohne dass der übrige Code davon weiß. Der Preis: Beide Hälften rechnen im selben Faden und zeichnen mit derselben Karte.
+
+| Platz → Tisch | | Tisch → Platz | |
+| --- | --- | --- | --- |
+| `hello` `load` `drawn` | Seite läuft, Ladebalken, erstes Bild steht | `deal` | Spielstand samt Protokoll und halbfertigen Befehlen |
+| `up` | Partie angenommen | `turn` | Die Planung der Runde beginnt; mit Prüfzahl (`Net.print`) |
+| `plan` | Befehle, wie sie gerade stehen | `mate` | so weit ist der andere |
+| `seal` · `open` | fertig · doch noch nicht | `play` · `back` | Befehle beider Seiten · die eigenen zurück |
+| `seen` | Runde gesehen | `calm` | Menü offen (`hold`) oder Tisch zu sehen (`rest`) |
+| `lost` | Stand passt nicht: bitte neu austeilen | `do` | Befehl von der Tastatur: `step ok back next menu ready …` |
+| `snd` `sting` | Klang, Akzent der Musik | `keys` `set` | Aufschriften der Tasten, Einstellung |
+| `pace` `note` | Auslastung, bewährte Güte | `pace` | Güte |
+| `flat` · `fail` | 3D geht hier nicht · gar nichts geht | `flat` `toast` | beide wechseln auf die flache Karte, Meldung |
+| `awake` · `menu` | nach dem Ruhen steht ein frisches Bild · Pause | | |
+
+Tisch und Plätze rechnen jede Runde selbst (§3), verschickt werden nur Befehle. Halbfertige stehen in `Game.desk` und damit im
+Spielstand. `Duo.table` und `Duo.place` kennen kein DOM. Ein Platz hört nur auf die Seite, in der er steckt, und nur, wenn sie
+denselben Ursprung hat. Kommt aus einem Rahmen 20 s lang gar nichts oder, nachdem er sich schon gemeldet hat, 45 s nichts mehr,
+geht es mit einer Meldung zurück zum Titel (`look`): Manche Seiten dürfen keine Rahmen öffnen.
+
+**Wo die Runde zu sehen ist,** entscheidet `Duo.table.show`. Im Nebel und bei der Einstellung `rounds = "halves"` sieht sie jeder in
+seiner Hälfte, und wer schneller vorspult, wartet. Sonst fahren die Hälften auseinander, und der Tisch zeigt sie groß; bewegt sich
+nichts und fällt kein Schuss, bleiben sie zu. Die letzte Runde läuft immer auf dem Tisch: Mit der Partie endet der Nebel.
+
+**Es zeichnet nur, wer zu sehen ist.** Unter den Hälften ruht der Tisch (`Split.covers`), während er die Runde zeigt, ruhen die
+Plätze (`Seat.rest`). Vor dem Zusammenfahren wartet er auf ihr erstes frisches Bild (`awake`).
+
+**Tastatur.** Alle Tasten hört der Tisch, noch vor `input.js`; kein Rahmen bekommt je den Fokus. `Split.KEYS` ordnet der *Lage*
+einer Taste (`event.code`) einen Befehl zu, `Split.cap` nennt ihre Aufschrift auf diesem Gerät. Was ein Befehl gerade bewirkt,
+entscheidet `seat.js`: Der Cursor steht auf der Karte, springt von Ziel zu Ziel oder wandert durch die Knöpfe einer Tafel. Knöpfe
+drückt er mit `click()`, es gibt also keinen zweiten Weg durch die Oberfläche. Was OK auf dem Feld unter ihm täte, sagt `verb()`;
+danach richten sich der Befehl selbst und die Fußleiste. Was selten gebraucht wird, steht im Befehlsmenü (`Seat.menu`). Maus, Finger
+und Gamepad bewirken in den Hälften nichts. Belegte Tasten gelten auch mit Strg oder Alt, denn auf dem einen Ende der Tastatur
+liegt oft noch eine Hand, während am anderen gespielt wird; Kürzel mit freien Tasten bleiben dem Browser. Zwei Richtungstasten,
+die weniger als 70 ms auseinanderliegen (`SAME`), sind ein schräger Schritt. Gemessen wird am Zeitstempel des Ereignisses, sonst
+würden auf einem langsamen Rechner zwei gerade daraus.
+
+**Ein Wechsel für beide überrascht immer einen.** Während der eine noch vorspult, endet die Runde, und sein letzter Druck träfe
+schon die neue Planung. `meant(p, c)` in `split.js` lässt deshalb nach jedem Wechsel *Fertig* 650 ms und *OK* und *Weiter* 450 ms
+lang aus. Wer eine Taste beim Wechsel gerade hämmert, muss sie erst einmal kurz in Ruhe lassen, und zwischen zwei *Fertig* liegen
+immer 300 ms. Geht ein Menü oder am Ende der Bericht auf, war es womöglich der andere: Leertaste und Enter gelten dort erst nach
+900 ms (`echo` in `input.js`).
+
+**Zielen:** Kommandeursbefehle mit Ziel setzen den Cursor auf den nächsten Gegner, den sie treffen können (`prey`), *Weiter* geht
+von dort reihum zu den übrigen.
+
+**Der Cursor ist immer zu sehen.** An ihm hängt hier alles. Deshalb liegen seine Klammern auf der Schilderebene über Bäumen und
+Einheiten (`cur` in `Tags.draw`) statt wie sonst auf dem Boden (`hov` im Shader), und gerät er hinter ein Blatt in den oberen Ecken
+oder liegt die Gefechtsvorschau auf dem eigenen Schützen (`UI.kit.miss`), rückt die Karte beiseite (`clear` in `seat.js`).
+
+**Ein Platz hinterlässt nichts.** `Save` hält dort alles im Speicher, `Tally`, Musik und Menüs gibt es nicht. Die Einstellungen
+reisen im Namen des Rahmens, denn aus einer Datei geöffnet teilen Fenster keinen Speicher; aus demselben Grund geht alles über
+`postMessage`. Der Tisch spielt auch die Klänge beider Plätze, den linken links, den rechten rechts.
+
+**Selbsteinstellung:** Platz 2 meldet nur seine Auslastung, Platz 1 zählt beide zusammen und entscheidet für beide (`Auto` in
+`main.js`). Gemerkt wird das unter dem Namen der Karte mit dem Zusatz ` /2`: Zwei halbe Bilder kosten mehr als ein ganzes.
+
+**Beim Weiterbauen:**
+- Alles Neue in der Oberfläche muss ohne Maus gehen. Ein Knopf mit `data-a` in `#hud [data-n=dos]` oder in einer Tafel genügt, der
+  Cursor findet ihn; sonst gehört eine Zeile in `Seat.menu`.
+- Eine neue Taste steht in `Split.KEYS` (beide Spieler), auf der Tafel zum Platznehmen (`card`), in der Fußleiste (`Seat.act`) und
+  im Handbuch (`hands` in `menu.js`).
+- Was speichert, zählt, Musik macht oder ein Menü öffnet, fragt vorher `Seat.on`.
+- Der Tisch weiß alles. Im Nebel darf er deshalb nichts zeigen, solange die Partie läuft.
+
+Ausprobieren: `?quick=k1&mode=hot`. `Split.state` sagt, was zu sehen ist (`join` Platz nehmen, `halves`, `whole`, `""`), und
+`document.querySelector("#split iframe").contentWindow` führt in einen Platz.

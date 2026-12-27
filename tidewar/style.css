@@ -286,13 +286,14 @@ kbd {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Auch keine Übergänge von 0.01ms: Wer gleich nach einer Änderung misst, bekäme noch den alten Wert */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
   }
 }
 html.calm *,
@@ -300,7 +301,7 @@ html.calm *::before,
 html.calm *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition: none !important;
 }
 
 /* ---- Ladebild ---- */

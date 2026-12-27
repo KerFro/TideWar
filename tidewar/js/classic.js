@@ -56,6 +56,7 @@ const Classic = (() => {
   let glide = null, // laufende Kamerafahrt
     grip = null, // Zoom um den Zeiger: { px, py, x, z }
     free = false, // Spieler hat beim Abspielen selbst geschwenkt
+    slack = 0, // So viele Punkte darf es rechts über den Kartenrand hinausgehen
     shake = 0,
     q = 50, // Bildpunkte je Feldradius
     ox = 0, // Bildpunkt des Weltursprungs
@@ -70,11 +71,11 @@ const Classic = (() => {
     kHome = () => clamp(max(kFit(), 25 + min(W, H) * 0.03), kFit(), kNear());
   function hold() {
     A.k = clamp(A.k, kFit(), kNear());
-    const f = (v, a, b, half) => {
+    const f = (v, a, b, half, more = 0) => {
       const m = min(2.4, half * 0.3) + RIM;
-      return b - a + 2 * m <= 2 * half ? (a + b) / 2 : clamp(v, a - m + half, b + m - half);
+      return b - a + 2 * m <= 2 * half ? clamp(v, (a + b) / 2, (a + b) / 2 + more) : clamp(v, a - m + half, b + m - half + more);
     };
-    A.x = f(A.x, box.x0, box.x1, wide() / 2 / A.k);
+    A.x = f(A.x, box.x0, box.x1, wide() / 2 / A.k, slack / A.k);
     A.z = f(A.z, box.z0, box.z1, high() / 2 / A.k);
   }
   /** Fährt zu einem Weltort; o: { ms, k }. Ohne ms gleitet sie weich hinterher, ms = 0 springt. */
@@ -3198,7 +3199,7 @@ const Classic = (() => {
       G.setLineDash([]);
     }
     G.globalAlpha = 1;
-    if (Game.phase == "plan")
+    if (Game.laid())
       for (const l of mk.lines) {
         if (l.kind == "attack") continue;
         way(l);
@@ -3207,7 +3208,7 @@ const Classic = (() => {
       const [x, y] = Hex.pos(mk.sel.c, mk.sel.r);
       frame6(x, y, 0.95 - 0.025 * pulse, "#ffd54f", 0.075);
     }
-    if (mk.hov) {
+    if (mk.hov && !Seat.on) {
       const [x, y] = Hex.pos(mk.hov.c, mk.hov.r);
       G.setLineDash([0.13, 0.1]);
       G.lineDashOffset = -time * 0.25;
@@ -3263,7 +3264,7 @@ const Classic = (() => {
   }
   /** Über den Einheiten: Schüsse, Fadenkreuze, Schemen. */
   function marksHigh() {
-    if (!mk || Game.phase != "plan") return;
+    if (!mk || !Game.laid()) return;
     for (const f of mk.ghosts) {
       f.alpha = f.build ? 0.8 : 0.62;
       G.globalAlpha = 0.9;
@@ -3851,7 +3852,7 @@ const Classic = (() => {
       low = a.p == 1 || (d.p != 1 && d.p == 2);
     return { top: low ? B1 : A1, bot: low ? A1 : B1, att: A1, def: B1, e, k: 0, sc: null };
   }
-  const NAMES = { ".": "Plains", f: "Forest", m: "Mountains", c: "City", F: "Factory", P: "Harbor", "~": "Shallow water", d: "Deep water", O: "Oil rig", b: "Beach", s: "Tidal flat", A: "Airfield", H: "Headquarters", L: "Radar station", R: "Ruins" };
+  const NAMES = { ".": "Plains", f: "Forest", m: "Mountains", c: "City", F: "Factory", P: "Harbour", "~": "Shallow water", d: "Deep water", O: "Oil rig", b: "Beach", s: "Tidal flat", A: "Airfield", H: "Headquarters", L: "Radar station", R: "Ruins" };
   function drawDuel() {
     const z = duel,
       T = z.k * LONG,
@@ -5004,7 +5005,7 @@ const Classic = (() => {
       const x = toX(f.x),
         y = toY(crown(f)) - 5;
       return x < -40 || y < -40 || x > W + 40 || y > H + 40 ? null : [x, y, s];
-    });
+    }, Seat.on && mk && mk.hov && !duel && Game.phase != "play" ? { ...mk.hov, kind: mk.kind, dim: Seat.aside, at: (x, z) => [toX(x), toY(z)] } : null);
   }
   /** Belagertes Hauptquartier: gestrichelter roter Rand wie im Original, dazu Rauch. */
   function trouble() {
@@ -5111,6 +5112,7 @@ const Classic = (() => {
     },
     /** Wie pan, aber als ruhige Fahrt. */
     shift: (dx, dy, ms) => go(A.x - dx / B.k, A.z - dy / B.k, { ms }),
+    slack: (px) => (slack = px),
     get busy() {
       return !!glide;
     },

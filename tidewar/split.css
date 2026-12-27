@@ -1,0 +1,242 @@
+/* Geteilter Bildschirm (split.js): zwei Rahmen über dem Tisch, dazwischen die Naht, davor die Tafeln zum Platznehmen.
+   Wie die Oberfläche in einer Hälfte aussieht, steht in hud.css (.h-seat). */
+#split {
+  --x: calc(1px * var(--u));
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.s-half {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(50% - 2px);
+  width: round(down, 50% - 2px, 1px); /* ganze Pixel, sonst zeichnet der Rahmen unscharf; ältere Browser bleiben bei der Zeile davor */
+  overflow: hidden;
+  background: var(--ink);
+  transition: transform 0.44s cubic-bezier(0.6, 0, 0.3, 1);
+}
+.s-p1 {
+  --c: #6cb8ee;
+  --b: var(--p1);
+  left: 0;
+}
+.s-p2 {
+  --c: #ff8b74;
+  --b: var(--p2);
+  right: 0;
+}
+.s-half iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+}
+.s-seam {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 6px;
+  margin-left: -3px;
+  background: linear-gradient(90deg, var(--ink) 0 2px, var(--brass) 2px 4px, var(--ink) 4px);
+  transition: opacity 0.12s 0.36s; /* erst, wenn sich die Hälften treffen */
+}
+/* Solange der Tisch verdeckt ist, sagt jede Hälfte ihre Bildrate selbst */
+#split:not(.s-whole) ~ #rate {
+  display: none;
+}
+/* Der Tisch führt die Runde vor */
+.s-whole {
+  pointer-events: none;
+}
+.s-whole .s-p1 {
+  transform: translateX(-101%);
+}
+.s-whole .s-p2 {
+  transform: translateX(101%);
+}
+.s-whole .s-seam {
+  opacity: 0;
+  transition-delay: 0s;
+}
+.calm .s-half {
+  transition: opacity 0.16s;
+}
+.calm .s-whole .s-half {
+  transform: none;
+  opacity: 0;
+}
+
+/* ---- Platz nehmen ---- */
+.s-card {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: calc(20 * var(--x)) calc(20 * var(--x)) calc(70 * var(--x));
+  overflow: auto;
+  background:
+    radial-gradient(120% 90% at 50% 0, color-mix(in srgb, var(--b) 22%, transparent), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(239, 229, 207, 0.035) 0 1px, transparent 0 calc(80 * var(--x))),
+    repeating-linear-gradient(0deg, rgba(239, 229, 207, 0.035) 0 1px, transparent 0 calc(80 * var(--x)));
+  background-color: var(--ink); /* eigens, damit das Blatt auch deckt, wo ein Browser color-mix noch nicht kennt */
+  transition: opacity 0.35s, visibility 0.35s;
+}
+.s-sat .s-card {
+  opacity: 0;
+  visibility: hidden;
+}
+.s-box {
+  display: grid;
+  gap: calc(26 * var(--x));
+  width: min(calc(460 * var(--x)), 100%);
+}
+.s-box header {
+  display: flex;
+  align-items: center;
+  gap: calc(18 * var(--x));
+}
+.s-emb {
+  flex: none;
+  width: calc(76 * var(--x));
+  height: calc(76 * var(--x));
+  color: var(--c);
+}
+.s-emb svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.s-box h2 {
+  font-size: calc(30 * var(--x));
+}
+.s-box header p {
+  margin-top: calc(4 * var(--x));
+}
+#split kbd {
+  display: inline-block;
+  min-width: calc(28 * var(--x));
+  padding: calc(7 * var(--x)) calc(8 * var(--x));
+  border: 1px solid rgba(239, 229, 207, 0.42);
+  border-bottom-width: calc(3 * var(--x));
+  background: rgba(239, 229, 207, 0.08);
+  color: var(--paper);
+  font-size: calc(14 * var(--x));
+  text-align: center;
+}
+.s-keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: calc(30 * var(--x));
+}
+.s-cross {
+  display: grid;
+  grid-template-columns: repeat(3, calc(38 * var(--x)));
+  grid-auto-rows: calc(38 * var(--x));
+  gap: calc(4 * var(--x));
+}
+#split .s-cross kbd {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 0;
+  font-size: calc(16 * var(--x));
+}
+.s-up {
+  grid-column: 2;
+}
+.s-left {
+  grid-column: 1;
+}
+.s-keys dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: calc(7 * var(--x)) calc(12 * var(--x));
+  margin: 0;
+}
+.s-keys dt {
+  justify-self: end;
+}
+.s-keys dd {
+  margin: 0;
+}
+.s-rule {
+  padding-top: calc(18 * var(--x));
+  border-top: 1px solid var(--hair);
+  color: #cfd6d2;
+}
+.s-box footer {
+  display: grid;
+  align-items: center;
+  min-height: calc(52 * var(--x));
+}
+.s-box footer > * {
+  grid-area: 1 / 1;
+}
+.s-load {
+  height: calc(4 * var(--x));
+  background: var(--hair);
+}
+.s-load i {
+  display: block;
+  height: 100%;
+  background: var(--b);
+  transform: scaleX(0);
+  transform-origin: 0 0;
+  transition: transform 0.2s linear;
+}
+.s-go,
+.s-in {
+  visibility: hidden;
+  font-size: calc(18 * var(--x));
+  font-weight: 600;
+}
+.s-go kbd {
+  margin: 0 calc(4 * var(--x));
+}
+.s-in {
+  color: var(--c);
+}
+.s-in .ic {
+  margin-right: calc(8 * var(--x));
+}
+.s-here .s-load,
+.s-ready .s-go {
+  visibility: hidden !important;
+}
+.s-here .s-go,
+.s-ready .s-in {
+  visibility: visible;
+}
+.s-ready:not(.s-here) .s-load {
+  align-self: end;
+}
+
+/* ---- Ausweg für Maus und Finger ---- */
+.s-esc {
+  position: absolute;
+  left: 50%;
+  bottom: calc(76 * var(--x)); /* über den Fußleisten: Dort steht, was die Tasten gerade tun */
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--x));
+  padding: calc(8 * var(--x)) calc(8 * var(--x)) calc(8 * var(--x)) calc(16 * var(--x));
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--ink);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  transition: opacity 0.2s, visibility 0.2s;
+}
+.s-esc kbd {
+  margin-right: calc(8 * var(--x));
+}
+.s-sat:not(.s-ask) .s-esc,
+.s-whole .s-esc {
+  opacity: 0;
+  visibility: hidden;
+}

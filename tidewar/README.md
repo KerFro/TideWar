@@ -24,7 +24,8 @@ können. Gewonnen hat, wer das Hauptquartier nimmt oder als Letzter steht.
 
 - **Kampagne**: acht Missionen mit eigener Geschichte, Vorspann, Entscheidungen und je drei Orden
 - **Gefecht** gegen vier Stufen der KI auf 18 Karten oder auf Zufallskarten (gleicher Code = gleiche Karte)
-- **Zu zweit an einem Gerät**, auch mit Nebel des Krieges
+- **Zu zweit an einer Tastatur**: Der Bildschirm ist geteilt, jeder hat seine Hälfte und seine Tasten, beide planen gleichzeitig.
+  Auch mit Nebel des Krieges
 - **Fernpartie per Brief**: Jede Runde wird ein kurzer Text, den man sich per Messenger schickt. Dafür braucht es keinen
   Server, es läuft also auch auf GitHub Pages
 - Kampagne, Gefecht und Zweierpartie merken sich je einen eigenen Spielstand, Fernpartien laufen beliebig viele nebeneinander
@@ -45,6 +46,24 @@ Maus, Finger, Tastatur und Gamepad. Alle Tasten stehen im Spiel unter *Manual �
 | `G` | Gefahrenbereich der Gegner |
 | `Strg Z` `Strg Y` | zurück, wiederholen |
 
+**Zu zweit** gilt nur die Tastatur. Was die Tasten gerade bewirken, steht in jeder Hälfte unten, alles Übrige im Befehlsmenü.
+
+![Geteilter Bildschirm: Links wählt Meridian einen Weg für seinen Panzer, rechts zielt Cinder auf ein Jagdflugzeug](../docs/bilder/zu-zweit.jpg)
+
+| Spieler 1, links | Spieler 2, rechts | Wirkung |
+| --- | --- | --- |
+| `W` `A` `S` `D` | `↑` `←` `↓` `→` | Cursor bewegen, zwei zugleich: schräg |
+| `Leertaste` | `Enter` | auswählen, befehlen |
+| `Q` · `E` | `⌫` · `L` | zurück · nächste Einheit ohne Befehl |
+| `R` | `O` | Befehlsmenü |
+| `F` | `P` | fertig; noch einmal: doch nicht |
+| `1` `2` `3` | `8` `9` `0` | Befehle des Kommandeurs |
+| `X` · `Z` (deutsche Tastatur: `Y`) | `.` · `,` | bleibt stehen · zurücknehmen |
+| `C` · `V` | `J` · `K` | ganze Karte · Gefahrenbereich der Gegner |
+
+Spieler 2 kann auch den Ziffernblock nehmen. Nach jeder Planung läuft die Runde groß für beide, im Nebel sieht sie jeder in seiner
+Hälfte (*Settings → Play → Two players watch a round*).
+
 ## Aufbau
 Zuerst [docs/ARCHITEKTUR.md](../docs/ARCHITEKTUR.md) lesen: Dateien, Schnittstellen und Regeln, an die sich alle halten.
 
@@ -63,6 +82,7 @@ Zuerst [docs/ARCHITEKTUR.md](../docs/ARCHITEKTUR.md) lesen: Dateien, Schnittstel
 | `tween.js tags.js` | Uhr und Schilder für beide Darstellungen |
 | `audio.js score.js sfx.js` | Mischpult, Musik, Geräusche |
 | `ui.js menu.js art.js mini.js input.js` | Oberfläche, Menüs, Porträts und Symbole, Übersichtskarte, Eingabe |
+| `duo.js split.js seat.js` | zwei an einer Tastatur: Ablauf, geteilter Bildschirm, ein Platz |
 | `tally.js` | Zähler, siehe [Wie oft wird gespielt?](#wie-oft-wird-gespielt) |
 | `main.js` | Start, Bildschleife, Tonregie (wird zuletzt geladen) |
 
@@ -74,8 +94,8 @@ Infanterie, Fahrzeuge, Panzer, Helis, Jets, Schiffe, U-Boote (a = 10, b = 11), S
 ## Wie oft wird gespielt?
 Das steht auf der **[Auswertung](https://kerfro.github.io/TideWar/tidewar/stats.html)**, im Spiel unter *Credits* verlinkt: Starts und
 Partien insgesamt, heute, in 7 und in 30 Tagen, dazu Verlauf, Spielarten, Siegquote, Kampagne, Spielzeit, Geräte und Bildrate, auf
-Wunsch als CSV. Gezählt wird ab dem Tag, an dem diese Fassung auf `main` kommt; frühere Starts kennt niemand. Neue Zahlen
-erscheinen nach etwa zehn Minuten.
+Wunsch als CSV. Gezählt wird seit dem 27. Dezember 2026, über alle Fassungen des Spiels hinweg; frühere Starts kennt niemand.
+Neue Zahlen erscheinen nach etwa zehn Minuten.
 
 **Nach dem Zusammenführen passiert alles von selbst.** So siehst du in zwei Minuten, ob es läuft:
 
@@ -117,7 +137,7 @@ node --test --test-concurrency=4 "tests/*.test.mjs"
 
 Einzeln geht es schneller, etwa `node --test tests/core.test.mjs` nach einer Änderung an den Regeln oder
 `node --test tests/e2e.test.mjs` für das ganze Spiel im Browser. Ob eine Änderung an den Zahlen fair bleibt, zeigt
-`node tests/balance.mjs`: Die KI spielt hunderte Partien gegen sich selbst. `node tests/affe.mjs` lässt neun Zufallsspieler
+`node tests/balance.mjs`: Die KI spielt hunderte Partien gegen sich selbst. `node tests/affe.mjs` lässt zehn Zufallsspieler
 wild durchs Spiel klicken und findet Abstürze, an die kein Test gedacht hat, `node tests/feldzug.mjs` spielt die ganze
 Kampagne von der ersten bis zur letzten Mission durch. Bildschirmfotos ohne Handarbeit macht
 `node tests/shot.mjs bild.png --query "quick=k1"`.

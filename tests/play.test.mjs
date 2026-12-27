@@ -1,4 +1,5 @@
-// Prüft den Spielablauf ohne Browser: Auswahl, Befehle, Runden, Abspielen, Hotseat, Online, Wiederholung.
+// Prüft den Spielablauf ohne Browser: Auswahl, Befehle, Runden, Abspielen, Online, Wiederholung. Zu zweit an einem Gerät:
+// duo.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { core, essence, rng } from "./lib/core.mjs";
@@ -396,28 +397,6 @@ test("Ganze Partie gegen die KI: Anzeige und Stand bleiben gleich, nichts Verbor
   }
 });
 
-test("Hotseat mit Nebel: weitergeben, eigene Sicht, erst zuschauen, dann planen", async () => {
-  const { Game: G } = load(),
-    seen = [];
-  G.on("phase", (k) => seen.push(k[0] + G.p + "/" + G.viewer));
-  G.start({ mode: "hot", M: Maps.classic(0), opt: { seed: 3, fog: 1 } });
-  for (let i = 0; i < 2; i++)
-    for (const p of [1, 2]) {
-      await until(G, "pass");
-      assert.equal(G.p, p);
-      assert.equal(G.viewer, p);
-      G.go();
-      await until(G, "plan");
-      assert.equal(G.p, p);
-      G.advise();
-      G.end();
-    }
-  await until(G, "pass");
-  assert.equal(G.S.rd, 3);
-  assert.deepEqual(seen, ["p1/1", "p1/1", "p2/2", "p2/2", "p1/1", "p1/1", "p1/1", "p2/2", "p2/2", "p2/2", "p1/1"]);
-  G.quit();
-});
-
 /** Alles, was die Seiten zu sehen bekommen, in der Reihenfolge der Vorführung: { "Runde/Seite": [Ereignisse] }, mit „+“ beim
     zweiten Zusehen. */
 const watch = (G) => {
@@ -445,44 +424,6 @@ const book = (G, v, skip = 0, n = 12) => {
   );
   return o;
 };
-
-test("Hotseat mit Nebel: Wer nach dem Laden weiterspielt, bekommt die letzte Runde genauso vorgeführt wie ohne Laden", async () => {
-  const play = async (reload) => {
-    const { Game: G } = load(),
-      o = watch(G);
-    G.start({ mode: "hot", M: Maps.classic(1), opt: { seed: 9, fog: 1 } });
-    for (let i = 0; i < 5; i++)
-      for (const p of [1, 2]) {
-        await until(G, "pass");
-        if (reload && i == 4) {
-          // einmal vor Spieler 1, einmal vor Spieler 2, der noch nicht zugesehen hat
-          const s = JSON.parse(JSON.stringify(G.save()));
-          G.resume(s);
-          await until(G, "pass");
-          assert.equal(G.p, p);
-        }
-        G.go();
-        await until(G, "plan");
-        G.advise();
-        G.end();
-      }
-    await until(G, "pass");
-    const log = [1, 2].map((v) => book(G, v));
-    G.quit();
-    return { o, log };
-  };
-  const a = await play(false),
-    b = await play(true);
-  assert.deepEqual(Object.keys(a.o).sort(), ["1/1", "1/2", "2/1", "2/2", "3/1", "3/2", "4/1", "4/2"]);
-  assert.ok(a.o["4/1"].length > 5 && a.o["4/2"].length > 5);
-  assert.deepEqual(b.o, a.o);
-  // Das Protokoll beider Seiten ist genau das, was jede gesehen hat; die eben gespielte Runde kennt es schon
-  for (const v of [1, 2]) {
-    const { [`5/${v}`]: neu, ...l } = a.log[v - 1];
-    assert.ok(neu.length);
-    assert.deepEqual(l, Object.fromEntries(Object.entries(a.o).filter(([k]) => k.endsWith("/" + v))));
-  }
-});
 
 test("Protokoll nach dem Laden: genau das, was zu sehen war, auch gegen die KI im Nebel; ältere Runden fallen weg", async () => {
   for (const fog of [0, 1]) {
@@ -570,7 +511,9 @@ test("Letzte Runde noch einmal: zeigt dasselbe, kostet keinen Befehl und kein R�
 });
 
 test("Beim Zusehen angeklickt: Die Auswahl ist nur zum Ansehen da und reicht nicht in die nächste Planung", async () => {
-  for (const mode of ["ai", "hot"]) {
+  // Wer an einem Gerät neben dem anderen sitzt (duo), sieht jede Runde selbst; die Gegenseite tut hier nichts
+  const beside = { turn: async () => {}, swap: async (S, l) => ({ l: [l, []], apart: true }), seen() {} };
+  for (const mode of ["ai", "duo"]) {
     const { Game: G } = load(),
       roles = new Set();
     let seen = 0;
@@ -582,22 +525,19 @@ test("Beim Zusehen angeklickt: Die Auswahl ist nur zum Ansehen da und reicht nic
       if (G.sel && G.sel.u) seen++;
       G.marks();
     });
-    G.start({ mode, M: Maps.classic(1), opt: { seed: 4 }, lvl: 1 });
+    G.start({ mode, M: Maps.classic(1), opt: { seed: 4 }, lvl: 1, link: mode == "duo" ? beside : null });
     for (let rd = 1; rd <= 4; rd++) {
-      for (const p of mode == "hot" ? [1, 2] : [1]) {
-        if (mode == "hot") await until(G, "pass"), G.go();
-        await until(G, "plan");
-        for (const again of rd > 1 ? [0, 1] : [0]) {
-          if (again) assert.equal(await G.rerun(), true);
-          const at = `${mode}, Runde ${rd}, Spieler ${p}${again ? ", noch einmal angesehen" : ""}`;
-          assert.equal(G.sel, null, at);
-          G.marks();
-          for (let i = 0; i < G.S.G.length; i++) G.look(i % G.S.W, (i / G.S.W) | 0);
-          roles.add(G.role() + again);
-        }
-        G.advise();
-        G.end();
+      await until(G, "plan");
+      for (const again of rd > 1 ? [0, 1] : [0]) {
+        if (again) assert.equal(await G.rerun(), true);
+        const at = `${mode}, Runde ${rd}${again ? ", noch einmal angesehen" : ""}`;
+        assert.equal(G.sel, null, at);
+        G.marks();
+        for (let i = 0; i < G.S.G.length; i++) G.look(i % G.S.W, (i / G.S.W) | 0);
+        roles.add(G.role() + again);
       }
+      G.advise();
+      G.end();
       for (let k = 0; k < 4000 && G.S.rd == rd; k++) await tick();
     }
     G.quit();
@@ -606,41 +546,11 @@ test("Beim Zusehen angeklickt: Die Auswahl ist nur zum Ansehen da und reicht nic
   }
 });
 
-test("Letzte Runde noch einmal, zu zweit: ohne Nebel aus beider Sicht, mit Nebel nur aus der eigenen", async () => {
-  for (const fog of [0, 1]) {
-    const { Game: G } = load(),
-      o = watch(G);
-    G.start({ mode: "hot", M: Maps.classic(1), opt: { seed: 4, fog } });
-    for (const p of [1, 2, 1, 2]) {
-      await until(G, "pass");
-      G.go();
-      await until(G, "plan");
-      if (p == 2 && G.S.rd == 2) {
-        const held = JSON.stringify(G.held);
-        await G.rerun();
-        assert.equal(G.p, 2);
-        assert.equal(G.viewer, 2);
-        assert.equal(JSON.stringify(G.held), held);
-      }
-      G.advise();
-      G.end();
-    }
-    const v = fog ? 2 : 0;
-    assert.ok(o["1/" + v].length > 3);
-    assert.deepEqual(o[`1/${v}+`], o["1/" + v]);
-    assert.deepEqual(
-      Object.keys(o).filter((k) => k.endsWith("+")),
-      [`1/${v}+`],
-    );
-    G.quit();
-  }
-});
-
 test("Wer während der entscheidenden Runde das Fenster schließt, spielt sie noch einmal und gewinnt wieder", async () => {
   // Spieler 1 vernichtet die letzte Einheit der Gegenseite, die keine Basis mehr hat
   const near = (S) => [add(S, "A", 1, 3, 3), add(S, "T", 2, 5, 3, { hp: 1 })],
     copy = (G) => JSON.parse(JSON.stringify(G.save()));
-  for (const mode of ["ai", "hot", "net"]) {
+  for (const mode of ["ai", "net"]) {
     const { Game: G } = load(),
       b = board(meadow()),
       S = Sim.create(b.M, b.opt),
@@ -659,20 +569,9 @@ test("Wer während der entscheidenden Runde das Fenster schließt, spielt sie no
       return l;
     };
     const go = async () => {
-      if (mode == "hot") {
-        for (const p of [1, 2]) {
-          await until(G, "pass");
-          assert.equal(G.p, p);
-          G.go();
-          await until(G, "plan");
-          if (p == 1 && !G.l.length) G.put(shot[0]);
-          G.end();
-        }
-      } else {
-        await until(G, "plan");
-        if (!G.l.length) G.put(shot[0]);
-        G.end();
-      }
+      await until(G, "plan");
+      if (!G.l.length) G.put(shot[0]);
+      G.end();
       await until(G, "over");
     };
     G.start({ mode, S, me: 1, lvl: 1, link: mode == "net" ? link() : null });
@@ -682,23 +581,14 @@ test("Wer während der entscheidenden Runde das Fenster schließt, spielt sie no
     for (const k of ["play1", "win", "over1"]) {
       const s = saved[k];
       assert.ok(s, mode + " " + k);
-      assert.deepEqual([s.S.over, s.S.rd, s.S.U.length, s.log.length, s.l], [0, 2, 2, 0, mode == "hot" ? [] : shot], mode + " " + k);
-      assert.deepEqual(s.held, mode == "hot" ? shot : null);
+      assert.deepEqual([s.S.over, s.S.rd, s.S.U.length, s.log.length, s.l], [0, 2, 2, 0, shot], mode + " " + k);
       if (mode == "net") assert.equal(s.net.back, true, "der Brief der Gegenseite kommt zurück in den Spielstand");
       assert.deepEqual(essence(s.S), essence(s.init));
     }
     over.length = 0;
     const s = saved.play1;
     G.resume(s, mode == "net" ? link() : null);
-    if (mode == "hot") {
-      // Spieler 1 war schon fertig
-      await until(G, "pass");
-      assert.equal(G.p, 2);
-      G.go();
-      await until(G, "plan");
-      G.end();
-      await until(G, "over");
-    } else await go();
+    await go();
     assert.deepEqual(over, [[1, 2]], mode + " nach dem Laden");
     assert.equal(G.log.length, 1);
     G.quit();
@@ -1156,15 +1046,9 @@ test("Züge im Nebel: zu sehen ist nur, wo die Einheit auch stehend zu sehen wä
     Game.on("ev", (x, o) => x.e == "move" && x.id == e.id && out.push(["Zug", o.on?.map(Number).join("") ?? "alles", !!o.hide]));
     if (hot) {
       // Zwei vor einem Schirm: Was einem von beiden verborgen ist, bleibt es beim gemeinsamen Zuschauen
-      Game.start({ mode: "hot", S });
-      for (let i = 0; i < 400 && Game.S.rd < 3; i++) {
-        if (Game.phase == "pass") Game.go();
-        else if (Game.phase == "plan") {
-          if (Game.p == 2) assert.ok(Game.put(l[0]));
-          Game.end();
-        }
-        await tick();
-      }
+      const both = (S) => (S.rd > 2 ? new Promise(() => {}) : Promise.resolve((Game.desk[2] = l)));
+      Game.start({ mode: "hot", S, link: { both, show: async () => false } });
+      for (let i = 0; i < 400 && Game.S.rd < 3; i++) await tick();
     } else {
       Game.start({ mode: "net", S, me: 1, link: { swap: async () => l } });
       await until(Game, "plan");
@@ -1254,7 +1138,7 @@ test("Nebel: Wer im Wald aussteigt oder in der Stadt zu den Waffen greift, bleib
   assert.deepEqual(await see(false), ["aus 7,0"], "nur wer auf freiem Feld aussteigt, ist zu sehen");
   assert.deepEqual(await see(true), ["aus 6,1", "aus 7,0", "m 8,1"], "von nebenan alles");
 });
-test("Speichern, während die KI rechnet oder Spieler 2 plant: Kein Befehl geht verloren", async () => {
+test("Speichern, während die KI rechnet: Kein Befehl geht verloren", async () => {
   const { Game: G } = load(),
     copy = () => JSON.parse(JSON.stringify(G.save()));
   // Der Spieler ist fertig, die KI noch nicht
@@ -1264,41 +1148,9 @@ test("Speichern, während die KI rechnet oder Spieler 2 plant: Kein Befehl geht 
   const l = G.l;
   assert.ok(l.length > 3);
   G.end();
-  let s = copy();
+  const s = copy();
   assert.equal(s.S.rd, 1);
   assert.deepEqual(s.l, l);
-  G.quit();
-  // Zu zweit: Spieler 1 ist fertig, Spieler 2 hat erst einen Teil geplant
-  G.start({ mode: "hot", M: Maps.classic(0), opt: { seed: 6, fog: 1 } });
-  await until(G, "pass");
-  G.go();
-  await until(G, "plan");
-  G.advise();
-  const a = G.l;
-  s = copy();
-  assert.deepEqual([s.l.length, s.held], [a.length, null]);
-  G.end();
-  await until(G, "pass");
-  assert.equal(copy().held.length, a.length, "auch während der Übergabe");
-  G.go();
-  await until(G, "plan");
-  assert.equal(G.p, 2);
-  G.advise();
-  const b = G.l;
-  s = copy();
-  G.quit();
-  G.resume(s);
-  await until(G, "pass");
-  assert.equal(G.p, 2, "es geht bei Spieler 2 weiter");
-  assert.deepEqual(copy().l, b, "Schließen vor dem Weiterspielen verliert auch nichts");
-  G.go();
-  await until(G, "plan");
-  assert.deepEqual(G.l, b);
-  G.end();
-  await until(G, "pass");
-  assert.deepEqual([G.S.rd, G.p], [2, 1]);
-  assert.deepEqual(G.log[0], [a, b]);
-  assert.equal(G.save().held, null);
   G.quit();
 });
 test("Flutwarnung: zählt den Bug wie die Regel und sieht auch den übernächsten Pegel", async () => {

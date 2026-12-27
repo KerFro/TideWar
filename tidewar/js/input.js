@@ -26,7 +26,7 @@ const Input = (() => {
     [", and .", "Turn the map"],
     ["H, V", "Headquarters, whole map"],
     ["X, Shift X", "Skip this event, skip the round"],
-    ["P", "Pause the playback"],
+    ["P, R", "Pause the playback, change its speed"],
     ["M", "Music on or off"],
   ];
   let cv = null,
@@ -59,11 +59,12 @@ const Input = (() => {
   // Vorspulen der Commit der nächsten Runde und aus einem Doppelklick die Antwort auf die Rückfrage.
   const LULL = 350, // so dicht folgt ein Druck dem anderen (ms)
     BLINK = 250, // schneller hat niemand bemerkt, dass sich etwas geändert hat
-    TALK = 900; // nach dem letzten Satz eines Gesprächs: Auf dem Handy liegt „Commit“ genau dort, wo eben noch „Continue“ war
+    TALK = 900; // nach dem letzten Satz eines Gesprächs: Auf dem Handy liegt „Commit“ genau dort, wo eben noch „Continue“ war. Und zu
+  // zweit an einer Tastatur, wenn ein Menü aufgeht: Der eine hat es geöffnet, der andere drückt noch für das Bild davor
   let last = { k: "", x: 0, y: 0, t: -1e9, at: "" }, // letzter Druck und worauf er wirkte
     here = "", // worauf ein Druck jetzt wirkt,
     since = -1e9, // seit wann,
-    alone = false, // und ob es von selbst dazu kam, weil das Abspielen zu Ende war
+    alone = false, // und ob es von selbst dazu kam, weil das Abspielen zu Ende war, oder durch den anderen
     dumb = ""; // verschluckte Taste: Auch ihr Loslassen bewirkt nichts
   /** Abspielen und Gespräche zählen als eins: Dort darf jeder so schnell weiterdrücken, wie er mag. */
   function where() {
@@ -75,7 +76,7 @@ const Input = (() => {
   function mark(t) {
     const w = where();
     if (w == here) return;
-    alone = here == "play" ? !Menu.page || Menu.page == "result" : w == "play" && UI.drift;
+    alone = here == "play" ? !Menu.page || Menu.page == "result" || !!Split.state : w == "play" && UI.drift;
     here = w;
     since = t;
   }
@@ -85,7 +86,7 @@ const Input = (() => {
       t = now - e.timeStamp < 3000 ? min(now, e.timeStamp) : now, // wann gedrückt wurde, auch wenn der Rechner erst jetzt dazu kommt
       { clientX: x = 0, clientY: y = 0 } = e;
     mark(now);
-    const quick = t - since < BLINK,
+    const quick = t - since < (alone && Split.state && k != "click" ? TALK : BLINK),
       late =
         here != last.at &&
         (k == last.k && hypot(x - last.x, y - last.y) < 40
@@ -277,13 +278,17 @@ const Input = (() => {
       if (c < 0 || r < 0 || c >= V.W || r >= V.H) return;
       h = { c, r };
     }
+    point(h.c, h.r);
+  }
+  /** Setzt den Cursor auf ein Feld und holt es ins Bild. */
+  function point(c, r, quiet) {
     hot = null;
-    Game.hover(h.c, h.r);
-    say("hover");
-    const p = View.project(h.c, h.r),
+    Game.hover(c, r);
+    if (!quiet) say("hover");
+    const p = View.project(c, r),
       a = cv.clientWidth,
       b = cv.clientHeight;
-    if (!p || p[0] < a * 0.14 || p[0] > a * 0.86 || p[1] < b * 0.16 || p[1] > b * 0.76) View.cam.to(h.c, h.r, { ms: 260 });
+    if (!p || p[0] < a * 0.14 || p[0] > a * 0.86 || p[1] < b * 0.16 || p[1] > b * 0.76) View.cam.to(c, r, { ms: 260 });
   }
   const mid = () => View.pick(cv.clientWidth / 2, cv.clientHeight / 2) || { c: 0, r: 0 };
   /** Wählt u aus und holt es ins Bild. */
@@ -391,25 +396,29 @@ const Input = (() => {
       case "home":
         take();
         return void View.cam.home(Game.p || 1);
-      case "v": {
-        // Zurück geht es nur, solange niemand die Übersicht selbst verschoben hat
-        const was = View.cam.state(),
-          same = wide && JSON.stringify(was) == wide.at;
-        if (same) View.cam.restore(wide.was, 600);
-        else View.cam.all(600);
-        wide = same ? null : { was, at: JSON.stringify(View.cam.state()) };
-        return;
-      }
+      case "v":
+        return overview();
       case "x":
         return Game.skip(e.shiftKey ? 2 : 1);
       case "p":
         if (Game.phase == "play") Game.pause = !Game.pause;
+        return;
+      case "r":
+        if (Game.phase == "play") UI.toggle("rate");
         return;
       case "?":
       case "f1":
         take();
         return void Menu.open("manual");
     }
+  }
+  /** Ganze Karte, und zurück. Zurück geht es nur, solange niemand die Übersicht selbst verschoben hat. */
+  function overview() {
+    const was = View.cam.state(),
+      same = wide && JSON.stringify(was) == wide.at;
+    if (same) View.cam.restore(wide.was, 600);
+    else View.cam.all(600);
+    wide = same ? null : { was, at: JSON.stringify(View.cam.state()) };
   }
   function music() {
     const v = Save.get("music");
@@ -420,7 +429,8 @@ const Input = (() => {
 
   // ---------- Gamepad ----------
   const pad = { b: [], q: [], t: 0, d: null }; // b: Knöpfe beim letzten Bild, q: seither gedrückt
-  const plugged = () => navigator.getGamepads && [...navigator.getGamepads()].find((x) => x && x.connected && x.mapping == "standard");
+  // Zu zweit vor einem Bildschirm gilt nur die Tastatur: Ein Gamepad führte sonst beide Cursor zugleich
+  const plugged = () => !Seat.on && (Menu.page || !Split.state) && navigator.getGamepads && [...navigator.getGamepads()].find((x) => x && x.connected && x.mapping == "standard");
   /** Ein Gamepad meldet sich nicht von selbst wie Maus und Tasten. Gezeichnet wird aber nicht bei jedem Takt, in Ruhe nur gut
       30-mal je Sekunde: Ein kurzer Druck dazwischen ginge verloren. */
   function poll() {
@@ -573,5 +583,5 @@ const Input = (() => {
     Game.on("start quit", () => (wide = null));
     Game.on("phase", () => (moved = true));
   }
-  return { KEYS, init, bind, frame, poll, back, act, step };
+  return { KEYS, init, bind, frame, poll, back, act, step, point, overview };
 })();

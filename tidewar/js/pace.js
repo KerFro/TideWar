@@ -2,7 +2,8 @@
 // gezeichnet wird. Hier steht nur die Entscheidung, ohne Browser und ohne Uhr, damit tests/quality.test.mjs sie mit erfundenen
 // Geräten prüfen kann. Gemessen und geschaltet wird in main.js.
 //
-//   Pace.guess({ card, px, dpr, mem, cores, touch })   → { l, d }, der Anfang auf einem unbekannten Gerät
+//   Pace.guess({ card, px, dpr, mem, cores, touch, n })   → { l, d }, der Anfang auf einem unbekannten Gerät; n: So viele Bilder
+//                                                      dieser Größe entstehen zugleich (geteilter Bildschirm)
 //   Pace.fresh({ l, d, f, c, lock, top, per })         → Zustand S: Stufe l, Bildgröße d (in Szenen f), Sparstufe c
 //   Pace.beat(S, t, calm)                              Takt des Bildschirms zur Zeit t → ob jetzt ein Bild dran ist
 //   Pace.tick(S, { dt, js, gpu, film, cut, calm, idle, own })  ein Bild, Zeiten in ms → null oder die Änderung { l, d, f, c, flat }.
@@ -74,10 +75,10 @@ const Pace = (() => {
   const area = (n) => 0.3 + 0.7 * n;
   /** Womit es losgeht: die höchste Stufe, die nach dem Haushalt sicher flüssig läuft. Lieber eine zu tief: Der Aufstieg fällt
       niemandem auf, ein ruckelnder Anfang schon. px: Bildpunkte der Leinwand je Stufe. */
-  function guess({ card = "", px, dpr = 1, mem = 8, cores = 8, touch = false }) {
+  function guess({ card = "", px, dpr = 1, mem = 8, cores = 8, touch = false, n = 1 }) {
     const k = might(card, touch) ** 0.8, // schwache Karten schaffen mehr, als ihre Rechenleistung sagt: Die Netze sind dieselben
       top = cap({ mem, cores, touch }),
-      ms = (i, d) => (COST[LEVELS[i]] / k) * area((px[i] * d * d) / 2.07e6);
+      ms = (i, d) => n * (COST[LEVELS[i]] / k) * area((px[i] * d * d) / 2.07e6);
     for (let i = LEVELS.indexOf(top); i > 0; i--)
       // Auf feinen Bildschirmen fällt ein etwas kleineres Bild nicht auf
       for (let d = 1; d >= (dpr >= 1.5 || px[i] > 5e6 ? 0.7 : 1); d = step(d, -1)) if (ms(i, d) < 14) return { l: LEVELS[i], d };
@@ -250,7 +251,9 @@ const Pace = (() => {
     }
     clear(S);
     S.late = S.late < 0 ? w.late : S.late + (w.late - S.late) * 0.25;
-    if (!S.film) S.peak = Math.max(S.peak * 0.985, w.gpu); // Der Blick wandert: Nahes und Dichtes kostet mehr als der Rand der Karte
+    // Der Blick wandert: Nahes und Dichtes kostet mehr als der Rand der Karte. Doppelt so viel aber kaum, dann war es eine
+    // Überlastung, und die soll nicht noch minutenlang nachwirken
+    if (!S.film) S.peak = Math.max(S.peak * (w.gpu < 0.5 * S.peak ? 0.85 : 0.985), w.gpu);
     // Deutlich zu langsam zählt sofort, ein paar verpasste Takte je Sekunde erst, wenn es so bleibt. Hat die Karte dabei noch
     // Luft, liegt es an anderen Programmen, und das Spiel kann nichts dafür
     const slow = w.a > E * 1.12 + 0.6 || w.late > 0.29 ? 1 : S.late > (!w.gpu ? 0.05 : w.gpu > 0.92 * E ? 0.03 : 1) ? 0.4 : 0;

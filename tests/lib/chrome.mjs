@@ -89,8 +89,9 @@ function sweep() {
   }
 }
 
-/** Startet Chrome. opts: { w, h, dpr, mobile, webgl (false = WebGL aus), dark, args, headed }. Starten viele zugleich, kommt
-    auf einem vollen Rechner manchmal einer nicht hoch; dann folgen bis zu zwei weitere Versuche. */
+/** Startet Chrome. opts: { w, h, dpr, mobile, webgl (false = WebGL aus), dark, args, headed, file }. file: Das Spiel wird aus einer
+    Datei geöffnet, und es gelten dieselben Verbote wie nach einem Doppelklick. Starten viele zugleich, kommt auf einem vollen Rechner
+    manchmal einer nicht hoch; dann folgen bis zu zwei weitere Versuche. */
 export async function launch(opts = {}) {
   const bin = chromePath();
   if (!bin) throw new Error("Kein Chrome/Edge gefunden – CHROME_PATH setzen.");
@@ -125,7 +126,7 @@ async function boot(bin, opts) {
     "--autoplay-policy=no-user-gesture-required",
     "--mute-audio",
     "--hide-scrollbars",
-    "--allow-file-access-from-files",
+    opts.file ? null : "--allow-file-access-from-files",
     opts.webgl === false ? "--disable-3d-apis" : "--ignore-gpu-blocklist",
     ...(opts.args || []),
     "about:blank",
@@ -212,11 +213,17 @@ const KEYS = {
   ArrowDown: [40],
 };
 
-/** Angaben zu einer Taste für die Schnittstelle, dazu der Text, den sie schreibt. */
-function stroke(k, mod) {
-  const [code, text] = KEYS[k] || [k.toUpperCase().charCodeAt(0), k],
-    m = (mod.includes("ctrl") ? 2 : 0) | (mod.includes("shift") ? 8 : 0);
-  return [{ key: k, code: /^[a-z]$/i.test(k) ? "Key" + k.toUpperCase() : k, windowsVirtualKeyCode: code, modifiers: m }, m & 2 ? "" : text];
+const SIGN = { Space: " ", Comma: ",", Period: ".", Slash: "/", NumpadEnter: "Enter", NumpadAdd: "+", NumpadSubtract: "-", NumpadDecimal: "." };
+
+/** Angaben zu einer Taste für die Schnittstelle, dazu der Text, den sie schreibt. t: ihre Aufschrift („w“, „Enter“) oder ihre Lage
+    („KeyW“, „Digit8“, „Numpad4“, „Space“). */
+function stroke(t, mod) {
+  const place = /^(Key|Digit|Numpad)(.)$/.exec(t),
+    k = place ? place[2].toLowerCase() : SIGN[t] || t,
+    [n, text] = KEYS[k] || [k.toUpperCase().charCodeAt(0), k],
+    m = (mod.includes("ctrl") ? 2 : 0) | (mod.includes("shift") ? 8 : 0),
+    code = place || SIGN[t] ? t : /^[a-z]$/i.test(k) ? "Key" + k.toUpperCase() : /^\d$/.test(k) ? "Digit" + k : Object.keys(SIGN).find((c) => SIGN[c] == k && !/^Num/.test(c)) || k;
+  return [{ key: k, code, windowsVirtualKeyCode: n, modifiers: m }, m & 2 ? "" : text];
 }
 
 export class Page {
@@ -224,6 +231,7 @@ export class Page {
     this.c = c;
     this.logs = [];
     this.errors = [];
+    this.at = new Map(); // Rahmen → wo sein Code läuft, für inside()
   }
   async init(o) {
     this.c.on((m) => {
@@ -241,6 +249,9 @@ export class Page {
       if (m.method == "Log.entryAdded" && m.params.entry.level == "warning")
         this.logs.push("warning: " + m.params.entry.text);
       if (m.method == "Page.loadEventFired" && this._load) this._load();
+      if (m.method == "Runtime.executionContextCreated" && m.params.context.auxData?.isDefault) this.at.set(m.params.context.auxData.frameId, m.params.context.id);
+      if (m.method == "Runtime.executionContextDestroyed") for (const [f, id] of this.at) if (id == m.params.executionContextId) this.at.delete(f);
+      if (m.method == "Runtime.executionContextsCleared") this.at.clear();
     });
     await Promise.all(["Page", "Runtime", "Log"].map((d) => this.c.send(d + ".enable")));
     await this.resize(o.w, o.h, o.dpr || 1, !!o.mobile);
@@ -279,15 +290,23 @@ export class Page {
       clearTimeout(late);
     }
   }
+  /** Wertet einen Ausdruck in dem Rahmen aus, in dessen Adresse part vorkommt; undefined, solange es ihn nicht gibt. Geht auch, wo kein
+      Fenster dem anderen hineingreifen darf (file://). */
+  async inside(part, expression) {
+    const { frameTree } = await this.c.send("Page.getFrameTree"),
+      f = (frameTree.childFrames || []).find((x) => x.frame.url.includes(part)),
+      id = f && this.at.get(f.frame.id);
+    return id ? this.eval(expression, id) : undefined;
+  }
   /** Wertet einen Ausdruck in der Seite aus. Wartet auf Promises, erlaubt await auf oberster Ebene. */
-  async eval(expression) {
+  async eval(expression, contextId) {
     const fail = (r) => {
       if (r.exceptionDetails)
         throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
       return r.result;
     };
     let v = fail(
-      await this.c.send("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true, replMode: true }),
+      await this.c.send("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true, replMode: true, ...(contextId ? { contextId } : {}) }),
     );
     if (v.subtype == "promise")
       return fail(await this.c.send("Runtime.awaitPromise", { promiseObjectId: v.objectId, returnByValue: true }))

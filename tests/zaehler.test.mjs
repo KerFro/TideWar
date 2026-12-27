@@ -13,6 +13,7 @@ import { core, rng } from "./lib/core.mjs";
 import { GitHub, season } from "./lib/github.mjs";
 import { HOME, online } from "./lib/online.mjs";
 import { player } from "./lib/player.mjs";
+import { split } from "./lib/split.mjs";
 
 const read = (f) => readFileSync(join(ROOT, f), "utf8"),
   SRC = read("tidewar/js/tally.js"),
@@ -378,6 +379,13 @@ describe("Im echten Spiel unter der echten Adresse", { skip }, () => {
 
       await P.eval(`App.play({ mode: "hot", map: "k1" }); 0`);
       await P.got("partie-hot land-temperate");
+      // In den beiden Hälften steckt je ein ganzes Spiel, das die Partie auch beginnt und beendet. Gezählt wird nur am Tisch
+      const D = split(P);
+      await D.sit();
+      await P.got("", "Die Hälften zählen nicht mit");
+      await D.round();
+      await D.finish(2);
+      await P.got("hot-ende");
       // Fernpartie: Beim Gastgeber liegt sie erst als Spielstand da, der Gast beginnt sie; gezählt wird sie einmal
       const code = await P.eval(`(async () => { await Net.host({ map: "k1", me: 1, name: "x", opt: {} }, "letter"); App.resume(App.stash({ ...Net.last.setup })); return Net.last.code })()`);
       await P.plan();

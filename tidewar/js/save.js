@@ -7,6 +7,9 @@
 //
 // Von den Partien auf diesem Gerät hat jede Art ihren eigenen Platz: Ein Gefecht verdrängt keine Mission. Fernpartien liegen
 // zusammen unter K.net, jede unter ihrer Kennung.
+//
+// Ein Platz am geteilten Bildschirm (Duo.seat) merkt sich nichts über das Schließen hinaus. Was der Spieler eingestellt hat,
+// steht im Namen seines Rahmens; aus einer Datei geöffnet teilen die Fenster keinen Speicher.
 const Save = (() => {
   const K = { game: "tidewar-save3", prof: "tidewar-prof", net: "tidewar-net" },
     // Kampagne, Gefecht gegen die KI, zwei an einem Gerät. Ohne Prototyp: Ein beschädigter Stand mit mode: "toString" hat keinen Platz
@@ -23,6 +26,7 @@ const Save = (() => {
       scenes: "key", // Kampfszenen: all key off
       confirm: true, // Rückfrage, wenn Einheiten ohne Befehl sind
       flow: true, // Runden, in denen es nichts zu befehlen gibt, laufen von selbst weiter
+      rounds: "whole", // zwei an einer Tastatur sehen die Runde: whole gemeinsam auf dem ganzen Schirm, halves jeder in seiner Hälfte
       lens: true, // Filmeffekte: Schärfentiefe, Bewegungsunschärfe, Korn
       grid: true, // Gitterlinien
       fps: false, // Bildrate anzeigen
@@ -40,6 +44,7 @@ const Save = (() => {
       gfx: ["auto", "low", "mid", "high", "ultra"],
       view: ["auto", "3d", "2d"],
       scenes: ["all", "key", "off"],
+      rounds: ["whole", "halves"],
       speed: [0.5, 8],
       scale: [0.5, 2],
       music: [0, 1],
@@ -49,17 +54,19 @@ const Save = (() => {
     HK = [];
   const bad = new Set(), // was sich nicht schreiben ließ
     lent = {}; // Einstellungen aus der Adresse, siehe lend
+  const seat = typeof Duo != "undefined" && Duo.seat && new Map([[K.prof, window.name]]),
+    shelf = () => (seat ? { getItem: (k) => seat.get(k) || null, setItem: (k, v) => seat.set(k, v), removeItem: (k) => seat.delete(k) } : localStorage);
   const read = (k) => {
       try {
-        return JSON.parse(localStorage.getItem(k));
+        return JSON.parse(shelf().getItem(k));
       } catch (x) {
         return null;
       }
     },
     write = (k, v) => {
       try {
-        if (v == null) localStorage.removeItem(k);
-        else localStorage.setItem(k, JSON.stringify(v));
+        if (v == null) shelf().removeItem(k);
+        else shelf().setItem(k, JSON.stringify(v));
         bad.delete(k);
         return true;
       } catch (x) {
@@ -79,6 +86,7 @@ const Save = (() => {
     last: null, // letzte Gefechtseinstellungen
     tune: {}, // je Grafikkarte, was flüssig lief: { Name: { l: Stufe, d, f: Bildgröße, c: Sparstufe, lock, px, at } }, siehe pace.js
     weak: 0, // 1: Die 3D-Karte ist für dieses Gerät zu viel (gilt nur bei view: auto)
+    weak2: 0, // 1: Zwei zugleich sind es, am geteilten Bildschirm
     counted: 0, // 1: Dieses Gerät ist in der Zahl der Geräte schon dabei, siehe tally.js
   });
   const plain = (x) => !!x && typeof x == "object" && !Array.isArray(x),

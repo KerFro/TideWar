@@ -18,6 +18,7 @@ const Stage = (() => {
     cam = null,
     far = 40,
     free = false, // Spieler hat während des Abspielens selbst geschwenkt
+    slack = 0, // So viele Bildpunkte darf es rechts über den Kartenrand hinausgehen
     shake = 0,
     time = 0,
     film = null, // freie Kamera der Filmszenen, siehe film()
@@ -42,8 +43,8 @@ const Stage = (() => {
           right = dx * cos(A.yaw) - dz * sin(A.yaw);
         return abs(right) * side + (away > 0 ? away * 0.26 : -away * 0.19) * d - 0.9;
       },
-      fitIn = (v, a, b, l, r) => (b - a <= l + r ? (a + l + b - r) / 2 : clamp(v, a + l, b - r));
-    A.x = fitIn(A.x, box.x0, box.x1, m(-1, 0), m(1, 0));
+      fitIn = (v, a, b, l, r, more = 0) => (b - a <= l + r ? clamp(v, (a + l + b - r) / 2, (a + l + b - r) / 2 + more) : clamp(v, a + l, b - r + more));
+    A.x = fitIn(A.x, box.x0, box.x1, m(-1, 0), m(1, 0), (slack * 2 * tan(FOV / 2) * d) / H);
     A.z = fitIn(A.z, box.z0, box.z1, m(0, -1), m(0, 1));
     A.yaw = A.yaw - 2 * PI * Math.round(A.yaw / (2 * PI));
     A.tilt = clamp(A.tilt, -0.3, 0.3);
@@ -510,6 +511,7 @@ const Stage = (() => {
     toGround,
     pan,
     shift,
+    slack: (px) => (slack = px),
     zoom,
     turn: (a) => {
       stop();

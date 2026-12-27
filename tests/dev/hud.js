@@ -65,7 +65,6 @@ const Lab = {
   async rounds(n, f) {
     const nap = (ms) => new Promise((r) => setTimeout(r, ms));
     while (Game.S.rd < n && !Game.S.over) {
-      if (Game.phase == "pass") Game.go();
       if (Game.phase == "plan") {
         Game.advise(1);
         const a = Game.S.mis && Game.S.mis.ask;
@@ -73,13 +72,12 @@ const Lab = {
         f && f();
         Game.end();
       }
-      for (let i = 0; i < 400 && Game.phase != "plan" && Game.phase != "pass" && !Game.S.over; i++) {
+      for (let i = 0; i < 400 && Game.phase != "plan" && !Game.S.over; i++) {
         if (Game.phase == "play") Game.skip(2);
         if (UI.modal && Game.phase == "play") UI.back();
         await nap(15);
       }
     }
-    if (Game.phase == "pass") Game.go();
     await nap(120);
     return Game.S.rd;
   },
@@ -220,7 +218,9 @@ if (typeof Art == "undefined")
       S = Sim.create(M, opt);
     }
     for (let i = 0; i < +(q.get("rounds") || 0) && !S.over; i++) Sim.step(S, { 1: AI.plan(S, 1, 2), 2: AI.plan(S, 2, 2) });
-    Game.start({ mode, S, me, lvl: +(q.get("lvl") || 2), name: "Test", mis: q.get("mis") || "" });
+    // Zu zweit ist diese Seite nur der Tisch. Statt der beiden Hälften plant der Stab, und jede Runde läuft groß
+    const link = mode == "hot" && { both: async (S) => void [1, 2].forEach((p) => (Game.desk[p] = AI.plan(S, p, 2))), show: async () => false };
+    Game.start({ mode, S, me, lvl: +(q.get("lvl") || 2), name: "Test", mis: q.get("mis") || "", link });
     if (has("UI")) UI.show(true);
   } else if (has("Menu")) Menu.open(q.get("menu") || "title");
 

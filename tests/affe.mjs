@@ -1,8 +1,9 @@
 // Zufallsspieler: klickt, zieht und tippt wild durch das ganze Spiel und meldet Fehler in der Konsole, hängende Phasen und
 // eingefrorene Bilder. Zwischendurch lädt er neu, ändert Fenster, Güte und Ansicht und nimmt der Seite die Grafikkarte weg.
+// Am geteilten Bildschirm hämmert er auf den Tasten beider Spieler zugleich.
 // Er spielt in Echtzeit, also nie zweimal gleich: kein Testlauf mit festem Ergebnis, sondern ein Werkzeug vor größeren
 // Änderungen.
-//   node tests/affe.mjs                                   neun Spieler nebeneinander, je 45 Sekunden
+//   node tests/affe.mjs                                   zehn Spieler nebeneinander, je 45 Sekunden
 //   node tests/affe.mjs --dauer 120 --saat 40 --n 4       länger, mit anderen Zufallszahlen, nur vier
 //   node tests/affe.mjs --nur "mission=below"             ein Spieler mit dieser Adresse
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ const arg = (k, d) => (process.argv.includes("--" + k) ? process.argv[process.ar
     ["quick=k3" + FOG, 1600, 900],
     ["quick=k4", 390, 844, 1],
     ["quick=k5&mode=hot" + FOG, 1280, 800],
+    ["quick=k1&mode=hot&view=2d", 1366, 768],
     ["quick=k2&view=2d", 1280, 800],
     ["mission=causeway", 1280, 800],
     ["mission=below", 844, 390, 1],
@@ -40,7 +42,9 @@ async function player(srv, [query, w, h, mobile], seed) {
     hist = [],
     b = await launch({ w, h, mobile: !!mobile }),
     P = b.page,
-    up = () => P.waitFor("window.frames_ > 3 && document.querySelector('#boot.off')", 40000);
+    up = () => P.waitFor("window.frames_ > 3 && document.querySelector('#boot.off')", 40000),
+    // Beide Hälften, sobald sie geladen sind
+    seats = (js) => P.eval(`[...document.querySelectorAll("#split iframe")].map((f) => f.contentWindow).filter((w) => w.frames_ && w.eval("!!Game.S")).map((w) => w.eval(${JSON.stringify(js)}))`);
   /** Was er tut: [Häufigkeit, Name, Handlung]. st = Stand der Partie davor. */
   const DO = [
     [30, "klick", () => P.click(int(w), int(h))],
@@ -66,9 +70,10 @@ async function player(srv, [query, w, h, mobile], seed) {
     [
       9,
       "weiterspielen",
-      (st) => {
+      async (st) => {
         if (st.phase == "play") return P.eval("Game.skip(2); 0");
-        if (st.phase == "pass") return P.eval(`document.querySelector("[data-a=go]")?.click(); 0`);
+        if (st.two == "halves" && !st.page) await seats(`Game.phase == "play" && Game.skip(2); Game.planning() && Game.advise(1); 0`);
+        if (st.two && !st.page) for (const c of st.two == "join" ? ["Space", "Enter"] : ["KeyF", "KeyP"]) await P.key(c);
         if (st.phase == "plan" && !st.page && !st.modal) return P.eval("Game.advise(1); Game.end(); 0");
       },
     ],
@@ -105,24 +110,37 @@ async function player(srv, [query, w, h, mobile], seed) {
       },
     ],
   ];
+  /** Zwei vor einem Bildschirm: Bis zu vier Tasten sind zugleich unten, kurz angetippt oder gehalten. */
+  const hammer = async () => {
+    const l = Array.from({ length: 1 + int(4) }, () => pick(two));
+    for (const c of l) await P.down(c);
+    await sleep(rnd() < 0.2 ? 500 : rnd() * 120);
+    for (const c of l) await P.up(c);
+    return l.join("+");
+  };
+  let two = []; // die Tasten beider Spieler
   const all = DO.reduce((a, d) => a + d[0], 0);
   try {
     await P.goto(srv.url + "tidewar/index.html?mute&" + query);
     await up();
     await P.eval(`Save.set("confirm", false); 0`);
+    two = await P.eval("[1, 2].flatMap((p) => Object.keys(Split.KEYS[p]))");
     for (const t0 = Date.now(); Date.now() - t0 < SECS * 1000 && !P.errors.length && !bad; acts++) {
       const st = JSON.parse(
-          await P.eval(`JSON.stringify({ phase: Game.phase, rd: Game.S ? Game.S.rd : 0, page: Menu.page, modal: UI.modal, halt: !!Game.pause, mode: Game.mode })`),
+          await P.eval(`JSON.stringify({ phase: Game.phase, rd: Game.S ? Game.S.rd : 0, page: Menu.page, modal: UI.modal, halt: !!Game.pause, mode: Game.mode, two: Split.state })`),
         ),
-        now = [st.phase, st.rd, st.page, st.modal, st.halt].join();
+        half = st.two == "halves" ? await seats("Game.phase") : [],
+        now = [st.phase, st.rd, st.page, st.modal, st.halt, st.two, ...half].join();
       round = Math.max(round, st.rd);
       if (now != last) (last = now), (since = Date.now());
       // Vom Titel aus weiter in eine Partie, sonst bliebe er im Menü
       if (st.page == "title" && Date.now() - since > 5000)
         await P.eval(`App.play({ mode: "ai", map: Gen.list[Math.floor(${rnd()} * Gen.list.length)].id, lvl: ${1 + int(4)}, opt: { fog: ${int(2)} } }); 0`);
-      if (st.phase == "play" && st.mode != "demo" && !st.page && !st.modal && !st.halt && Date.now() - since > 30000) bad = "Phase hängt: " + now;
+      // In den Hälften muss immer jemand am Zug sein, sonst warten beide aufeinander
+      const busy = st.phase == "play" || st.two == "join" || (st.two == "halves" && !half.includes("plan"));
+      if (busy && st.mode != "demo" && !st.page && !st.modal && !st.halt && Date.now() - since > 30000) bad = "Phase hängt: " + now;
       let r = rnd() * all;
-      const d = DO.find((x) => (r -= x[0]) < 0) || DO[0],
+      const d = st.two && !st.page && rnd() < 0.75 ? [0, "zu zweit", hammer] : DO.find((x) => (r -= x[0]) < 0) || DO[0],
         x = await d[2](st);
       hist.push(d[1] + (typeof x == "string" ? " " + x : ""));
       if (hist.length > 16) hist.shift();
@@ -131,6 +149,9 @@ async function player(srv, [query, w, h, mobile], seed) {
     const f = await P.eval("window.frames_");
     await sleep(800);
     if (!bad && (await P.eval("window.frames_")) <= f) bad = "Das Bild steht";
+    const g = await seats("Seat.rest ? 0 : window.frames_");
+    await sleep(800);
+    if (!bad && (await seats("Seat.rest ? 1 : window.frames_")).some((n, i) => g[i] && n <= g[i])) bad = "Das Bild einer Hälfte steht";
   } catch (e) {
     bad = e.message;
   }

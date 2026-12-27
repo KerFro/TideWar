@@ -4,6 +4,8 @@ import test, { after, before, describe } from "node:test";
 import assert from "node:assert/strict";
 import { launch, serve, sleep } from "./lib/chrome.mjs";
 import { core } from "./lib/core.mjs";
+import { player } from "./lib/player.mjs";
+import { split } from "./lib/split.mjs";
 
 const PAGES = ["title", "campaign", "mission", "skirmish", "hotseat", "online", "manual", "settings", "pause", "result", "credits"];
 const SIZES = [
@@ -322,10 +324,14 @@ describe("Menüs", { concurrency: 2 }, () => {
       });
       await t.test("Unentschieden: zu zweit ohne Befehle bis zum Rundenlimit", async () => {
         await P.eval("App.play({ mode: 'hot', map: 'door', opt: { limit: 2, drops: 0, wx: 0 } }); 0");
-        await P.waitFor(
-          "({ pass: () => Game.go(), plan: () => Game.end(), play: () => Game.skip(2) }[Game.phase] || (() => 0))(), Menu.page == 'result'",
-          15000,
-        );
+        const D = split(player(P));
+        await D.sit();
+        for (const rd of [1, 2]) {
+          await D.plan(rd);
+          await D.ready(1);
+          await D.ready(2);
+        }
+        await P.waitFor("(Game.phase == 'play' && Game.skip(2), Menu.page == 'result')", 15000);
         await sleep(300);
         assert.deepEqual(await P.eval("[Game.S.over, document.querySelector('.m-stamp').getAttribute('aria-label'), document.querySelector('.m-report .m-lead').textContent]"), [
           3,
@@ -781,6 +787,95 @@ describe("Menüs", { concurrency: 2 }, () => {
         })()`);
         assert.deepEqual(same, [code, true, true]);
       });
+      await t.test("Einsatzbefehl mit Tasten: Seitwärts in die Kartenliste führt der Pfeil zur gewählten Karte, und wieder heraus bleibt sie es", async () => {
+        const at = () =>
+          P.eval(`(() => {
+            const a = document.activeElement, l = document.querySelector("${LIVE}.m-index");
+            return [l.querySelector("[aria-checked=true]").dataset.v, l.contains(a) ? a.dataset.v : ""];
+          })()`);
+        for (const [left, right, map] of [
+          ["ArrowLeft", "ArrowRight", "k1"],
+          ["a", "d", "rnd"], // W A S D gelten im Menü wie die Pfeile
+        ]) {
+          await open("hotseat");
+          await P.clickOn(`${LIVE}[data-k=map-${map}]`);
+          // Beide Karten liegen verschieden hoch: Vom Kommandeur rechts aus ist höchstens eine davon die nächste
+          await P.eval(`document.querySelector("${LIVE}[data-k=cast-0]").focus(); 0`);
+          await P.key(left);
+          assert.deepEqual(await at(), [map, map], "hinein");
+          for (let i = 0; i < 3 && (await at())[1]; i++) await P.key(right);
+          assert.deepEqual(await at(), [map, ""], "und heraus");
+        }
+        // In einem Textfeld bleiben es Buchstaben
+        const [code, typed] = [await P.eval(`document.getElementById("m-code").value`), "dawsad"];
+        await P.eval(`(() => { const f = document.getElementById("m-code"); f.focus(); f.select(); })()`);
+        for (const k of typed) await P.key(k);
+        assert.equal(await P.eval(`document.activeElement.id + document.activeElement.value.toLowerCase()`), "m-code" + typed);
+        assert.notEqual(code, "");
+      });
+      await t.test("Einsatzbefehl mit Tasten: Runter geht es Karte für Karte, keine wird übersprungen", async () => {
+        await open("hotseat");
+        const maps = await P.eval(`[...document.querySelectorAll("${LIVE}.m-index [role=radio]")].map((b) => b.dataset.v)`),
+          at = `document.activeElement.closest(".m-index") ? document.activeElement.dataset.v : ""`;
+        assert.ok(maps.length > 12, maps.join());
+        await P.eval(`(() => { const b = document.querySelector("${LIVE}.m-index [role=radio]"); b.focus(); b.click(); })()`);
+        const seen = [await P.eval(at)];
+        for (let i = 1; i < maps.length; i++) await P.key("ArrowDown"), seen.push(await P.eval(at));
+        assert.deepEqual(seen, maps);
+        for (let i = 1; i < maps.length; i++) await P.key("ArrowUp"), seen.push(await P.eval(at));
+        assert.deepEqual(seen.slice(maps.length), maps.slice(0, -1).reverse(), "und wieder hinauf");
+      });
+      for (const [pg, w, h, map] of [["hotseat", 1600, 900, "rnd"], ["hotseat", 1366, 768, "k1"], ["skirmish", 1600, 900, "k1"], ["skirmish", 1024, 768, "rnd"]])
+        await t.test(`Einsatzbefehl mit Tasten (${pg}, ${w} × ${h}, ${map}): Quer über das Blatt verstellt nichts, und alles ist zu erreichen`, async () => {
+          await size(w, h);
+          try {
+            await open(pg);
+            await P.clickOn(`${LIVE}[data-k=map-${map}]`);
+            // Jedes Bedienelement bekommt eine Nummer; die Kartenliste und die Regeln merken sich, was sie sind
+            const all = await P.eval(`(() => {
+                const l = [...document.querySelectorAll("${LIVE}button, ${LIVE}input, ${LIVE}[tabindex='0']")].filter((e) => !e.disabled && e.offsetParent && !e.closest("[aria-hidden=true]"));
+                return l.map((e, i) => ((e.dataset.spot = i), { i, name: e.dataset.step || e.dataset.k || e.id || e.dataset.do, list: !!e.closest(".m-index"), on: e.getAttribute("aria-checked") == "true", step: !!e.dataset.step }));
+              })()`),
+              state = () => P.eval(`JSON.stringify([...document.querySelectorAll("${LIVE}[aria-checked=true], ${LIVE}[data-step]")].map((e) => (e.dataset.k || e.dataset.step) + "=" + e.textContent.trim()))`),
+              // In schmalen Fenstern liegt die Kartenliste quer
+              flat = await P.eval(`(([a, b]) => a.offsetTop == b.offsetTop)(document.querySelectorAll("${LIVE}.m-index [role=radio]"))`),
+              was = await state(),
+              seen = new Set([all.findIndex((e) => e.name == "start")]);
+            // Von Start aus überallhin. In der Kartenliste wählen die Pfeile, auf einer Regel verstellen links und rechts: Das ist gewollt
+            for (const i of seen)
+              for (const k of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
+                const e = all[i],
+                  side = /Left|Right/.test(k);
+                if ((e.list && side == flat) || (e.step && side) || (e.name == "m-code" && side)) continue;
+                await P.eval(`(() => { const e = document.querySelector("[data-spot='${i}']"); e.focus({ preventScroll: true }); e.scrollIntoView({ block: "nearest" }); })()`);
+                // In kleinen Fenstern rollt der Pfeil erst das Blatt, bevor er weiterführt
+                let to = i;
+                for (let n = 0; n < (flat && !side ? 24 : 1) && to == i; n++) await P.key(k), (to = await P.eval(`+(document.activeElement.dataset.spot ?? -1)`));
+                assert.ok(to >= 0, `${e.name} ${k}: Der Fokus ist weg`);
+                assert.equal(await state(), was, `${e.name} ${k} verstellt etwas`);
+                seen.add(to);
+              }
+            assert.deepEqual(
+              all.filter((e) => !seen.has(e.i) && (!e.list || e.on)).map((e) => e.name),
+              [],
+              "nicht zu erreichen",
+            );
+            // Die Regeln hängen aneinander: von der ersten bis zur letzten nur mit ↓, und keine kommt zweimal
+            const rules = await P.eval(`(() => {
+                const l = [...document.querySelectorAll("${LIVE}.m-rules [data-step]")], b = (e) => e.getBoundingClientRect(), m = Math.min(...l.map((e) => b(e).left));
+                l.filter((e) => b(e).left < m + 40).sort((x, y) => b(x).top - b(y).top)[0].focus();
+                return l.map((e) => e.dataset.step);
+              })()`),
+              name = () => P.eval(`document.activeElement.dataset.step || document.activeElement.dataset.k || ""`),
+              way = [await name()];
+            for (let i = 1; i < rules.length; i++) await P.key("ArrowDown"), way.push(await name());
+            assert.deepEqual([...way].sort(), [...rules].sort(), way.join());
+            await P.key("ArrowDown");
+            assert.ok(!rules.includes(await name()), "hinter der letzten Regel geht es weiter");
+          } finally {
+            await size(1280, 800);
+          }
+        });
       await t.test("Kommandeure: Wahl gilt, wer schon drüben steht, tauscht", async () => {
         await open("skirmish");
         await P.clickOn("[data-k=cast-0]");
@@ -788,6 +883,37 @@ describe("Menüs", { concurrency: 2 }, () => {
         const co = await P.eval("(App.calls.length = 0, document.querySelector('[data-k=start]').click(), App.calls.find((x) => x[0] == 'play')[1].opt.co)");
         assert.deepEqual(co, ["stahl", "holt"]);
         await P.eval(`Lab.prof("mid"); 0`);
+      });
+      await t.test("Personalakten: Pfeile und W A S D sehen sich nur um, erst Enter oder Leertaste wählt und schließt", async () => {
+        // Blatt offen (ein geschlossenes blendet noch aus)? Wer ist gewählt, und auf wem steht der Fokus?
+        const at = () =>
+          P.eval(`(() => {
+            const f = document.querySelector(".m-over:not(.m-gone) .m-files"), a = document.activeElement;
+            return f && [f.querySelector("[aria-checked=true]").dataset.v, a.closest(".m-files") ? a.dataset.v : ""];
+          })()`);
+        for (const [way, ok] of [
+          [["ArrowDown", "ArrowRight"], "Enter"],
+          [["s", "d"], " "],
+        ]) {
+          await open("hotseat");
+          await P.clickOn("[data-k=cast-0]");
+          const [was, first] = await at(),
+            met = [first];
+          assert.equal(first, was, "Der Fokus beginnt bei dem, der gewählt ist");
+          for (const k of way) {
+            await P.key(k);
+            const l = await at();
+            assert.ok(l, k + " schließt das Blatt");
+            assert.equal(l[0], was, k + " ändert die Wahl");
+            assert.ok(l[1] && !met.includes(l[1]), `${k} geht weiter: ${met} → ${l[1]}`);
+            met.push(l[1]);
+          }
+          await P.key(ok);
+          assert.equal(await at(), null, `„${ok}“ schließt das Blatt`);
+          assert.equal(await P.eval("document.activeElement.dataset.k"), "cast-0", "Der Fokus ist wieder, wo er herkam");
+          assert.equal(await P.eval("(App.calls.length = 0, document.querySelector('[data-k=start]').click(), App.calls.find((x) => x[0] == 'play')[1].opt.co[0])"), met.at(-1));
+          await P.eval(`Lab.prof("mid"); 0`);
+        }
       });
       await t.test("Handbuch: jede Einheit mit den Werten aus den Daten, Suche findet", async () => {
         await open("manual", '"units"');
@@ -838,7 +964,7 @@ describe("Menüs", { concurrency: 2 }, () => {
           "aircraft by a carrier": 2,
           "aircraft in the open": 0,
         });
-        assert.match(T["Healing and repairs"], /held still and held fire gets 2 HP back in your headquarters or on your airfield, 1 in your city, factory or radar station\. .*: 2 HP for land units next to an engineer, for ships in your harbor or next to an oil rig, for aircraft on your airfield, on an oil rig or next to a carrier\. Only the best .* a land unit in the water recovers nothing/);
+        assert.match(T["Healing and repairs"], /held still and held fire gets 2 HP back in your headquarters or on your airfield, 1 in your city, factory or radar station\. .*: 2 HP for land units next to an engineer, for ships in your harbour or next to an oil rig, for aircraft on your airfield, on an oil rig or next to a carrier\. Only the best .* a land unit in the water recovers nothing/);
         // Übersetzen: wer hineinpasst, in welcher Folge es geschieht, was mit der Ladung wird
         const F = ferry();
         assert.deepEqual(F.fits, { APC: [2, "foot"], Skylifter: [2, "foot"], "Landing ship": [2, "land"] });

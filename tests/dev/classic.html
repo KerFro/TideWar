@@ -19,7 +19,7 @@
   <script>
     const real = /[?&]sfx=1/.test(location.search);
     document.write(
-      ("data hex rules map mapgen sim plan ai campaign save tween tags classic mini" + (real ? " audio sfx" : "") + " play")
+      ("data hex rules map mapgen sim plan ai campaign duo save tween tags classic mini" + (real ? " audio sfx" : "") + " play seat")
         .split(" ")
         .map((f) => `<script src="../../tidewar/js/${f}.js"><\/script>`)
         .join("") + '<script src="situ.js"><\/script><script src="classic-page.js"><\/script>',
