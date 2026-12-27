@@ -9,8 +9,8 @@ before(async () => {
   ({ page, close } = await launch({ w: 320, h: 240, args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"] }));
 });
 after(async () => {
-  await close();
-  srv.close();
+  await close?.();
+  srv?.close();
 });
 /** Frische Seite mit audio.js; pre läuft vorher und kann AudioContext austauschen. */
 async function fresh(pre = "1") {

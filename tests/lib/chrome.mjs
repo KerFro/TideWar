@@ -50,8 +50,9 @@ export function serve(dir = ROOT, { age = 0, own = () => null } = {}) {
       });
       r.end(text ?? readFileSync(f));
     });
+    s.unref(); // bleibt er nach einem Fehler offen, hält er den Testlauf nicht auf
     s.listen(0, "127.0.0.1", () =>
-      ok({ url: `http://127.0.0.1:${s.address().port}/`, close: () => s.close() }),
+      ok({ url: `http://127.0.0.1:${s.address().port}/`, close: () => (s.closeAllConnections(), s.close()) }),
     );
   });
 }
@@ -88,11 +89,21 @@ function sweep() {
   }
 }
 
-/** Startet Chrome. opts: { w, h, dpr, mobile, webgl (false = WebGL aus), dark, args, headed } */
+/** Startet Chrome. opts: { w, h, dpr, mobile, webgl (false = WebGL aus), dark, args, headed }. Starten viele zugleich, kommt
+    auf einem vollen Rechner manchmal einer nicht hoch; dann folgen bis zu zwei weitere Versuche. */
 export async function launch(opts = {}) {
   const bin = chromePath();
   if (!bin) throw new Error("Kein Chrome/Edge gefunden – CHROME_PATH setzen.");
   sweep();
+  for (let i = 1; ; i++)
+    try {
+      return await boot(bin, opts);
+    } catch (x) {
+      if (i > 2) throw x;
+      await sleep(1000 * i);
+    }
+}
+async function boot(bin, opts) {
   const dir = mkdtempSync(join(tmpdir(), PROFILE));
   const w = opts.w || 1280,
     h = opts.h || 800;
@@ -123,16 +134,13 @@ export async function launch(opts = {}) {
   open.set(dir, proc);
   const portFile = join(dir, "DevToolsActivePort");
   let port;
-  for (let i = 0; i < 200 && !port; i++) {
+  for (let i = 0; i < 500 && !port && proc.exitCode == null; i++) {
     await sleep(50);
     if (existsSync(portFile)) port = readFileSync(portFile, "utf8").split("\n")[0].trim();
   }
-  if (!port) {
-    proc.kill();
-    throw new Error("Chrome startet nicht.");
-  }
   const close = async () => {
     try {
+      if (!port) throw 0;
       const v = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
       const c = await connect(v.webSocketDebuggerUrl);
       c.send("Browser.close").catch(() => {});
@@ -151,6 +159,7 @@ export async function launch(opts = {}) {
     if (!existsSync(dir)) open.delete(dir);
   };
   try {
+    if (!port) throw new Error("Chrome startet nicht.");
     const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     const page = new Page(await connect(list.find((t) => t.type == "page").webSocketDebuggerUrl));
     await page.init({ ...opts, w, h });

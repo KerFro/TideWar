@@ -30,7 +30,7 @@ const TIGHT = [
 const LIVE = "#menu .m-page:not([inert]) "; // die offene Seite; eine verlassene blendet noch aus
 let srv;
 before(async () => (srv = await serve()));
-after(() => srv.close());
+after(() => srv?.close());
 const HQ = "Take the enemy headquarters, or leave them with no units and no way to build any.",
   LAMPS = (n) => `Every radar station you hold scores 2 points each time both sides have moved. First to ${n} wins. Headquarters still count.`;
 /** Was sich nach den Regeln wo erholt: HP nach einer Runde ohne Zutun, je Lage. Das Handbuch muss dasselbe sagen. */
