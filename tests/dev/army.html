@@ -43,12 +43,18 @@
   <div id="g"></div>
   <script src="../../tidewar/js/data.js"></script>
   <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/glsl.js"></script>
+  <script src="../../tidewar/js/sky.js"></script>
+  <script src="../../tidewar/js/skin.js"></script>
   <script src="../../tidewar/js/gl.js"></script>
+  <script src="../../tidewar/js/mats.js"></script>
+  <script src="../../tidewar/js/post.js"></script>
   <script src="../../tidewar/js/shape.js"></script>
   <script src="../../tidewar/js/models.js"></script>
   <script>
     (async () => {
-      const q = new URLSearchParams(location.search),
+      // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+      const q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
         num = (k, d) => (q.has(k) ? +q.get(k) : d),
         list = q.has("list") ? q.get("list").split(",") : [...Object.keys(UN), "B2"],
         { M4 } = GL,

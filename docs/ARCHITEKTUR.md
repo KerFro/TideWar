@@ -1,8 +1,9 @@
 # TideWar – Bauplan
 
 Rundenbasiertes Hex-Strategiespiel im Browser. Reines HTML/CSS/JS: **kein Build-Schritt, keine
-Abhängigkeiten, keine fremden Dateien, keine Netzwerkzugriffe.** Alles (3D-Modelle, Texturen, Musik,
-Geräusche, Porträts) entsteht im Code. Das Spiel muss per Doppelklick (`file://`) und auf GitHub Pages laufen.
+Abhängigkeiten, keine fremden Dateien, keine Netzwerkzugriffe** (einzige Ausnahme: der Zähler, §22).
+Alles (3D-Modelle, Texturen, Musik, Geräusche, Porträts) entsteht im Code. Das Spiel muss per Doppelklick
+(`file://`) und auf GitHub Pages laufen.
 
 Sprache: **Spieltexte Englisch, Kommentare und Doku Deutsch.** Anführungszeichen `"`, 2 Leerzeichen,
 Semikolon, Zeilen bis ~115 Zeichen, sprechende kurze Namen, Kommentare nur, wo sie etwas erklären.
@@ -11,7 +12,7 @@ Semikolon, Zeilen bis ~115 Zeichen, sprechende kurze Namen, Kommentare nur, wo s
 
 Klassische `<script>`-Dateien ohne `import`/`export`. **Jede Datei definiert genau eine globale Konstante** (IIFE);
 Ausnahmen sind `data.js` (lauter Zahlen), `campaign.js` (dazu `CAST`) und `main.js` (dazu `View`). Dateien dürfen erst beim
-Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt jede die Nummer der Fassung (`?v=2`), siehe
+Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt jede die Nummer der Fassung (`?v=3`), siehe
 `tests/pages.test.mjs`; sie steigt mit jeder Veröffentlichung.
 
 | Datei | Global | Aufgabe |
@@ -26,18 +27,30 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `ai.js` | `AI` | Computergegner |
 | `campaign.js` | `Campaign CAST` | Missionen, Dialoge |
 | `save.js` | `Save` | Spielstände, Fortschritt, Einstellungen |
-| `gl.js` | `GL` | WebGL2-Grundlage: Licht, Schatten, HDR, Nachbearbeitung, Stapelzeichnen |
+| `glsl.js` | `GLSL` | gemeinsame Shader-Bausteine: Block `Env`, Licht, Schatten, Spiegelung, Werkstoffe, Dunst |
+| `sky.js` | `Sky` | Tageslauf und Wetter als Lichtstimmung, Himmel, Wolken; Quelle aller Spiegelungen |
+| `skin.js` | `Skin` | Shader der Modelle: Lack, Metall, Ziegel …, gebrochene Kanten, Schmutz, Nässe |
+| `pace.js` | `Pace` | Selbsteinstellung der Grafik: womit es losgeht, was gespart wird, wenn es ruckelt, in welchem Takt gezeichnet wird |
+| `gl.js` | `GL` | WebGL2-Grundlage: Gütestufen, Programme, Schatten, Verdeckung, Stapelzeichnen, Ablauf eines Bildes |
+| `mats.js` | `Mats` | backt die Werkstoffbilder (Gras, Fels, Beton, Lack …) |
+| `post.js` | `Post` | Nachbearbeitung: Lichtstrahlen, Tiefenunschärfe, Überstrahlen, Farbe, Schärfen |
 | `shape.js` | `Shape` | Modellbaukasten (Kästen, Zylinder, Rümpfe …) |
 | `models.js` | `Models` | 3D-Modelle aller Einheiten |
+| `nature.js` | `Nature` | Pflanzen: Blattbilder backen, Bäume und Kräuter bauen |
 | `props.js` | `Props` | Gebäude, Bäume, Felsen, Kisten |
-| `terrain.js` | `Terrain` | Landschaft und Wasser |
+| `ground.js` | `Ground` | Shader des Bodens und der Schnittkanten |
+| `sea.js` | `Sea` | Seegang (je Bild auf der Grafikkarte gerechnet), Shader des Wassers |
+| `flora.js` | `Flora` | Pflanzen zeichnen: Shader, Stapel nach Entfernung |
+| `meadow.js` | `Meadow` | Wiese: Halme, Blumen, Ähren, Trittspuren |
+| `table.js` | `Table` | Kartentisch: Holz, Papier, Gegenstände, Licht des Kartenzimmers |
+| `terrain.js` | `Terrain` | Landschaft: Höhenmodell, Netze, Bewuchs, Bauten, Seekarte, Ablauf |
 | `fx.js` | `Fx` | Partikel, Geschosse, Explosionen, Wetter |
 | `tween.js` | `Tween` | Zeitverläufe; einzige Uhr aller Darstellungen |
 | `tags.js` | `Tags` | Schilder über der Karte (HP, Rang, Zustände, steigende Zahlen), Markierungsfarben |
 | `army.js` | `Army` | Einheiten in 3D: Haltung, Fahrt, Rückstoß, Dünung, Untergang, freigestellte Bilder |
 | `stage.js` | `Stage` | Kamera, Pfade, Zielkreise und Standringe |
 | `view3d.js` | `Render` | 3D-Darstellung: führt Ereignisse vor, hält Figuren und Spielstand zusammen |
-| `cinema.js` | `Cinema` | Kampfszenen, Titelfahrt |
+| `cinema.js` | `Cinema` | Kampfszenen, Auftakt und Schlussbild einer Partie, Regie hinter dem Titelbild |
 | `film.js` | `Film` | Vorspann der Kampagne |
 | `classic.js` | `Classic` | 2D-Darstellung (Rückfall ohne WebGL2, Ansicht des Originals) |
 | `mini.js` | `Mini` | Übersichtskarte im Stil einer Seekarte |
@@ -50,6 +63,7 @@ Aufruf (nicht beim Laden) auf später geladene zugreifen. In `index.html` trägt
 | `ui.js` | `UI` | Bedienoberfläche im Spiel |
 | `menu.js` | `Menu` | Titel, Kampagne, Gefecht, Einstellungen, Handbuch, Auswertung |
 | `input.js` | `Input` | Maus, Touch, Tastatur |
+| `tally.js` | `Tally` | Zähler: Starts, Partien, Spielzeit (§22); die Liste darin gilt auch für `stats.html` und `tools/zaehler/` |
 | `main.js` | `App View` | Start, Bildschleife, Partien beginnen und beenden, Tonregie |
 
 `data … campaign` sind der **Kern**: ohne DOM, ohne `Math.random`, ohne `Date`. Gleicher Stand + gleiche
@@ -141,8 +155,8 @@ gleichem Stand, beide zugleich vernichtet). Wer das Ergebnis auswertet, muss mit
 laufenden Runde), `verdict` (mehrfach; hier Sieg prüfen), `round` (neue Runde hat begonnen).
 **Der Haken muss deterministisch sein und darf Zustand nur in `S.mis` ablegen (reines JSON).**
 
-`X` bietet: `S`, `ord[p]` (geprüfte Befehle; in `begin` dürfen sie geändert werden), `spawn({k,p,c,r,…}, why)`, `hurt(u, n, why)`, `pay(p, n, why)`,
-`tide(v, n)`, `weather(k, n, next)`, `terrain(c, r, {…})`, `own(c, r, p)`, `turn(u, p)`, `gone(u, why)`,
+`X` bietet: `S`, `ord[p]` (geprüfte Befehle; in `begin` dürfen sie geändert werden), `spawn({k,p,c,r,…}, why)`, `hurt(u, n, why)`,
+`pay(p, n, why)`, `tide(v, n)`, `weather(k, n, next)`, `terrain(c, r, {…})`, `own(c, r, p)`, `turn(u, p)`, `gone(u, why)`,
 `say(who, text, mood)` mit `mood` = `neutral smile grim angry shock`, `look(c, r)`, `mis()` (Änderung an `S.mis` melden),
 `win(p, why)`, `ev` (Ereignisse der Runde bis hierher).
 
@@ -243,21 +257,20 @@ wer anfängt. Sind beide zugleich am Ziel und gleichauf, geht es weiter.
 ## 7. Klang
 
 `audio.js` (`Snd`): `Snd.on()` startet bei einer Eingabe und liefert das Mischpult `D = { ctx, music, sfx, amb, ui, hall }`
-(Eingänge zum Anschließen). `Snd.wave/bake` rechnen Klänge vor, `Snd.noise`, `Snd.dice(seed)`,
-`Snd.volume(b, v)`, `Snd.duck(to, sec)` (Musik weicht aus), `Snd.dim(v)` (Gefecht hinter dem Titelbild in die Ferne rücken),
-`Snd.quiet = true` (Ton ganz aus, Einstellung `quiet`; `Snd.on()` liefert dann null),
-`D.wet[gruppe]` = Zugang zum Hall, `Snd.MIX` = Grundmischung der Gruppen, `Snd.bounce(sec, f)` rechnet offline. `Snd.room(sec, dunkel, rate)` rechnet einen
-Hallraum; `rate` muss die des Kontexts sein, sonst bleibt das ganze Spiel stumm.
-Messen: `node tests/audio.mjs out.wav --sec 20 --load audio,score --js "…" --spec out.png`.
+(Eingänge zum Anschließen). `Snd.wave/bake` rechnen Klänge vor, `Snd.noise`, `Snd.dice(seed)`, `Snd.volume(b, v)`,
+`Snd.duck(to, sec)` (Musik weicht aus), `Snd.dim(v)` (Gefecht hinter dem Titelbild in die Ferne rücken), `Snd.quiet = true` (Ton
+ganz aus, Einstellung `quiet`; `Snd.on()` liefert dann null), `D.wet[gruppe]` = Zugang zum Hall, `Snd.MIX` = Grundmischung der
+Gruppen, `Snd.bounce(sec, f)` rechnet offline. `Snd.room(sec, dunkel, rate)` rechnet einen Hallraum; `rate` muss die des Kontexts
+sein, sonst bleibt das ganze Spiel stumm. Messen:
+`node tests/audio.mjs out.wav --sec 20 --load audio,score --js "…" --spec out.png`.
 
 **`Score`** (Musik): `cue(name, { bar })` wechselt taktgenau das Stück:
-`title film camp brief plan battle night storm levi siege win lose`. `mood({ role: "M"|"A", heat: 0..1, night, tide, wx, side, danger })`
-regelt Schichten des laufenden Stücks. `sting(name)` setzt kurze Akzente passend zur laufenden Tonart:
-`round attack move capture lost kill power tide omen siege medal`. `stop(sec)`.
-Für Bilder, die auf die Musik geschnitten sind (`film.js`): `soon(name)` zieht die Klänge eines Stücks vor und sagt, ob alle da
-sind, `at(name)` ist die Stelle im laufenden Stück in Sekunden, `part(name, s)` der Abschnitt dazu und `cue(name, { at })` der
-Einstieg dort.
-`fill(D, cue, from, to, mood)` plant alle Noten eines Zeitfensters auf einem beliebigen Mischpult; Live-Betrieb und
+`title film camp brief plan battle night storm levi siege win lose`.
+`mood({ role: "M"|"A", heat: 0..1, night, tide, wx, side, danger })` regelt Schichten des laufenden Stücks. `sting(name)` setzt
+kurze Akzente passend zur laufenden Tonart: `round attack move capture lost kill power tide omen siege medal`. `stop(sec)`. Für
+Bilder, die auf die Musik geschnitten sind (`film.js`): `soon(name)` zieht die Klänge eines Stücks vor und sagt, ob alle da sind,
+`at(name)` ist die Stelle im laufenden Stück in Sekunden, `part(name, s)` der Abschnitt dazu und `cue(name, { at })` der Einstieg
+dort. `fill(D, cue, from, to, mood)` plant alle Noten eines Zeitfensters auf einem beliebigen Mischpult; Live-Betrieb und
 Offline-Messung benutzen dieselbe Funktion.
 
 **`Sfx`** (Geräusche): `play(name, { gain, pan, rate, delay })`, `at(name, c, r, o)` (Lautstärke und Richtung nach
@@ -269,12 +282,11 @@ Namen: siehe Kopf von `sfx.js`.
 
 ## 8. Tests
 
-- `node --test --test-concurrency=4 "tests/*.test.mjs"` – alles (Anführungszeichen nötig). Einzeln: `node --test tests/core.test.mjs`.
-  Ohne die Begrenzung startet Node so viele Dateien zugleich, wie der Rechner Kerne hat, jede mit mehreren Browsern; dann
-  stocken die Bilder, und Messungen von Zeit und Ton schlagen fehl.
-  Jede Reihe bleibt unter etwa einer Minute. Lange Prüfungen auf Threads verteilen
-  (`tests/lib/pool.mjs`; Funktionen dafür liegen in Modulen ohne Tests, z. B. `tests/lib/games.mjs`), die ganz großen
-  laufen nur mit `FULL=1`.
+- `node --test --test-concurrency=4 "tests/*.test.mjs"` – alles (Anführungszeichen nötig). Einzeln:
+  `node --test tests/core.test.mjs`. Ohne die Begrenzung startet Node so viele Dateien zugleich, wie der Rechner Kerne hat, jede
+  mit mehreren Browsern; dann stocken die Bilder, und Messungen von Zeit und Ton schlagen fehl. Jede Reihe bleibt unter etwa einer
+  Minute. Lange Prüfungen auf Threads verteilen (`tests/lib/pool.mjs`; Funktionen dafür liegen in Modulen ohne Tests, z. B.
+  `tests/lib/games.mjs`), die ganz großen laufen nur mit `FULL=1`.
 - Mehrere Reihen gleichzeitig laufen zu lassen ist in Ordnung (sie teilen nichts), Messungen von Bildraten nicht.
 - `tests/e2e.test.mjs` spielt das fertige Spiel in echten Browsern durch: Menüs, Gefecht, Mission, ein Gerät für zwei,
   Fernpartie zwischen zwei Browsern, Speichern, zwei Fenster, Zurück-Taste, fremde Adressen, Handy, `file://`, ohne WebGL,
@@ -283,6 +295,12 @@ Namen: siehe Kopf von `sfx.js`.
   verstümmelt, falsch adressiert, mit gültiger Prüfsumme und unsinnigem Inhalt, dazu mehrere Fenster und gesperrten Speicher.
 - `tests/resume.test.mjs` schließt das Fenster in ungünstigen Augenblicken (mitten in der entscheidenden Runde, zu zweit im Nebel,
   nach versiegeltem Brief) und prüft, dass danach jede Seite genau das weiß und sieht, was sie vorher wusste und sah.
+- `tests/zaehler.test.mjs` prüft den Zähler von der Liste bis zur Auswertung gegen ein nachgestelltes GitHub
+  (`tests/lib/github.mjs`), das ablehnt, was das echte ablehnt, und auf Wunsch bei jeder Anfrage ausfällt. `tests/lib/online.mjs`
+  zeigt das Spiel im Browser unter seiner echten Adresse, ohne dass etwas ins Netz geht. Neue fremde Adressen verbietet
+  `tests/pages.test.mjs`.
+- `tests/mats.test.mjs` misst die Werkstoffbilder nach (Farbmittel, Höhen, Nähte, Relief), dass nie ein Bild ohne sie entsteht,
+  und wie viel von der Seitenfarbe auf gealtertem Lack übrig bleibt.
 - `tests/pages.test.mjs` lädt eine neue Fassung unter derselben Adresse nach, während der Browser die vorige noch im Speicher
   hat, wie es auf GitHub Pages vorkommt.
 - `tests/fuzz.test.mjs` spielt Zufallspartien und prüft nach jeder Runde, was immer gelten muss (`sane` in
@@ -295,6 +313,11 @@ Namen: siehe Kopf von `sfx.js`.
 - `tests/campaign.test.mjs` spielt jede Mission mit einem Autopiloten (`BOOK` in `tests/lib/missions.mjs`), fehlerfrei und mit
   Fehlern, bei jeder Antwort auf jede Frage. Jede Medaille muss zu holen sein und jeder Dialog einmal fallen; mit `FULL=1` sind es
   je Mission 180 Partien. Nach Änderungen an KI, Zahlen oder Kampagne laufen lassen.
+- `tests/quality.test.mjs` lässt die Selbsteinstellung (`pace.js`) auf erfundenen Geräten laufen: Bildschirme von 30 bis 240 Hz,
+  starke und schwache Karten, Prozessor als Bremse, Hänger, fremde Programme, Szenen, dazu 300 zufällige. Danach im Browser: Jede
+  Stufe übersetzt alle Programme ohne Warnung und verlangt nicht mehr, als ein Handy können muss, zwanzig Wechsel lassen nichts
+  auf der Grafikkarte liegen, jede übersteht deren Verlust und kommt ohne die Erweiterungen aus, die Handys oft fehlen. **Wer an
+  `pace.js` dreht, prüft das hier, nicht am eigenen Rechner:** Der ist entweder zu schnell oder zu langsam.
 - `tests/film.test.mjs` sieht sich den Vorspann an: ganz, übersprungen in jeder Einstellung und auf jedem Weg, mit später Musik,
   bei verlorener Grafikkarte. Jede Einstellung wird in allen drei Güten vermessen (Helligkeit, schwarze Punkte, Kamera über
   Grund, Figuren auf dem Boden).
@@ -306,20 +329,24 @@ Namen: siehe Kopf von `sfx.js`.
   hängende Phasen und wachsenden Speicher; `--bilder ordner` legt von jeder Station ein Bild ab, `--handy` spielt mit Fingern auf
   390×844, `--ab ironclad` beginnt später. Dauert knapp drei Minuten.
 - `tests/input.test.mjs` bedient das Spiel mit echten Ereignissen: Tastatur, Maus, Finger, Gamepad. `tests/view3d.test.mjs` prüft
-  Kamera, freie Sicht der Kampfszenen, die offene See in jeder Güte und bei jedem Licht, die Küste am Kartenrand, ob die
-  Seitenfarbe jeder Einheit bei jedem Wetter zu erkennen bleibt, und ganze Partien in 3D: Nach jeder Runde muss zu jeder Einheit
-  genau eine Figur am richtigen Ort stehen. `tests/classic.test.mjs` leistet das für die 2D-Karte und zeichnet alle Einheiten,
-  Gelände und Pegel. Fertige Lagen für beide (jede Einheit, jedes Gelände, jedes Ereignis einmal) stehen in `tests/dev/situ.js`.
-  `tests/audio.test.mjs` misst Pegel, Stille und Knackser am Ausgang.
+  Kamera, freie Sicht der Kampfszenen und der Kranfahrten, die offene See in jeder Güte und bei jedem Licht, die Küste am
+  Kartenrand, ob die Seitenfarbe jeder Einheit bei jedem Wetter zu erkennen bleibt und sich jede Figur auch nachts und im Nebel
+  vom Boden abhebt, und ganze Partien in 3D: Nach jeder Runde muss zu jeder Einheit genau eine Figur am richtigen Ort stehen.
+  `tests/classic.test.mjs` leistet das für die 2D-Karte und zeichnet alle Einheiten, Gelände und Pegel. Fertige Lagen für beide
+  (jede Einheit, jedes Gelände, jedes Ereignis einmal) stehen in `tests/dev/situ.js`. `tests/audio.test.mjs` misst Pegel, Stille
+  und Knackser am Ausgang.
 - `tests/lib/player.mjs`: `scene(name, opt, f)` startet Server und Browser für ein Szenario, `MOVER` rechnet im Browser gute
-  Befehle aus. Auf Bilder warten, nicht auf Zeit: Unter Last vergehen zwischen zwei Bildern leicht 100 ms.
+  Befehle aus. Auf Bilder warten, nicht auf Zeit: Unter Last vergehen zwischen zwei Bildern leicht 100 ms. Das Spiel zeichnet
+  außerdem nicht bei jedem Takt des Bildschirms (§18), und dazwischen ist die Leinwand leer: Wer sie ausliest, wartet mit `DRAWN`.
+- Die Seiten in `tests/dev/` nehmen Schalter und sogar Code (`?js=…`) aus ihrer Adresse. Weil sie mit dem Repository im Netz stehen,
+  gilt das nur am eigenen Rechner; neue Seiten lesen `location.search` genauso ein, sonst schlägt `tests/pages.test.mjs` an.
 - `tests/dev/play3d.html?map=k1&…` zeigt die 3D-Darstellung ohne Oberfläche. Mit `hand=1` läuft keine eigene Uhr: `tick_(dt)`
   rückt vor, damit lassen sich ganze Partien in Sekunden durchrechnen.
 - `tests/balance.mjs` lässt die KI gegen sich selbst antreten und zeigt Siege je Seite, Karte und Kommandeur. Unter 100 Partien
   je Karte ist ein Unterschied von 10 Punkten Zufall.
 - `tests/lib/core.mjs`: `core(["mapgen"], ["Gen"])` lädt den Kern (plus weitere Dateien) in Node.
 - `tests/lib/chrome.mjs`: steuert den installierten Chrome ohne Abhängigkeiten; `Page.front()` holt eine Seite nach vorn (nur
-  dort gilt `document.hasFocus()`).
+  dort gilt `document.hasFocus()`), `Page.clickOn` klickt erst, wenn das Ziel nicht mehr hereingleitet.
   `node tests/shot.mjs out.png --url tidewar/index.html …` macht Bildschirmfotos (Optionen im Kopf der Datei).
 - Bilder immer selbst ansehen. Grafikfehler findet kein Test.
 
@@ -371,7 +398,7 @@ Kontrast mindestens 4,5:1 für Text, Bedienflächen mindestens 40 px auf Touch, 
 alles auch mit Tastatur. Spielerfarbe nie als einziges Merkmal (Seiten zusätzlich durch Form unterscheiden:
 Meridian Kreis/Welle, Cinder Raute/Zahnrad).
 
-## 11. 3D-Grundlage (`gl.js`, `shape.js`)
+## 11. 3D-Grundlage (`glsl.js`, `gl.js`, `mats.js`, `post.js`, `skin.js`, `shape.js`)
 
 **Welt.** x Osten, y oben, z Süden; ein Hexfeld hat den Radius 1 (Breite 1,73), `Hex.pos(c, r)` liefert `[x, z]` der
 Feldmitte. Höhen, abgestimmt auf die Regeln:
@@ -384,34 +411,145 @@ Feldmitte. Höhen, abgestimmt auf die Regeln:
 | Land / Wald / Gebäude | +0,36 … +0,5, Bauplätze eben |
 | Berge | bis +1,7 |
 
+### Ein Bild (`GL.frame`)
+
+`Sky.tick` (Wolken) → Umgebungsbild aus `sky.js` (nur wenn sich das Licht geändert hat) → `cast()` je Schattenstufe →
+`solid()` nur in die Tiefe → Verdeckung und Kontaktschatten daraus → `solid()` in Farbe → Kopie von Bild und Tiefe → `water()` →
+`blend()` → `dense()` → `Post.run`. `GL.pass` heißt dabei `cast`, `depth`, `solid`, `water`, `blend`, `dense`, in der
+Nachbearbeitung leer. `dense()` gibt es nur in Szenen: Dichter Rauch schreibt dort nachträglich seine Tiefe, damit Schärfe und
+Bewegung stimmen, wo er etwas verdeckt.
+
+**Regeln für eigene Zeichner**
+
+- Was in `solid()` gezeichnet wird, läuft zweimal: erst `depth`, dann `solid`. Beide Male muss **dieselbe Tiefe auf den Punkt
+  genau** herauskommen, sonst fehlen Bildpunkte. Deshalb steht in jedem Vertex-Shader dafür `invariant gl_Position;`, und das
+  Programm entsteht mit `GL.prog(name, vs, fs, defs, { solid: 1 })`: Dann gibt es dazu von selbst ein Programm, das nur die Tiefe
+  schreibt. Wer Bildpunkte wegwirft (`discard`), gibt statt `solid: 1` den passenden Fragment-Quelltext an: `{ cut: "…" }`.
+  Himmel und offene See überspringen den Tiefendurchlauf (`GL.pass == "depth"` → nichts zeichnen).
+- Im Schattendurchlauf ist `VP` die Sonne und `GL.casc` die Stufe (0 nah, 1 fern). Kleinkram darf in der fernen Stufe fehlen.
+- `blend`: vormultipliziertes Alpha (`vec4(rgb * a, a)`, additiv `vec4(rgb, 0.)`), Tiefe wird nicht geschrieben. Partikel
+  blenden mit `soft(p, r)` weich ins Gelände.
+- Ausgabe ist lineares HDR, Albedo also `pow(sRGB, 2.2)`. Reihenfolge am Ende eines Shaders:
+  `c = lit(…); c = hexes(c, p.xz) /* nur Boden und Wasser */; o = vec4(haze(fow(c, p.xz), p), 1.)`.
+- **Handys können weniger, als dein Rechner klaglos hinnimmt:** Manche iPhones zeichnen nur in RGBA16F, manche Chips nur in RGBA8.
+  `GL.target` und `GL.tex` suchen zu `rgb11f` und `rgba16f` von selbst das nächste Format. Sicher sind je Programm 16 Texturen,
+  224 Uniforms und 15 Übergaben vom Vertex- an den Fragment-Teil. 32-Bit-Zahlen (`r32f`) lassen sich nicht überall glätten,
+  `GL.tex` liest sie deshalb immer Punkt für Punkt. `tests/quality.test.mjs` prüft das auch auf nachgestellten schwachen Chips.
+
+**Gütestufen** (`GL.LV`, aktuell `GL.level`, Werte in `GL.q`): `low mid high ultra`. Im Shader steht dafür `TIER` 0 bis 3; jedes
+Programm wird je Stufe eigens übersetzt. Teures gehört hinter `#if TIER > …`, damit schwache Karten es nie sehen. `GL.setLevel(l)`
+stellt sofort um (und kann dabei stocken), `GL.shift(l, calm)` übersetzt erst nebenher, wartet auf das Versprechen `calm()` und
+stellt dann um. Was nur der alten Stufe gehört, gibt es beim Wechsel frei, ihre Programme nach 15 s (`GL.trim`): **Texturen und
+Zwischenbilder, deren Größe an `GL.q` hängt, müssen in `GL.onlevel` oder beim nächsten Bild neu entstehen und die alten löschen.**
+`GL.dyn` 0,4–1 verkleinert das Bild, `GL.less` 0–2 entlastet den Prozessor (eine Schattenstufe, kein Tiefendurchlauf, weniger
+Beiwerk), `GL.gpu` nennt die gemessene Zeit der Grafikkarte je Bild in ms (0: keine Stoppuhr vorhanden). Wer daran dreht, steht in
+§18.
+
+| `GL.q` | Bedeutung |
+| --- | --- |
+| `tier` | 0 low … 3 ultra |
+| `px scale msaa` | Höchstzahl der Bildpunkte (große und feine Bildschirme), Anteil der Bildgröße, Kantenglättung |
+| `shadow casc` | Kantenlänge der Schattenkarte, Schattenstufen |
+| `pre scene` | Tiefendurchlauf samt Verdeckung; Bild und Tiefe für Wasser und Partikel |
+| `env mats` | Kantenlänge von Umgebungsbild und Werkstoffen |
+| `bloom vol dof fxaa` | Nachbearbeitung |
+| `parts detail fine grass lamps` | Partikelzahl, Beiwerk 0,5–1, Rundungen der Modelle, Halme 0–1, Punktlichter |
+
+### Shader (`glsl.js`)
+
+Jedes Programm bekommt denselben Kopf: Block `Env` (Kamera, Sonne, Wind, Wasserstand `skyC.w`, Nässe `gndC.w`, Nacht `sunC.w`,
+Zeit `eye.w`, Schnee `wea.x`, Bildgröße `scr`, Blickrichtung `fwd` …, dort kommentiert), die Texturen und die Bausteine:
+
+| überall | |
+| --- | --- |
+| `nz(p) h11 h21 ign(px)` | Rauschen (r Wolken, g fein, b Zellen, a weiß), Zufall, gleichmäßiges Bildrauschen |
+| `mapUV(xz) ground(xz) hexAt(xz, q)` | Lage auf der Karte, Bodenhöhe, Feld |
+| `sunAt(p)` | Sonne am Ort, eine Stichprobe; für Partikel, auch im Vertex-Shader |
+
+| nur im Fragment-Shader | |
+| --- | --- |
+| `lit(alb, n, p, ro, me, ao)` | Licht: Sonne, Schatten, Himmel, Spiegelung, Lampen, Verdeckung |
+| `lits(… , tr, cc)` | dazu Durchlicht `tr` (Laub, Tuch, Eis) und Klarlack `cc` |
+| `shadow(p, n) cloud(xz) ambient(n) occ()` | Schatten, Wolkenschatten, Umgebungslicht, Verdeckung und Kontaktschatten |
+| `env(d, ro) sky(d)` | Umgebung in Richtung d: rau, scharf |
+| `haze(c, p) fow(c, xz) hexes(c, xz, w)` | Dunst samt Nebelbänken, Nebel des Krieges, Feldmarken; `w`: Anteil Schnee, ohne Angabe der Boden der Karte (`env.white`), über Wasser 0 |
+| `ink(c, w)` | Zeichenfarbe für weißen Grund: mit `w` 1 derselbe Ton dunkel und satt |
+| `mist(d) glow(d)` | Farbe des Dunsts in Richtung d, sein Leuchten zur Sonne hin. Der Himmel beginnt am Horizont mit `mist` |
+| `mat(M_ROCK, uv) mat2x(…) tilt(n, t, b, g)` | Werkstoff lesen (`struct Mat { c h n ro ao }`), ohne sichtbare Kacheln, Neigung auf die Normale legen |
+| `sceneZ(uv) viewZ(p) soft(p, r) ssr(p, r, weite)` | nur in `water` und `blend` ab high (`cfg.y > .5`): Bild und Tiefe dahinter, weiche Kante, Spiegelung im Bild |
+
+Texturplätze stehen in `GLSL.UNIT`: 0–8 und 16–20 gehören dem Kopf, 9–11 der Nachbearbeitung, 15 dem Hochladen; eigene
+nehmen 12–14 und 22–31. Kein Programm darf mehr als 16 Texturen lesen.
+
+**Werkstoffe (`mats.js`).** Zwei Bildstapel mit einer Schicht je Namen in `GLSL.MATS`. `m.c` ist ein Farbfaktor um 1: Die
+Grundfarbe bleibt beim Zeichner, der Werkstoff gibt ihr Struktur. `m.h` Höhe 0–1 (zum Überblenden zweier Werkstoffe nach Höhe),
+`m.n` Neigung, `m.ro` Rauheit, `m.ao` Fugen. Übliche Kacheln je Feldmaß: Gras, Wiese, Erde, Sand, Schlick, Schnee 1 · Waldboden
+1,3 · Beton 1,2 · Pflaster 1,6 · Kies 2 · Fels, Felswand 0,6 (v nach oben) · Lava 0,5 (Höhe 0 = Riss).
+
+Gebacken wird auf der Grafikkarte. Zuerst entsteht ein Vorrat (Rauschen in vier Größen, Zellen, Halme, Blätter, Reet), daraus
+setzt jede Schicht mit wenigen Zugriffen Farbe `C`, Höhe `H`, Rauheit `Ro` zusammen; so übersetzen alle zusammen in gut einer
+Sekunde. Eine Schicht steht in `L`: `[Relief, Fugen, Höhe von, Höhe bis, GLSL]`. Alles darin muss sich mit der Kachel wiederholen,
+die Faktoren von `oct fbm ridge cells blade` sind deshalb ganze Zahlen. Farbmittel, Neigung und Fugen rechnet `pFin` selbst aus.
+Beim Start backt das erste Bild alles in einem Zug, nach einem Wechsel der Güte kommt sofort eine kleine Fassung und dann je Bild
+ein Streifen; `Mats.done` sagt, wie weit es ist, `Mats.ready()` macht sofort fertig (`GL.snap` tut das). In low gibt es keine
+Bilder, jede Schicht ist glatt. Beide Stapel brauchen 17 MB in mid, 69 in high, 277 in ultra.
+
+**Modelle (`skin.js`).** `Shape.MAT` nennt den Werkstoff eines Dreiecks, `skin.js` übersetzt ihn in Schicht, Maßstab, Rauheit und
+Metall. Jede harte Kante wird im Shader gerundet (Knick und Abstand stecken in den Eckdaten), dort platzt auch der Lack ab. Ein
+Dreieck kennt nur seine eigenen Kanten: An schmalen Leisten wird der Streifen schmaler und verschwindet, sonst bräche er an der
+Diagonale ab. Darüber liegt das Alter wie auf einem bemalten Modell: Waschung in den Kehlen, gebürstete Kanten, Läufer unter
+Vorsprüngen, unten Erde (nur an Land), im Wasser ein nasser Streifen mit Bewuchs; dazu Tropfen und Rinnsale im Regen, Schnee und
+Staub. Die Seitenfarbe (Werkstoffe 1, 22 Ziegel, 23 Tuch) behält dabei mindestens 80 % ihrer Helligkeit und Buntheit, das prüft
+`tests/mats.test.mjs`. Bei der Scheibe (24) sind die Eckfarben Helligkeit, Anteil der erleuchteten Fenster und Zufall. Ohne Karte
+(`GL.snap`, Werkstattseiten) bleiben Modelle unten sauber.
+
+**Nachbearbeitung (`post.js`).** Was eine Szene steuern kann, steht im Kopf der Datei:
+`env.exp sat vig bloom tint veil dof focus tilt blur rays lens shade light`. `Post.shock(x, y, z, r, k)` meldet für dieses Bild
+eine Druckwelle an, die das Bild verzerrt.
+
+**Licht und Wolken (`sky.js`).** `HOURS` nennt für jede Tagesrunde Sonnenstand, Farben und Bewölkung, `WEATHER` und `LANDS` ändern
+sie ab; dazwischen wird überblendet, nichts springt (Test „Tageslauf“). Nachts ist der Mond die Lichtquelle, am hellen Tag steht
+keiner am Himmel. Auf der Karte gilt der Farbstich der Stunde ganz, in Szenen mischt `view3d.js` ihn mit dem der Szene. `lift`
+hebt auf fast schwarzem Boden (Vulkan) abends und nachts die dunklen Töne, nur auf der Karte: Szenen dürfen düster sein, die Karte
+muss lesbar bleiben. Damit auch die Figuren lesbar bleiben, bekommen sie nachts auf der Karte eigenes Licht (`fig` in `skin.js`;
+`Army.put` kennzeichnet sie mit `alpha` 2), und in ihrem Standring liegt ein Lichtkreis, der neben Laternen verblasst
+(`stage.js`). Wie weit sich jede vom Boden abhebt, misst `tests/view3d.test.mjs`. Linsenreflexe gibt es nur in Szenen, vor hellem
+Horizont schwach: Sie spiegeln sonst Häuser und Bäume kopfüber in den Himmel.
+
+Die Wolken entstehen aus einem groben Feld in der Ebene, das mit der Höhe wandert (sonst stehen die Wände der Türme senkrecht),
+und Ballen aus einem kachelbaren 3D-Rauschen. Durchleuchtet werden sie in ein Rundbild gebacken, das der Himmel nur noch liest:
+bei einem harten Schnitt sofort ganz (einmalig bis 8 ms, bei Gewitter in der höchsten Stufe), sonst in Streifen über mehrere
+Bilder (nicht messbar) in ein zweites Rundbild, das dann weich übernimmt. `Sky.tick` treibt das an, `Sky.bind(programm)` reicht
+Farben und Rundbilder an ein Programm mit `Sky.FULL` weiter (Plätze 29 bis 31). Die See nimmt aus `Sky.GLSL` nur `dome(d)`, die
+Farbe am Horizont.
+
+### Bausteine
+
 **`Shape.make(seed)`** baut Netze ohne WebGL (in Node testbar): `col(farbe, werkstoff) team(v) jitter(v)` ·
 `push pop move turn size at(p, f, yaw) mir(f) rep(n, f)` · `box cyl ball tube ext side loft hull plate tri add` ·
 `done({ smooth, ao, ground })` → `{ data, n, box }`. Vorne = +x, rechts = +z. Werkstoffe `Shape.MAT`:
-`matte team metal dark glass lamp` (leuchtet nachts) `glow` (immer) `leaf` (wiegt sich) `flag` (weht) `wet`.
-Verschattung wird eingebacken. Alle Körper sind dicht und zeigen nach außen (`tests/shape.test.mjs`; `check(m)` daraus
-taugt auch für eigene Modelle).
+`matte team metal dark glass lamp` (leuchtet nachts) `glow` (immer) `leaf` (wiegt sich) `flag` (weht) `wet canvas wood brick roof
+plaster concrete stone rust tin bark chrome thatch`. Verschattung wird eingebacken. Alle Körper sind dicht und zeigen nach außen
+(`tests/shape.test.mjs`; `check(m)` daraus taugt auch für eigene Modelle). Eine Ecke hat `Shape.SIZE` = 28 Byte. `Shape.fine` macht
+Rundungen ab 8 Ecken feiner; `gl.js` setzt es je Güte, es gilt für Modelle, die danach entstehen.
 
 **`GL`** – Kopf von `gl.js` lesen. Das Wichtigste:
 
 - `GL.mesh(shape)` → Netz, `GL.batch(mesh, { max, cast, two })` → Stapel: je Bild `clear()`, dann
   `put(matrix, [r,g,b] linear, { flash 0..1, hurt 0..1, alpha 0..1 (löst sich auf), ph, glow })`, dann `draw()`. Unbewegtes nur
   einmal befüllen und jedes Bild nur `draw()`.
-- `GL.prog(name, vs, fs, defs)` → eigenes Programm; `.use().set({ name: wert })`. Im Kopf jedes Shaders stehen der Block
-  `Env` (Kamera, Sonne, Wind, Wasserstand `skyC.w`, Nässe, Nacht `sunC.w`, Zeit `eye.w` …), die Texturen `tNoise tWave
-  tFow tOver tEdge tHeight` und die Funktionen `nz h11 h21 mapUV ground hexAt`, im Fragment-Shader zusätzlich
-  `lit(albedo, n, p, rauheit, metall, ao)`, `shadow cloud sky haze(c, p) fow(c, xz) hexes(c, xz)`.
-  Reihenfolge am Ende eines Shaders: `c = lit(…); c = hexes(c, p.xz) /* nur Boden und Wasser */; o = vec4(haze(fow(c, p.xz), p), 1.)`.
-  Ausgabe ist lineares HDR; Farbabstimmung macht `frame`. Albedo also `pow(sRGB, 2.2)`.
-- Durchläufe: `GL.pass` ist `cast`, `solid`, `water` oder `blend`. Im Schattendurchlauf ist `VP` die Sonne; wer eigene
-  Programme zeichnet, braucht dort ein Programm ohne Beleuchtung. `blend`: vormultipliziertes Alpha
-  (`vec4(rgb * a, a)`, additiv: `vec4(rgb, 0.)`), Tiefe wird nicht geschrieben.
-- Texturplätze 0–7 gehören dem Kopf (`UNIT` in gl.js), 8–11 der Nachbearbeitung, eigene ab 12–14; 15 ist zum Hochladen.
+- `GL.prog(name, vs, fs, defs, { solid | cut })` → eigenes Programm; `.use().set({ name: wert })`.
 - `GL.keep(f)`: `f` legt GL-Dinge an, läuft sofort und nach einem Kontextverlust erneut. Netze und Stapel tun das selbst.
-- `GL.day(h, wx)` → Lichtstimmung zur Tagesrunde h (0–16, Nacht 10–14) und Wetter; `GL.mixEnv(a, b, t)`.
-- `GL.lamp(x, y, z, reichweite, r, g, b)` meldet ein Punktlicht für dieses Bild an (die 12 wichtigsten zählen; die Landschaft
-  meldet höchstens 8 eigene).
-- `GL.level` = Güte (`low mid high`), gesetzt mit `GL.setLevel(stufe)`; `GL.guess()` nennt die Stufe, mit der es auf diesem
-  Gerät losgeht. `GL.q` = ihre Werte: `parts` größte Partikelzahl, `detail` 0,5–1 für Dichte von Beiwerk.
+- `GL.day(h, wx, biome)` → Lichtstimmung zur Tagesrunde h (0–16, Nacht 10–14), Wetter und Landschaft; `GL.mixEnv(a, b, t)`. Beide
+  stehen in `sky.js`, siehe oben.
+- `GL.lamp(x, y, z, reichweite, r, g, b, [dx, dy, dz, kosinus])` meldet ein Punktlicht für dieses Bild an, mit Kegel einen
+  Scheinwerfer; die `GL.q.lamps` wichtigsten zählen. Ab high bekommt jede Lampe einen Lichthof im Dunst.
+- `GL.crowd([[x, z, alpha], …])` sagt je Bild, wo auf der Karte Figuren stehen. Im grünen Kanal von `tFow` (rot: Sicht) blendet das
+  weich ein und aus; Nebel, Staub und Böen lichten sich dort (`pMist` in `fx.js`), solange nicht gefilmt wird.
+- `GL.guess()` nennt Stufe und Bildgröße `{ l, d }`, mit denen es auf diesem Gerät losgeht (`Pace.guess`); `GL.auto` geht vor.
+- **Nichts fragt mitten im Bild den Treiber.** `getProgramParameter`, `checkFramebufferStatus`, `readPixels`, `getError` warten, bis
+  die Grafikkarte alles Vorherige erledigt hat, beim Start leicht 100 ms. Übersetzt wird gemeinsam (`GL.warm`), abgeholt erst, was
+  fertig ist; `GL.oven()` und `GL.idle()` warten, ohne die Seite anzuhalten.
 - `GL.lost`: Die Grafikkarte ist weg (Treiber abgestürzt, Speicher voll). Kommt sie wieder, laufen alle `keep`-Funktionen
   noch einmal, danach `GL.onback`: `view3d.js` baut die Karte mit Blick, Markierungen und Bodenspuren wieder auf und meldet das
   Fensterereignis `pictures`, damit die Oberfläche leer gebliebene Einheitenbilder neu holen kann. Dauert es länger als 4 s,
@@ -422,8 +560,10 @@ taugt auch für eigene Modelle).
 `node tests/shot.mjs bild.png --url tests/dev/view.html --query "…" --until "window.frames_>10" --logs`. Ein Bild dauert zwei
 Sekunden, mehrere parallel sind in Ordnung. Fehler im Shader erscheinen mit Zeile und Quelltext in der Konsole.
 
-**Haushalt** (Karte 30 × 20, Stufe high, mittlere Grafikkarte: 60 Bilder/s): Einheit ≤ 2500 Dreiecke und ≤ 8 Teile,
-Infanteriefigur ≤ 350, Gebäude ≤ 2500, Baum ≤ 150, Boden ≤ 130 000. Aufbau einer Karte < 400 ms, aller Modelle < 700 ms.
+**Haushalt** (Karte 30 × 20, 1920 × 1080, RTX 4070): ultra ≤ 8 ms, high ≤ 6 ms, mid ≤ 4 ms, low ≤ 2,5 ms auf der Grafikkarte, am
+meisten in Szenen auf Augenhöhe; dazu gut 1 ms Skript je Bild. Einheit ≤ 5000 Dreiecke bei `fine` 1 und ≤ 9000 darüber,
+Infanteriefigur ≤ 800 und ≤ 1600, Gebäude ≤ 5500 und ≤ 9000, Baum ≤ 700, Boden ≤ 160 000. Aufbau einer Karte < 400 ms, aller
+Modelle < 900 ms.
 
 ## 12. Modelle (`models.js`, `props.js`)
 
@@ -433,30 +573,60 @@ Infanteriefigur ≤ 350, Gebäude ≤ 2500, Baum ≤ 150, Boden ≤ 130 000. Auf
 {
   parts: [{
     id, mesh,                 // mesh = Shape….done()
-    at: [x, y, z],            // Lage im Elternteil; [[x,y,z], …] = mehrere Exemplare (Räder)
+    at: [x, y, z],            // Lage im Elternteil; [[x, y, z, w, a], …] = mehrere Exemplare (Räder, Kettenglieder),
+                              // w = 1: für die andere Seite gewendet, a = Winkel um z
+    to: [[x, y, z, w, a], …], // nur belt: Lage des nächsten Glieds, dorthin wandert jedes beim Fahren
     par: 0,                   // Nummer des Elternteils (kleiner als die eigene), fehlt = Wurzel
-    mv, ax, sp, ph,           // Bewegung, siehe unten
+    mv, ax, sp, hz, ph,       // Bewegung, siehe unten
     two: 1,                   // beidseitig zeichnen (Blätter, Tücher)
+    steer: 1,                 // roll: gelenktes Rad
+    elev: [lo, hi, ruhe],     // recoil: Rohr richtet sich zum Feuern auf, Neigungen im Bogenmaß
+    live: 1,                  // Besatzung: fehlt im Wrack
+    bone, who, when,          // Infanterie: Glied, an dem das Teil sitzt; Nummern der Männer; nur "calm" oder "fight"
     on: 1,                    // nur Props: 1 = nur zu sehen, solange Meridian den Bau hält, 0 = nur sonst; fehlt = immer
+    lod: 1,                   // nur Props: auf welche Abstände das Teil gilt, 1 nah + 2 mittel + 4 fern; fehlt = immer
   }],
   len, h,                     // Länge und Höhe
   alt: 0,                     // Flughöhe über Grund
   muzzle: [[x, y, z], …],     // Mündungen in Ruhelage
-  squad: [[x, z], …],         // Infanterie: Aufstellung; parts beschreiben EINE Figur
+  squad: [[x, z, ruhe, gefecht], …], // Infanterie: Aufstellung und Haltungen; parts beschreiben EINE Figur
+  men: { hold, hold2, tip, run }, // Infanterie: linke Hand an der Waffe (Ruhe, Gefecht), Mündung, Haltung im Lauf
   smoke: [[x, y, z], …],      // nur Props: Mündungen für Rauch und Dampf
   lights: [[x, y, z, R, r, g, b, on], …], // nur Props: Lampen (Reichweite, Farbe), nachts an; on wie bei parts
   ray: [x, y, z, stärke],     // nur Props: Linse eines Leuchtfeuers; der Kegel kreist, solange Meridian den Bau hält
 }
 ```
 
-Bewegungen, die der Renderer ausführt: `spin` (dreht um `ax` mit `sp` rad/s: Rotor, Radar, Schraube) · `aim` (Turm, dreht um y
-zum Ziel) · `recoil` (Rohr, stößt beim Schuss entlang −x zurück) · `roll` (Rad, dreht beim Fahren um z, `sp` = Radius) ·
-`leg` (schwingt beim Gehen um z, `ph` 0 oder 1) · `sway` (pendelt um `ax`: Ausschlag `sp`, Phase `ph`) · `wave` (hebt und neigt sich
-wellenförmig, Phase `ph`: Leviathan) · `jaw` (öffnet sich beim Angriff um z) · `burn` (Triebwerksflamme, wächst mit der Fahrt).
+Bewegungen, die der Renderer ausführt: `spin` (dreht um `ax` mit `sp` rad/s: Rotor, Radar, Schraube) · `aim` (Turm, dreht um y zum
+Ziel) · `recoil` (Rohr, stößt beim Schuss entlang −x oder gegen `ax` zurück) · `roll` (Rad, dreht beim Fahren um z, `sp` = Radius)
+· `belt` (Kettenglied, wandert von `at` nach `to`, `sp` = Teilung) · `hull` (Aufbau, nickt und wankt auf seiner Federung, `sp` =
+Federweg, das Laufwerk bleibt am Boden) · `whip` (Antenne, biegt sich im Fahrtwind und schlägt nach) · `sway` (pendelt um `ax`:
+Ausschlag `sp`, Tempo `hz`, Phase `ph`) · `wave` (hebt und neigt sich wellenförmig, Phase `ph`: Leviathan) · `jaw` (öffnet sich
+beim Angriff um z) · `burn` (Triebwerksflamme, wächst mit der Fahrt).
+
+**Landfahrzeuge** entstehen aus einem Baukasten am Anfang der Datei (`kit`): Luken, Winkelspiegel, Haken, Werkzeug, Kisten,
+Scheiben, Räder, dazu `running` (ganzes Kettenlaufwerk) und `wheels`. `s.at` stellt ein Kleinteil auf ebenen Grund, `s.on` auf
+jede schon gebaute Fläche. Was man nur aus der Nähe sieht, hängt an `fein()` (`fine` über 1). Ist die Bauanweisung eines Teils die
+Nummer eines früheren, teilen sich beide das Netz. Flächen mit `x: 1` (`s.veil`) zeichnet niemand: Sie werfen nur Verschattung, so
+liegt die Wanne hinter Rädern und Ketten dunkel, obwohl das eigene Teile sind. Beim Drehen laufen die Ketten gegeneinander.
+
+**Infanterie** hat ein Gerippe aus Rumpf, Kopf, Waffe und je zwei Oberschenkeln, Unterschenkeln, Füßen, Ober- und Unterarmen. Eine
+Haltung (`STANCE` in `army.js`) sind 32 Zahlen: Hüfte, Füße, Neigung, Waffe, Blick, freie Hände; Knie und Ellbogen rechnet `joint`
+aus. `squad` nennt je Mann mehrere Haltungen für die Ruhe und eine fürs Gefecht (`f.alert`), der Wechsel wird überblendet. Laufen,
+Atmen, Umsehen, Rückstoß und Ducken kommen in `limbs` dazu.
 
 Große Einheiten (`big`: Behemoth, Schlachtschiff, Träger) sind etwa 2,9 lang und haben ihren Mittelpunkt zwischen zwei Feldern.
 Schiffe: y = 0 ist die Wasserlinie. `Models.unit("B2")` ist die ausgelegte mobile Brücke auf Wasser.
 Beide Seiten fahren dieselben Modelle in Spielerfarbe (`team`).
+
+**Werft und Hangar** (`models.js`, eigener Block mit eigenen Namen): Schiffe, Flugzeuge, Riesen, Stellung und Brücke teilen
+sich Bausteine, die den Baukasten `s` als Erstes nehmen. Rümpfe entstehen aus Wasserlinien: `lines({…})` liefert Punkte und
+Rahmen auf der Bordwand (`at side on`), darauf bauen `shell floor planks wale strake`. Zellen und Leiber sind Funktionen einer
+Fläche: `cell` mit `skin strap foil`, `leib` mit `hide scales scutes sail`. Dazu Aufbauten (`pile house bridge funnel turret`)
+und Ausrüstung (`fence ladder davits cowl` und andere). Maßstab: Ein Mann an Deck ist 0,05 hoch.
+Kleinteile entstehen erst ab Güte high: `hq(ab high, darunter)`, `fein()`. Haushalt in Dreiecken bei `Shape.fine` 1 und
+darüber: Einheit 5000 / 9000, große 8000 / 14 000, höchstens 10 Teile (`tests/models.test.mjs`). Dünne Drähte und Rohre
+bekommen matte Farben (`rail dull`); blankes Metall blitzt an ihnen in tiefer Sonne als weißer Balken auf.
 
 **Platz für die Einheit:** Auf jedem Feld bleibt die südliche Hälfte frei. Bauten, Bäume und Gipfel stehen im Norden und am
 Rand; im Bereich |x| < 0,62, −0,12 < z < 0,72 ist nichts höher als 0,06. Der Renderer stellt Einheiten auf solchen Feldern
@@ -468,7 +638,28 @@ bei z = +0,26 auf.
   lighthouse gatehouse`; `hq1` Meridian (Admiralität mit Leuchtturm), `hq2` Cinder (Stahlwerk-Festung).
 - `ruins0 ruins1`, `crate` (Kiste), `chute` (Fallschirm), `mine`, `dig1 dig2 dig3` (Schanzstufen um die Einheit herum),
   `wreck buoy boat turbine containers`.
-- Natur: `Props.set(biome)` → `{ trees, rocks, plants, shore, extras }`, jeweils Listen von Namen für `get`.
+- Natur: `Props.set(biome)` → `{ trees, yard, rocks, plants, shore, extras }`, jeweils Listen von Namen für `get`. Was zweimal in
+  der Liste steht, wächst doppelt so oft, `yard` sind die Bäume an Ort und Hof. Kennt `Nature.has(name)` den Namen, zeichnet ihn
+  `flora.js` (§13, Pflanzen); das Modell von `get` ist dann nur der grobe Körper für Umriss und Sichtprüfung. Ein Modell kann mit
+  `s.plants` echte Pflanzen neben sich stellen lassen (Oase, Hängematte): `[[Name, x, y, z, Größe, Drehung], …]`.
+
+**Nah und fern:** Besitztümer und Ruinen gibt es in bis zu drei Fassungen. `terrain.js` wählt nach den Bildpunkten, die eine
+Längeneinheit am Ort des Baus misst: über 165 die nahe, unter 60 die ferne, sonst die mittlere.
+
+- mittel: der Bauplan selbst, ≤ 5500 Dreiecke, Hauptquartiere das Doppelte.
+- nah, nur ab high (`Shape.fine` > 1): derselbe Bauplan noch einmal mit `rich`, dazu Laibungen, Rinnen, Gitter und Kram, ≤ 9000
+  Dreiecke. Damit der Wechsel nicht auffällt, haben beide denselben Umriss und verbrauchen denselben Zufall; was nur die nahe
+  hat, steht in `fein(s, f)` oder in einem Kleinteil hinter `if (rich)`.
+- fern: entsteht von selbst aus der mittleren (`sparse`). Alles fällt weg, was in der Gesamtansicht unter Bildpunktgröße liegt,
+  im Mittel bleiben unter 2700 Dreiecke. Spielerfarbe und Fensterlicht bleiben.
+
+**Kleinteile:** Fenster, Türen, Fässer kehren hundertfach wieder. `die(s, "name", f, farben)` baut so ein Teil einmal, backt seine
+Verschattung und kopiert es danach nur noch; `slot(q, i)` hält darin Platz für die i-te Farbe. Der Name darf in der Datei nur
+einmal vorkommen. Statt einer Farbe steht eine Zahl für Spielerfarbe, als Lack oder mit den Werkstoffen `tiles` (Ziegel) und
+`cloth` (Tuch). `pane` ist eine Fensterscheibe, hinter der nachts manchmal Licht brennt, `cobble` Pflaster.
+
+**Ansehen:** `tests/dev/props.html` stellt Bauten auf Hexfelder, auch mit Besitzer, Einheit und bei Nacht (Schalter im Kopf der
+Datei).
 
 **Besondere Bauten** (`LOOK` in `data.js`, §3) heißen wie ihr Modell: `terrain.js` stellt es aus `Props` auf, `classic.js`
 zeichnet es selbst (`BUILD`). Wer einen neuen einführt, braucht also drei Einträge. Leuchtturm und Torhaus gehorchen Meridian:
@@ -479,15 +670,17 @@ Farbe in 0,9 s hinüber, Teile mit `on` schalten in der Mitte, die Lampe glimmt 
 
 ```js
 Terrain.load(V)            // baut alles für die Karte V (Boden, Schnittkanten, Wasser, Bauten, Bewuchs, Tisch)
+Terrain.ahead(V)           // dasselbe vorab und in Schritten (build: ein yield vor allem, was länger als 20 ms rechnet), siehe §18
 Terrain.sync(V)            // Besitz, Gelände, Straßen, Pegel, Ruinen haben sich geändert; baut nur Betroffenes neu
 Terrain.frame(dt, env, cam) // Bewegung: Wasserstand gleitet nach env.water, Lichter, Rauch, Leben
 Terrain.h(x, z)            // Höhe des Bodens · Terrain.y(c, r, k) Standhöhe der Einheit k im Feld (Brücke, Wasser, Berg)
 Terrain.at(c, r, k)        // dasselbe mit Ort: [x, y, z]
 Terrain.map · box · dark   // Werte für env.map sowie box und clear in GL.frame
-Terrain.level              // gerade gezeigter Wasserstand
+Terrain.level              // gerade gezeigter Wasserstand · Terrain.swell(x, z) Höhe der Dünung darüber (für Schiffe)
 Terrain.cast() solid() water()   // zeichnen im jeweiligen Durchlauf
 Terrain.tint(t, biome)     // CSS-Farbe eines Geländes (Übersichtskarte)
 Terrain.sight(x, z, r)     // see(p, q): Ist die Strecke frei? Prüft Boden, Bäume und Bauten im Umkreis r um x, z
+Terrain.plot(x, z)         // Acker am Ort: { crop, d Abstand zum Rand, y Lage quer zu den Reihen, ax, az, r } oder null
 Terrain.model(V)           // wie load, aber ohne WebGL (Tests); recast() rechnet danach Änderungen nach
 Terrain.stats              // Zeiten und Mengen
 Terrain.free()
@@ -498,6 +691,54 @@ Terrain.free()
 
 `tHeight` (Platz 6) mit der Bodenhöhe über `mapUV` setzt terrain.js selbst (`GL.bind(6, tex)`, Format `r16f`).
 
+**Boden (`ground.js`).** Jeder Untergrund ist eine Lage (`struct Soil`: Farbe, Höhe, Neigung, Rauheit, Fugen). Wo zwei sich
+treffen, gewinnt, was höher steht (`over`, `lay`): Gras wächst in Pflasterfugen, Sand läuft in Mulden. Neue Lagen kommen in
+`main()` an ihre Stelle in der Reihe, von unten nach oben. Zwei Regeln: In Zweigen liest man Bilder nur mit eigener Ableitung
+(`probe`, `plain`, `turned`, `fine`), sonst stehen dort Säume. Und jeder Kontrast aus einem Werkstoff geht durch `tone`, das ihn
+mit dem Abstand zurücknimmt (`con`): Auf Kartenabstand sind die Einheiten das Unruhigste im Bild, nicht der Boden.
+
+Auf dieses Programm wartet der Start am längsten, und die Übersetzung wächst schneller als der Text. Deshalb `ramp` statt
+`smoothstep`, wo Rauschen den Rand ohnehin bricht, eine Lage Grund für Wiese, Wüste und Vulkan statt dreier Zweige, `SPARE` für
+das zweite Bild, auf das low verzichtet, und Schleifen mit einer Grenze aus `uN`: Feste Grenzen rollt der Treiber aus, das dauert
+Sekunden.
+
+`Ground.TURF` ist der Teil, den auch andere einbinden, im Vertex-Shader so gut wie im Fragment-Shader: `turf(p)` Farbe der Wiese
+am Ort, `plot(p)` Schlag am Ort mit Frucht, Reihen und Rain, `KIND(uv, l)` die Karten des Untergrunds. Die Uniforms dazu setzt
+`common()`. `plot` gibt es zweimal, hier und als `Terrain.plot`; beide rechnen mit denselben Zufallszahlen (`dice` = `hash`) und
+müssen gleich bleiben.
+
+| `tKind` | r | g | b | a |
+|---|---|---|---|---|
+| 0 | Wald | bebaut | Gebirge | Acker |
+| 1 | Strand | Watt | Werksgelände | offene See |
+| 2 | Uferabstand bei Ebbe | bei Mittelwasser | bei Flut | stiller Tümpel |
+| 3 | Weg zur Straßenmitte x | z (128 = 0) | Rinne im Fels, Priel | im Gebirge Höhe über dem Sockel, sonst sandiges Ufer |
+
+**Gebirge (`mountains`).** Um jeden Standplatz liegt ein Kar. Jedes Bergfeld hat im Norden einen Haupt- und auf einer Schulter
+einen Nebengipfel; wo drei Felder zusammenstoßen, laufen Grate zu den Nachbarn, zum Teil als offene Sättel. So wächst aus
+Nachbarfeldern eine Kette. Was die Landschaften unterscheidet, steht in `ALP` (Höhe, Breite, Wölbung, Bänke, Tafelberge). Jede
+Stützstelle rechnet nur mit den Feldern ringsum, deshalb gleicht ein nachgerechneter Ausschnitt dem Ganzen.
+
+**Strand.** Er läuft unter Wasser flach weiter und fällt erst draußen zum Grund ab, damit er nicht an der Wasserlinie abbricht.
+Wie tief es wo ist, folgt allein aus dem Abstand zu seinem Rand; der Standplatz in der Feldmitte bleibt davon unberührt.
+
+**Pflanzen, Steine, Totholz** (`nature.js`, `flora.js`). Eine Art ist ein Plan in `PLAN`: Äste, Ballen aus Laub, Nadelkränze,
+Wedel, Gezweig, Bilder von der Seite, Früchte, Steine. Daraus entstehen je Art drei Gestalten und je Gestalt drei Netze (nah,
+Karte, fern), alle aus demselben Plan, deshalb fällt der Wechsel nicht auf: Erst erscheint das gröbere, dann vergeht das feinere.
+Das Laub sind Karten mit Blattbildern, die beim Laden gebacken werden (`PIC`: Rezept je Bild, `SHEET`: Bilder je Landschaft), dazu
+Normale, Verschattung und Durchlicht. Rinde, Palmenstamm, Kaktus, Stein und Totholz haben kein Bild, sondern einen Werkstoff
+(`KIND`), den der Shader in `flora.js` malt; Moos und Schnee legt er oben auf (`uL`, je Landschaft `MOSS` in terrain.js). Eine
+neue Art braucht: Plan, Blattbild (falls Laub), ihren Namen in `NATURE` (props.js). `Flora.count()` nennt die Dreiecke in Bild und
+Schatten; auf Karten mit viel Wald sollen es in `high` unter 0,6 Mio. bleiben, in `mid` unter 0,35 Mio. Im Wald hat jedes Feld
+seine Lichtung. Rund um sie wachsen die Bäume klein, am kleinsten südlich davon: Von der Karte aus stünden sie sonst vor der
+Einheit, und auch die Kampfszenen fänden keinen freien Blick (das prüft `tests/view3d.test.mjs`).
+
+**Wiese** (`meadow.js`). Halme, Ähren und Blumen rechnet der Vertex-Shader aus ihrer Nummer, gespeichert ist nur, welche Kacheln
+zu sehen sind. Wo sie stehen, lesen sie aus denselben Karten wie der Boden (`tSkin`, `tKind`, Äcker); wer am Boden Farbe oder
+Schläge ändert, ändert sie dort mit (`Ground.TURF`). Neue Kacheln wählt `Meadow.frame` erst, wenn sich das Blickfeld merklich
+verschoben hat. `Meadow.tread` drückt das Gras unter Figuren nieder, zwanzigmal in der Sekunde und nur in Blöcken, in denen jemand
+kommt, geht oder fährt; steht alles still, kostet es nichts (`tests/meadow.test.mjs`). In `low` gibt es keine Wiese.
+
 **Offene See und Himmel.** Auf dem Kartentisch endet das Modell an seinen Schnittkanten. In Kampfszenen, hinter dem Titelbild und im
 Vorspann wird es zur Welt: `Stage.open` (0 Modell … 1 Welt) lässt ringsum das Meer auslaufen und zieht einen Himmel darüber.
 Gezeichnet wird beides nur bei `open > 0`: `sea-open` ist `SEA_FS` mit `#define OPEN` auf einem Ring um den Block, `sky` eine
@@ -505,14 +746,45 @@ Kuppel ohne Netz, die für jeden Bildpunkt die Blickrichtung ausrechnet; `uO` re
 Drei Dinge halten den Rand unsichtbar, und wer dort etwas ändert, prüft sie mit `tests/view3d.test.mjs`: Der Ring (`rings`) teilt
 seine Punkte mit der Wasserfläche des Blocks (`RIPPLE` = deren Raster), sonst reißt bei Seegang eine schwarze Naht auf. Unter dem
 Block wird nur `gl_Position` abgesenkt, nicht die Stelle, an der Licht und Wellen gerechnet werden. Und der Grund draußen
-(`seabed`) wird gemalt wie der Boden im Block (`GROUND_FS`); ändert sich der eine, ändert sich der andere mit.
+(`seabed`, nur low und mid) wird gemalt wie der Boden im Block (`GROUND_FS`); ändert sich der eine, ändert sich der andere mit.
 Allgemein: `pow` nie mit einer Basis unter 0 aufrufen (`max(0., …)`), an den Rändern der Dreiecke entstehen sonst schwarze Punkte.
 
-**Küste am Kartenrand.** Reicht Land bis an den Rand, stünde es in der offenen See als gerade Schnittwand da. Stattdessen wächst mit
-`open` eine Küste aus dem Block: ein Ring zusätzlicher Bodenkacheln (`fringe`), gezeichnet mit demselben Programm wie der übrige Boden.
-Ihre Form steht an einer einzigen Stelle, der GLSL-Funktion `coast(e, d, h)`: Höhe des Landes im Abstand `d` vom Randpunkt `e`, an dem es
-`h` hoch ist. Boden, Dünung und Wassertiefe rufen alle dieselbe Funktion auf, deshalb liegen Fels, Schaum und Flachwasser von selbst
-richtig. Damit zwischen den Kacheln nichts klafft, übernimmt jede an ihren Kanten die Schrittweite des gröberen Nachbarn (`follow`).
+**Kartentisch (`table.js`).** `chart()` in `terrain.js` malt die Seekarte passend zum Gelände, `Table` zeichnet sie samt Holz und
+Gegenständen. Dort gilt eigenes Licht: das Fenster (Sonne oder Mond), dazu eine Lampe, die nachts warm leuchtet. Die
+Schattenkarten reichen nur um den Block, deshalb blickt `Table.frame` einmal je Karte von oben auf den Tisch; aus diesem Höhenbild
+(Platz 28) kommen die Schatten der Gegenstände. `KIT` enthält ihre Modelle, `lay` ordnet sie an: Flaches auf die Kartenränder,
+Hohes so weit weg, dass es nie vor dem Spielfeld steht (Test „Kartentisch“). Güte low zeichnet nur Holz und Karte.
+
+**Küste am Kartenrand.** Reicht Land bis an den Rand, stünde es in der offenen See als gerade Schnittwand da. Stattdessen wächst
+mit `open` eine Küste aus dem Block: ein Ring zusätzlicher Bodenkacheln (`fringe`), gezeichnet mit demselben Programm wie der
+übrige Boden. Ihre Form steht an einer einzigen Stelle, der GLSL-Funktion `coast(e, d, h)`: Höhe des Landes im Abstand `d` vom
+Randpunkt `e`, an dem es `h` hoch ist. Boden, Dünung und Wassertiefe rufen alle dieselbe Funktion auf, deshalb liegen Fels, Schaum
+und Flachwasser von selbst richtig. Damit zwischen den Kacheln nichts klafft, übernimmt jede an ihren Kanten die Schrittweite des
+gröberen Nachbarn (`follow`).
+
+**Wasser (`sea.js`).** Der Seegang besteht aus drei kachelbaren Bildern verschiedener Größe (`TILES`; low und mid zwei), jedes die
+Summe einiger Dutzend Wellen, deren Höhe vom Wind abhängt (`power`). `Sea.frame` stellt Zeit und Wind, `GL.wave` rechnet zu Beginn
+des Bilds: summieren, Kämme zuspitzen, Verkleinerungen bilden. Das Ergebnis liegt als `tSea` auf Platz 22 (Neigung x, z · deren
+Quadrat · Höhe; Lage 3 Schaumkronen, Lage 4 Schaumnetz), die mittlere Kachel zusätzlich als `tWave` auf Platz 1 für alle: `rg`
+Neigung um .5, `b` Höhe, `a` Lichtnetz (Mittel .2). Was die Verkleinerung an Neigung verschluckt, kommt über das Quadrat als
+Rauheit zurück: Aus der Ferne wird Glitzern zu ruhigem Schimmer. In low entsteht je Bild nur eine der beiden Kacheln.
+
+Schiffe, Ringe und Linien brauchen die Höhe der Wellen auch in JS, tausendfach je Bild. `heave` hält sie deshalb als Kachel aus 64
+× 64 Punkten bereit, für zwei Zeitpunkte; dazwischen wird gemischt, die nächste entsteht nebenbei. `Sea.swell` liest nur noch ab
+(dieselben Wellen wie `swell` im Shader), `Sea.crest` nennt die größte Höhe.
+
+- *Durchsicht.* Ab high liest das Wasser das fertige Bild (`tScene`), bricht und färbt es selbst; der Boden schluckt dann unter
+  Wasser nichts. In low und mid färbt der Boden (`path`), und das Wasser liegt halb durchsichtig darüber. `uK` ist die Dämpfung je
+  Längeneinheit. Verlässt der Blick den Block durch die hintere Wand, geht der Grund gespiegelt weiter (`below`), sonst stünde
+  dort ein heller Streifen.
+- *Lichtnetz* (`net` in `ground.js`): nur bei praller Sonne (`blaze`), nur im Flachen, stellenweise. Es ist ein Zuschlag aufs
+  Sonnenlicht.
+- *Brandung.* `surf(p, sr)` gibt die Phase der Wellen im Abstand `sr` vom Ufer, `comber(p, id)` die Höhe der einzelnen. Beide
+  stehen in `ground.js`, denn sie malen auf beiden Seiten der Wasserlinie: im Wasser den Brecher, am Strand den Film, der
+  hinaufläuft und trocknet.
+- *Lichtbahn.* Sie läuft zur sichtbaren Sonne oder zum Mond (`uD`), nicht zum höher stehenden Kartenlicht `sun`. Von oben gesehen
+  ist sie gedeckelt, damit Schiffe und Ringe gewinnen. Dunkles Wasser bekommt dafür von oben einen Schimmer an den Flanken zum
+  hellen Himmel.
 
 ## 14. Effekte (`fx.js`)
 
@@ -521,6 +793,8 @@ Fx.init() · Fx.frame(dt, cam, env)
 Fx.clear(keep, drop)                                // räumt ab. keep: Bodenspuren bleiben. Offene Versprechen erfüllen sich,
                                                     // mit drop nie (§17, Wer wartet)
 Fx.cast() · Fx.solid() · Fx.blend()                 // zeichnen: Trümmer, Geschosse, Partikel
+Fx.dense()                                          // dichter Rauch noch einmal, nur als Tiefe (Filmbilder, §11)
+Fx.work(ms)                                         // backt am Bildstapel weiter, 1e9 = fertig machen; sonst geschieht das nebenher
 Fx.burst(kind, [x, y, z], { size, dir, col, n })    // einmalige Wirkung
 Fx.shot(kind, from, to, { ms, n, gap }) → Promise   // Mündungsfeuer, Flug, Einschlag; erfüllt beim (letzten) Einschlag
 Fx.emit(id, kind, pos | null, o)                    // Dauerquelle anlegen, nachführen, mit null beenden
@@ -538,11 +812,34 @@ Fx.flash · Fx.shake                                 // 0..1, liest der Renderer
 - `shot`: `mg cannon heavy shell` (Bogen) `rocket` (Salve, Bogen) `missile` (Rauchspur, lenkt nach) `flak bomb torpedo depth grenade
   strike` (vom Himmel) `bite`; Flugzeit ohne `ms`: mg 450 · cannon 350 · heavy 600 · shell 1000 · rocket 1100 · missile 900 ·
   flak 500 · bomb 700 · torpedo 1200 · depth 900 · grenade 600 · strike 1200 · bite 900.
-- `emit`: `smoke fire exhaust chimney steam sparks` (nach Zeit) · `beacon` (Lichtkegel, `o.dir`; je Bild) · `wake foam dust contrail`
-  (nach gefahrenem Weg, `o.yaw` = Fahrtrichtung für das Kielwasser).
+- `emit`: `smoke fire exhaust chimney steam sparks` (nach Zeit) · `beacon` (Lichtkegel, `o.dir`; je Bild) ·
+  `wake foam dust contrail` (nach gefahrenem Weg, `o.yaw` = Fahrtrichtung für das Kielwasser).
 
-Partikel blenden weich in Boden und Wasser aus (`ground()` und `skyC.w` im Shader), nie harte Schnittkanten.
-Alles läuft über `dt`: Vorspulen und Pause müssen funktionieren, auch die Versprechen von `shot`.
+Partikel blenden weich in Boden und Wasser aus (`ground()` und `skyC.w` im Shader), nie harte Schnittkanten. Nebel und Staub sind
+waagerechte Schichten; je flacher der Blick darauf, desto dünner werden sie. Sonst endete jede auf Augenhöhe mit einem Strich quer
+durchs Bild. Alles läuft über `dt`: Vorspulen und Pause müssen funktionieren, auch die Versprechen von `shot`.
+
+**Bildstapel.** Feuerball, Qualm, Flamme, Wassersäule, Krone und Erdgarbe sind gerechnet, nicht gemalt: `bake()` treibt beim Start
+heißes Gas durch n³ Zellen oder Tausende Tropfen auf Wurfbahnen und hält jede Phase in zwei Schichten fest: `tA` (woher das Licht
+kommt, Deckkraft) und `tB` (Licht im Mittel, Hitze, Bewegung bis zur nächsten Phase). So liegt auf jedem Ballen das Licht der
+wirklichen Sonne und Lampen, und zwischen zwei Phasen wandert das Bild, statt zu flackern. Gebacken wird in Happen zwischen den
+Bildern, bis dahin bleibt eine Phase durchsichtig. `BOOKS` beschreibt die Folgen. Wer eine ändert, misst ihren Umriss `box` neu: Er
+spart den leeren Rand, der Test „Bildstapel“ findet abgeschnittene Phasen und Qualm, der an der Kachelkante klebt.
+
+**Stile** (`st`) tragen Farbe, Bewegung und Bildfolge eines Partikels, `EMIT`, `BURST` und `SHOT` setzen sie zusammen.
+`soft` entscheidet, was dünner Rauch ist: 0 behält Wülste und reißt beim Vergehen auf (Qualm über Feuer), ab etwa 1 liest er nur
+grobe Bildstufen und bleibt glatt (Schornstein, Pulverdampf, Staub, Dunst). Dünner Rauch mit `soft: 0` sieht aus wie Drahtwolle.
++ 10 macht aus dem Ballen ein Stück eines Bands (Fäden, Fahnen hinter Trümmern), + 20 legt ihn flach auf den Boden.
+Flammen werden beim Vergehen nie weich, sie schrumpfen auf ihren Kern: Grob gelesene Glut leuchtet als Viereck.
+
+**Kosten.** Es zählt die Füllfläche, nicht die Zahl: Dutzende Ballen liegen übereinander, `blend` hat vier Abtastpunkte je
+Bildpunkt. Deshalb fällt der kaum sichtbare Rest jedes Ballens weg, und lange Lebensdauer ist teurer als viele Partikel. Richtwert
+für eine Schlacht mit fünf Bränden aus der Nähe: `high` 0,8 ms, `ultra` 1,5 ms, `low` 0,3 ms, `Fx.frame` unter 0,3 ms.
+
+**Trümmer** sind Körper aus Shape mit Dicke und Werkstoff. Ihre Risskanten haben den Werkstoff `glow` und erkalten über `glow` je
+Instanz (`stock()`). `Fx.mark("crater")` ist eine Fläche mit gerechneter Tiefe; das Gelände selbst bleibt, wie es ist.
+
+Ansehen: `tests/dev/fx.html?fx=blast,big@sea,shot:cannon&t=0.05,0.2,0.6,1.5`, eine Bildfolge mit `book=ball`.
 
 ## 15. Bilder in 2D (`art.js`)
 
@@ -559,10 +856,8 @@ Art.FACES · MOODS · ICONS · MEDALS   // alle gültigen Namen; Unbekanntes erg
 Farben; die Köpfe sind kleine 3D-Modelle, die ein Werkzeug in Tonflächen zerlegt. `node tools/portraits/build.mjs` rechnet alles
 neu (rund 40 s auf 32 Kernen), mit `--template` nur die Vorlage (sofort). Anleitung in `tools/portraits/README.md`.
 
-Symbole: `attack move build end undo redo tide-low tide-mid tide-high wx-clear wx-rain wx-storm wx-fog wx-snow wx-dust day night coin
-cp star capture dig eye eye-off heal supply flag lock check cross plus minus play pause fast skip back next menu settings sound
-mute music help link copy share trophy skull clock target anchor boat plane heli tank soldier truck sub cannon sat map camera
-rotate zoom save load book chat signal warn drop crate`.
+Symbole:
+`attack move build end undo redo tide-low tide-mid tide-high wx-clear wx-rain wx-storm wx-fog wx-snow wx-dust day night coin cp star capture dig eye eye-off heal supply flag lock check cross plus minus play pause fast skip back next menu settings sound mute music help link copy share trophy skull clock target anchor boat plane heli tank soldier truck sub cannon sat map camera rotate zoom save load book chat signal warn drop crate`.
 
 ## 16. Ablauf einer Partie (`play.js`, `Game`)
 
@@ -597,49 +892,48 @@ Gefechts bleibt verborgen · `on[i]` bei Zügen, ob die Einheit auf dem i-ten We
 `hide` es geschieht vor aller Augen, aber wer dahintersteckt, bleibt verborgen · `vis` Sichtfeld der Seite (null = alles) ·
 `n of` Nummer im Takt und Größe des Takts.
 
-**Auswahl** `Game.sel`: `{ u, go, on, tg, c, r, aim }` eigene Einheit (`go/on` = Zielfelder/Transporter beim Ziehen, `tg` = Ziele beim
-Angriff, `aim` = am Touchgerät schon anvisiert, `no` = eben vergeblich angeklicktes Feld) · `{ u, foe: 1, go, by }` fremde Einheit,
-`by` = eigene, die sie treffen können ·
-`{ site, list }` Bauplatz mit baubaren Kürzeln (nur mit Geld oder Einkommen) · `{ v, un, at }` Ausladen, Zielfeld wählen ·
-`{ pw, r }` Kommandeursbefehl, Ziel wählen · `{ tile, c, r }` nur ansehen · `null`.
+**Auswahl** `Game.sel`: `{ u, go, on, tg, c, r, aim }` eigene Einheit (`go/on` = Zielfelder/Transporter beim Ziehen, `tg` = Ziele
+beim Angriff, `aim` = am Touchgerät schon anvisiert, `no` = eben vergeblich angeklicktes Feld) · `{ u, foe: 1, go, by }` fremde
+Einheit, `by` = eigene, die sie treffen können · `{ site, list }` Bauplatz mit baubaren Kürzeln (nur mit Geld oder Einkommen) ·
+`{ v, un, at }` Ausladen, Zielfeld wählen · `{ pw, r }` Kommandeursbefehl, Ziel wählen · `{ tile, c, r }` nur ansehen · `null`.
 
-**Handeln:** `click(c, r, { touch })` · `hover(c, r)` · `cancel()` · `pickUnit(u)` · `pickSite(t)` · `unload(v, id)` · `build(k)` (erneut = zurück) ·
-`power(i)` (erneut = zurück; ein wirkungsloser Befehl wird mit Begründung abgelehnt, `Plan.dud`) · `answer(i)` · `drop(u)` · `remove(q)` ·
-`hold(u)` (bleibt mit Absicht stehen oder hält das Feuer; erneut = zurück) · `clear()` · `undo() redo() canUndo() canRedo()` ·
-`advise(all)` (Stab füllt Befehle für Einheiten ohne Befehl auf, liefert Anzahl; wen er stehen lässt, für den gilt `hold`; Geld gibt er
-nur mit `all` aus, das brauchen Tests und Vorführung) · `next(back)` nächste Einheit ohne Befehl · `end()` Planung abschließen ·
-`go()` · `skip(1|2)` · `quit()`.
+**Handeln:** `click(c, r, { touch })` · `hover(c, r)` · `cancel()` · `pickUnit(u)` · `pickSite(t)` · `unload(v, id)` · `build(k)`
+(erneut = zurück) · `power(i)` (erneut = zurück; ein wirkungsloser Befehl wird mit Begründung abgelehnt, `Plan.dud`) · `answer(i)`
+· `drop(u)` · `remove(q)` · `hold(u)` (bleibt mit Absicht stehen oder hält das Feuer; erneut = zurück) · `clear()` ·
+`undo() redo() canUndo() canRedo()` · `advise(all)` (Stab füllt Befehle für Einheiten ohne Befehl auf, liefert Anzahl; wen er
+stehen lässt, für den gilt `hold`; Geld gibt er nur mit `all` aus, das brauchen Tests und Vorführung) · `next(back)` nächste
+Einheit ohne Befehl · `end()` Planung abschließen · `go()` · `skip(1|2)` · `quit()`.
 
-`hold` ist kein Befehl für den Spielkern: Er steht nicht in `Game.l`, reist in keinem Brief mit und gilt nur für die laufende Planung.
-Er sorgt nur dafür, dass `idle()` und `next()` die Einheit nicht mehr als vergessen behandeln.
+`hold` ist kein Befehl für den Spielkern: Er steht nicht in `Game.l`, reist in keinem Brief mit und gilt nur für die laufende
+Planung. Er sorgt nur dafür, dass `idle()` und `next()` die Einheit nicht mehr als vergessen behandeln.
 
-**Befehle, die einander ausschließen:** `put` lässt Unvereinbares fallen und sagt es. Bekommt ein Transporter ein neues Ziel, gilt das
-Ausladen am alten nicht mehr; er bleibt dann gewählt, damit man gleich neu bestimmt, wer wo aussteigt. Wer ausladen soll, gilt nicht
-mehr als Einheit ohne Befehl.
+**Befehle, die einander ausschließen:** `put` lässt Unvereinbares fallen und sagt es. Bekommt ein Transporter ein neues Ziel, gilt
+das Ausladen am alten nicht mehr; er bleibt dann gewählt, damit man gleich neu bestimmt, wer wo aussteigt. Wer ausladen soll, gilt
+nicht mehr als Einheit ohne Befehl.
 
-**Knapp daneben:** Ein Klick auf ein Feld, das die gewählte Einheit nicht erreicht, hebt die Auswahl nicht auf, sondern nennt den Grund
-(`why(u, c, r)`: zu weit, unter Wasser und wann es trockenfällt, versperrt …). Das gilt bis zwei Felder über die Reichweite hinaus und in
-markierten Zielgebieten; der zweite Klick auf dasselbe Feld und jeder weiter entfernte zeigen das Gelände. `why` rechnet mit dem, was die
-Seite weiß: Ein verborgener Gegner auf dem Weg bleibt unerwähnt.
+**Knapp daneben:** Ein Klick auf ein Feld, das die gewählte Einheit nicht erreicht, hebt die Auswahl nicht auf, sondern nennt den
+Grund (`why(u, c, r)`: zu weit, unter Wasser und wann es trockenfällt, versperrt …). Das gilt bis zwei Felder über die Reichweite
+hinaus und in markierten Zielgebieten; der zweite Klick auf dasselbe Feld und jeder weiter entfernte zeigen das Gelände. `why`
+rechnet mit dem, was die Seite weiß: Ein verborgener Gegner auf dem Weg bleibt unerwähnt.
 
-**Auskünfte:** `planning()` · `role()` `"M"|"A"` · `thinking()` · `orderOf(u)` · `idle()` Einheiten, die noch auf eine Entscheidung warten ·
-`holds(u)` bleibt mit Absicht ohne Befehl · `funds(p)` Rest nach Planung ·
-`fore(a, d)` → `{ n, q, kill, dead, fl, ds, had, rest, self }` (Schaden, Gegenschlag, HP danach unter allen bisherigen Befehlen) ·
-`alerts(l)` → `[{ k: "flood"|"aground"|"siege", u | c, r, n: Runden }]`, gerechnet von den Plätzen aus, auf denen die Einheiten nach den
-Befehlen `l` stehen (Vorgabe: die eigene Planung), samt geplantem Gezeitenbefehl · `risk(i)` → `{ flood, aground }` wie viele eigene
-Einheiten der Kommandeursbefehl i zusätzlich in Not brächte · `why(u, c, r)` siehe oben · `look(c, r)` → alles über ein Feld `{ t, eff, name,
-def, inc, dries, floods, dark, u, box, zone, move, fore, danger }` · `unitAt(c, r)` · `marks()`.
+**Auskünfte:** `planning()` · `role()` `"M"|"A"` · `thinking()` · `orderOf(u)` · `idle()` Einheiten, die noch auf eine
+Entscheidung warten · `holds(u)` bleibt mit Absicht ohne Befehl · `funds(p)` Rest nach Planung · `fore(a, d)` →
+`{ n, q, kill, dead, fl, ds, had, rest, self }` (Schaden, Gegenschlag, HP danach unter allen bisherigen Befehlen) · `alerts(l)` →
+`[{ k: "flood"|"aground"|"siege", u | c, r, n: Runden }]`, gerechnet von den Plätzen aus, auf denen die Einheiten nach den
+Befehlen `l` stehen (Vorgabe: die eigene Planung), samt geplantem Gezeitenbefehl · `risk(i)` → `{ flood, aground }` wie viele
+eigene Einheiten der Kommandeursbefehl i zusätzlich in Not brächte · `why(u, c, r)` siehe oben · `look(c, r)` → alles über ein
+Feld `{ t, eff, name, def, inc, dries, floods, dark, u, box, zone, move, fore, danger }` · `unitAt(c, r)` · `marks()`.
 
-**Noch einmal ansehen:** `rerun()` zeigt während der Planung die letzte Runde ein zweites Mal, Befehle und Auswahl der Planung bleiben
-liegen. `recall(v, f, skip, n)` ruft `f(e, o, V)` für jedes Ereignis der letzten `n` Runden auf, das Seite `v` gesehen hat, in der
-Reihenfolge des Abspielens; damit baut die Oberfläche ihr Protokoll nach dem Laden wieder auf. Beides rechnet aus `init` und `log`, es
-wird nichts zusätzlich gespeichert, und wegen des Kerns ohne Zufall kommt dasselbe heraus.
+**Noch einmal ansehen:** `rerun()` zeigt während der Planung die letzte Runde ein zweites Mal, Befehle und Auswahl der Planung
+bleiben liegen. `recall(v, f, skip, n)` ruft `f(e, o, V)` für jedes Ereignis der letzten `n` Runden auf, das Seite `v` gesehen
+hat, in der Reihenfolge des Abspielens; damit baut die Oberfläche ihr Protokoll nach dem Laden wieder auf. Beides rechnet aus
+`init` und `log`, es wird nichts zusätzlich gespeichert, und wegen des Kerns ohne Zufall kommt dasselbe heraus.
 
 **Spielstand:** `save()` → reines JSON `{ v, mode, me, lvl, info, S, l, held, log, init, net }` oder null (Vorführung,
 Wiederholung) · `resume(s, link)` · `fold(o)` neue Partie als Spielstand, ohne sie zu beginnen (Einladung zu einer Fernpartie) ·
 `replay(s)` spielt `init` und `log` nach, `finish()` bricht das Zusehen ab und springt zum Ende. Läuft gerade die Runde, die alles
-entscheidet, liefert `save()` den Stand **davor** samt allen Befehlen: Wer das Fenster dabei schließt, sieht sie noch einmal, und das
-Ergebnis zählt genau einmal.
+entscheidet, liefert `save()` den Stand **davor** samt allen Befehlen: Wer das Fenster dabei schließt, sieht sie noch einmal, und
+das Ergebnis zählt genau einmal.
 
 ## 17. Darstellung (`View`)
 
@@ -665,9 +959,10 @@ View.cam.shift(dx, dy, ms)      // Bild um CSS-Punkte verschieben, als ruhige Fa
 View.cam.busy                   // eine Fahrt läuft
 ```
 
-Felder mit gestricheltem Rand (`zone1` Messing, `zone2` Rot) sind Zielgebiete einer Mission, durchgezogene gehören zur Auswahl: Sonst
-hält man ein Ziel für erreichbar. **Schilder** (`tags.js`): Aufsteigende Texte schieben ältere vor sich her, statt sich zu überdecken;
-`Tags.avoid([[l, t, r, b], …])` nennt ihnen die Flächen der Oberfläche, denen sie ausweichen, `Tags.shown()` liefert für Tests, was wo steht.
+Felder mit gestricheltem Rand (`zone1` Messing, `zone2` Rot) sind Zielgebiete einer Mission, durchgezogene gehören zur Auswahl:
+Sonst hält man ein Ziel für erreichbar. **Schilder** (`tags.js`): Aufsteigende Texte schieben ältere vor sich her, statt sich zu
+überdecken; `Tags.avoid([[l, t, r, b], …])` nennt ihnen die Flächen der Oberfläche, denen sie ausweichen, `Tags.shown()` liefert
+für Tests, was wo steht.
 
 **Wer wartet, kommt frei.** Die Partie wartet auf jeden Auftritt, also darf keiner hängen bleiben. Ein Fehler beendet nur den
 Auftritt, in dem er passiert. Geht einer verloren, gilt er nach 30 s Spielzeit als beendet (2D: 20 s; der längste braucht 9 bzw.
@@ -684,39 +979,81 @@ blenden die Einheit damit unterwegs ein und aus.
 
 **Wechsel der Darstellung** mitten in der Partie (`show` in `main.js`): alte verlassen, ihre Ränder weitergeben
 (`neu.pad(alt.pad())`), `Input.bind` auf die neue Leinwand, den gezeigten Stand laden. Beim Schreiben einer Darstellung heißt das:
-Alles muss sich aus dem Stand wiederherstellen lassen. 3D braucht zum Laden einige Sekunden; wer währenddessen noch einmal umschaltet,
-bekommt die zuletzt gewünschte Darstellung (`wish` zählt die Wünsche), und jede wird nur einmal geladen (`up`).
+Alles muss sich aus dem Stand wiederherstellen lassen. 3D braucht zum Laden einige Sekunden; wer währenddessen noch einmal
+umschaltet, bekommt die zuletzt gewünschte Darstellung (`wish` zählt die Wünsche), und jede wird nur einmal geladen (`up`).
 
 Dahinter in 3D: `Army.figure(k, p, x, z, yaw)` ist eine Figur, `Army.step(f, dt)` bewegt, `Army.put(f)` zeichnet sie. Schiffe und
-Standringe liegen auf der Dünung: `swell()` in `view3d.js` rechnet dasselbe wie `SWELL` im Wasser-Shader von `terrain.js`; wer
-das eine ändert, ändert das andere mit. `Stage.film({ eye, at, fov, open })` setzt für Szenen eine freie Kamera (`open` siehe §13),
-`null` gibt sie zurück; `Stage.map()` liefert auch währenddessen die Kartenkamera.
+Standringe liegen auf der Dünung (`Terrain.swell`, dieselben Wellen wie im Wasser-Shader). `Stage.film(o, cut)` setzt für Szenen
+eine freie Kamera, `null` gibt sie zurück; `Stage.map()` liefert auch währenddessen die Kartenkamera.
+
+**Zeichen auf hellem Boden:** Ringe, Wege, Ziele, Reichweiten und Schemen sind Licht und liegen halb durchsichtig auf der Karte.
+Schnee ist im HDR-Bild so hell, dass schon ein Zehntel davon jede Farbe ausbleicht. Dort werden sie deshalb zu Tinte: dunkel, satt
+und deckend (`ink` in `glsl.js`, `white` und `pale` in `view3d.js`), auf Sand gilt für Ringe das halbe Maß. Ein neues Zeichen
+braucht beide Fassungen; `tests/view3d.test.mjs` misst seinen Abstand vom Boden auf Schnee, Sand, Gras und Wasser, mittags, abends
+und nachts.
+
+| Feld von `o` | Bedeutung |
+| --- | --- |
+| `eye at fov` | Auge, Blickpunkt, Bildwinkel |
+| `open` | 0 Modell auf dem Tisch … 1 Welt (§13) |
+| `map` | 0 eigenes Bild … 1 Ausschnitt wie auf der Karte: Mitte und Bildwinkel richten sich dann nach der Oberfläche. So geht eine Fahrt ohne Ruck in die Kartenkamera über |
+| `focus` | scharfer Punkt `[x, y, z]` oder Entfernung, sonst der Blickpunkt |
+| `dof` | Unschärfe davor und dahinter 0…1; ohne Angabe nah stärker als fern |
+| `blur` | Bewegungsunschärfe, 1 = halber Verschluss bei 24 Bildern je Sekunde, gleich bei welchem Tempo |
+| `lens` | Farbsäume und Lichtreflexe der Linse |
+| `hand roll` | Unruhe der Handkamera 0…1, Schräglage |
+
+Die Schärfe wandert dem neuen Ziel nach, bei `cut` (Schnitt) steht sie sofort, und das vorige Bild verwischt nicht ins neue.
 
 `Cinema.wants(e, V, o)` entscheidet, welche Gefechte eine Szene bekommen (Einstellung `scenes`: `all key off`), `Cinema.battle`
 spielt sie. Bei `key` sind es höchstens zwei je Runde: die erste ab einem Wert von 1 nach `Cinema.drama`, die zweite ab 1,5. Keine
 Szenen gibt es in 2D, beim Vorspulen, in der Vorführung und wenn Schütze oder Ziel verborgen ist. Beide Kameras einer Szene suchen
 sich einen Platz, von dem Schütze und Ziel zu sehen sind: Boden, Bauten und Bäume (`Terrain.sight`) und die übrigen Figuren
-verdecken die Sicht; `Cinema.shots(a, d)` liefert für Tests beide
-Einstellungen mit dem sichtbaren Anteil jeder Figur.
+verdecken die Sicht, Licht von der Seite oder von hinten zählt extra. Drei Anfänge wechseln sich ab: über die Schulter, der Schütze
+von vorn und unten, über die Schulter des Ziels. Beim Volltreffer läuft die Zeit langsamer, und die Kamera kreist um den Einschlag,
+so weit der Weg frei ist. `Cinema.shots(a, d)` liefert für Tests beide Einstellungen mit dem sichtbaren Anteil jeder Figur.
 
-`Cinema.title(an, low, [x, z])` fährt hinter dem Titelbild über das Schlachtfeld. `low` rückt den Blick für das Schlussgespräch
-einer Mission zurecht, bei dem unten gesprochen wird; `[x, z]` ist dessen Schauplatz (der nächste besondere Bau), sonst folgt die
-Fahrt dem Geschehen.
+**Auftakt und Schlussbild.** `Cinema.intro(p, [groß, Zeile])` beginnt eine Partie: Blende auf, zwei Sekunden vor dem Hauptquartier
+von Seite p (oder seiner stärksten Einheit), dann hebt ein Kran die Kamera zur Karte. Die Kartenkamera muss schon stehen, wo er
+ankommen soll. `Cinema.finale(p, …)` fährt nach der Entscheidung denselben Weg hinunter, am liebsten zu denen, die auf dem
+gegnerischen Hauptquartier stehen; das Bild bleibt, bis `main.js` die Auswertung davorlegt und die gelieferte Funktion aufruft.
+Solange `Cinema.opening` gilt, führen jede Taste, jeder Klick und jede Berührung gleich zur Karte. Beides gibt es nur in 3D, nicht
+bei „weniger Bewegung“ und nicht mit `scenes: off`; den Auftakt außerdem nur, wenn die Partie frisch ist (nicht bei Revanche,
+Fortsetzen und den Adressen für Tests), das Schlussbild nicht vor dem Schlussgespräch einer Mission. `star()` wählt das Motiv,
+`crane()` rechnet die Fahrt: auf geradem Weg, und wo ein Baum oder ein Haus darin steht, im flachsten Bogen, der darüber
+hinwegführt.
 
-**Vorspann** (`film.js`). Beim ersten Öffnen der Kampagne erzählt er in 50 s, was in der Nacht vor der ersten Mission geschah: auf der
-Karte dieser Mission, mit den Figuren, Effekten und dem Licht des Spiels. `App.film()` räumt den Tisch ab und zeigt ihn, `?film`
-startet ihn direkt, `Save.prof.hints.film` merkt sich, dass er gesehen wurde. Von selbst läuft er nur in 3D und nicht bei „weniger
-Bewegung“; von Hand gestartet zeigt er dort Standbilder.
+**Nähe.** Die Kartenkamera geht bis auf 3,4 Felder heran und senkt sich dabei auf Augenhöhe; in `Stage.build` hebt sich das Auge
+weich über jeden Berg, in dem es sonst stünde.
 
-- `SHOTS` ist das Drehbuch: je Einstellung Länge in Takten, Stunde, Wetter, Pegel, Kamerafahrt, Truppen mit ihren Wegen, Zeile und
-  Handlungen zu festen Takten; die Felder stehen über der Liste. Die Längen passen zu den Abschnitten von `PIECES.film` in `score.js`
-  (72 Schläge, 15 Takte); ein Test vergleicht sie.
+**Titelbild.** `Cinema.title(true)` zeigt die Vorführung als Film: Alle elf Sekunden kommt eine neue Einstellung, abwechselnd eine
+Figur oder ein Bau. `cast()` wählt sechs lohnende Motive (große Namen zuerst, nichts zweimal kurz hintereinander), `scout()` sucht
+zu jedem den schönsten Standort: ganz zu sehen, Licht von der Seite, Figuren halb von vorn, dahinter viel Landschaft. Gesucht wird
+in der letzten Sekunde der alten Einstellung, ein Motiv je Bild (1 bis 3 ms). `spare()` sagt, wo im Bild das Motiv steht, damit
+Schriftzug und Menü es frei lassen: rechts, auf dem hochkanten Handy oben, auf dem queren links; die Abdunklung `.m-shade` in
+`menu.css` gehört dazu. Überblendet wird mit `canvas#melt`: `Cinema.after()` legt das letzte Bild der alten Einstellung darauf, es
+vergeht über der neuen. Beginnt ein Takt mit Gefechten, bekommt das spannendste eine eigene Einstellung (`cover`), auf weite
+Entfernung mit Schnitt zum Einschlag (`strike`) und Zeitlupe beim Untergang. „Weniger Bewegung“ heißt: stehende Bilder, harte
+Schnitte.
+
+`Cinema.title(true, true, [x, z])` umkreist für das Schlussgespräch einer Mission ruhig den Schauplatz (den nächsten besonderen Bau,
+sonst das Geschehen) und rückt ihn nach oben, denn unten wird gesprochen.
+
+**Vorspann** (`film.js`). Beim ersten Öffnen der Kampagne erzählt er in 50 s, was in der Nacht vor der ersten Mission geschah: auf
+der Karte dieser Mission, mit den Figuren, Effekten und dem Licht des Spiels. `App.film()` räumt den Tisch ab und zeigt ihn,
+`?film` startet ihn direkt, `Save.prof.hints.film` merkt sich, dass er gesehen wurde. Von selbst läuft er nur in 3D und nicht bei
+„weniger Bewegung“; von Hand gestartet zeigt er dort Standbilder.
+
+- `SHOTS` ist das Drehbuch: je Einstellung Länge in Takten, Stunde, Wetter, Pegel, Kamerafahrt, Schärfe (auf einem Ort oder einer
+  Figur, der sie folgt), Truppen mit ihren Wegen, Zeile und Handlungen zu festen Takten; die Felder stehen über der Liste. Die
+  Längen passen zu den Abschnitten von `PIECES.film` in `score.js` (72 Schläge, 15 Takte); ein Test vergleicht sie.
 - Die Musik führt: `Film.frame` holt die Bilduhr gleitend an `Score.at("film")` heran. Sind die Instrumente noch nicht gerechnet,
   bleibt das Bild bis zu 4 s schwarz, dann läuft es stumm los, und die Musik setzt am nächsten Schnitt ein.
 - Während des Vorspanns ruft `main.js` je Bild nur `Film.frame`. `View.cut()` ist der harte Schnitt (Stand, Wasser und Licht gelten
   sofort, nichts läuft weiter), `View.light()` richtet nur das Licht neu; `V.hour` stellt dafür die Uhr frei, `V.dark` löscht den
   Leuchtturm, `Fx.weather(art, k, 1)` wechselt das Wetter ohne Übergang, `Army.drive(f, P, { ms })` fährt in fester Zeit.
-- `await Film.go(t)` spult an die Stelle t. Danach führt weiter die Musik; `Score.stop(0)` hält sie an, wenn das Bild allein laufen soll.
+- `await Film.go(t)` spult an die Stelle t. Danach führt weiter die Musik; `Score.stop(0)` hält sie an, wenn das Bild allein
+  laufen soll.
 
 ## 18. Drumherum (`App`, `Save`, `Mini`, `Input`)
 
@@ -740,18 +1077,20 @@ Mini.draw(canvas, S | Mini.of(M), { viewer, frame, hi, lvl, units }) · Mini.pic
 Input.KEYS → [[Taste, Bedeutung], …] · Input.bind(canvas) · Input.back()    // back: wie Escape
 ```
 
-`opt` (Regeln für `Sim.create`): `co: [k, k]` Kommandeure · `fog` · `tide: 0` Gezeiten aus · `tides: { intro, loop }` eigener Fahrplan
-aus `[Pegel, Runden]` · `wx: 0` Wetter aus · `wx0` Wetter zu Beginn · `fund: [n, n]` · `first` Zuschlag für Spieler 1 · `cp: [n, n]` ·
-`inc: [f, f]` Einnahmenfaktor je Seite · `mode: "conquest"|"domination"`, `goal` Punkte · `limit` Rundenlimit · `drops: 0` ohne Kisten ·
-`wild: 1` mit Leviathan · `dawn` Startrunde im Tag (0–15) · `ban` verbotene Kürzel · `seed`. Neue Regeln auch in `Sim.tame` eintragen (§3).
+`opt` (Regeln für `Sim.create`): `co: [k, k]` Kommandeure · `fog` · `tide: 0` Gezeiten aus · `tides: { intro, loop }` eigener
+Fahrplan aus `[Pegel, Runden]` · `wx: 0` Wetter aus · `wx0` Wetter zu Beginn · `fund: [n, n]` · `first` Zuschlag für Spieler 1 ·
+`cp: [n, n]` · `inc: [f, f]` Einnahmenfaktor je Seite · `mode: "conquest"|"domination"`, `goal` Punkte · `limit` Rundenlimit ·
+`drops: 0` ohne Kisten · `wild: 1` mit Leviathan · `dawn` Startrunde im Tag (0–15) · `ban` verbotene Kürzel · `seed`. Neue Regeln
+auch in `Sim.tame` eintragen (§3).
 
-**Adresse:** `?quick=<Karte|Code>` springt ins Gefecht (dazu `mode=hot`, `lvl=1…4`, `me=1|2`, `opt=<JSON>`), `?mission=<id>` in eine
-Mission (dazu `lvl`), `?film` zeigt den Vorspann; `?view=2d|3d`, `?gfx=low|mid|high`, `?mute` gelten nur für dieses Fenster. Regeln
-daraus gehen durch `Sim.tame`, Unsinn führt mit einer Meldung zum Titel. `#TW3…` ist eine Einladung oder ein Brief (§21).
+**Adresse:** `?quick=<Karte|Code>` springt ins Gefecht (dazu `mode=hot`, `lvl=1…4`, `me=1|2`, `opt=<JSON>`), `?mission=<id>` in
+eine Mission (dazu `lvl`), beides ohne Auftakt, außer mit `intro`; `?film` zeigt den Vorspann; `?view=2d|3d`,
+`?gfx=low|mid|high|ultra` und `?mute` gelten nur für dieses Fenster. Regeln daraus gehen durch `Sim.tame`, Unsinn führt mit einer
+Meldung zum Titel. `#TW3…` ist eine Einladung oder ein Brief (§21).
 
-**Spielstände:** Kampagne, Gefecht, zwei an einem Gerät haben je einen eigenen Platz, Fernpartien liegen einzeln nach Kennung. Nur im
-eigenen Platz verdrängt eine neue Partie eine angefangene, und davor fragt das Menü (`spare`). *Continue* auf dem Titelbild setzt die
-zuletzt gespielte fort, jede Seite dazu die ihrer Art.
+**Spielstände:** Kampagne, Gefecht, zwei an einem Gerät haben je einen eigenen Platz, Fernpartien liegen einzeln nach Kennung. Nur
+im eigenen Platz verdrängt eine neue Partie eine angefangene, und davor fragt das Menü (`spare`). *Continue* auf dem Titelbild
+setzt die zuletzt gespielte fort, jede Seite dazu die ihrer Art.
 
 **Mehrere Fenster:** Das Spiel darf mehrfach offen sein, jeder Brief einer Fernpartie öffnet ein weiteres Fenster. Deshalb trägt
 jeder Spielstand `gid` (welche Partie) und `at` (letzte echte Änderung: Runde, Befehle, Briefe; bloßes Öffnen zählt nicht).
@@ -772,9 +1111,38 @@ Abschluss der Planung. Tests, die nach einem Wechsel dieselbe Taste drücken, wa
 **Zurück-Taste:** Solange mehr als das Titelbild offen ist, hält `main.js` einen eigenen Eintrag im Verlauf. „Zurück“ führt dann wie
 Escape eine Ebene hinauf, statt die Seite zu verlassen.
 
-**Güte:** `view: auto` heißt 3D, solange das Gerät mitkommt, `gfx: auto` beginnt mit `GL.guess()`. Brauchen die Bilder 2,5 s lang mehr
-als 26 ms, geht es eine Stufe herunter; auf `low` 4 s lang mehr als 85 ms, und das Spiel wechselt auf die 2D-Karte. Das merkt sich
-`Save.prof.weak`, bis jemand unter *Map* wieder *Automatic* wählt. Laden und Kartenbau zählen nicht mit (2 s Schonfrist).
+**Start:** Erst die Darstellung: `GL.init` gibt alle Programme der Stufe gleichzeitig zum Übersetzen auf. Während der Treiber
+daran arbeitet, steht das Menü schon da (0,3 s nach dem Aufruf), und in Häppchen von 12 ms entstehen Modelle (`Army.warm`),
+Wolkenbilder und die Karte der Vorführung (`Render.prep` → `Terrain.ahead`; das `load()` danach findet alles fertig vor). Das
+Ladebild sieht nur, wer schneller ist oder mit `?quick` einsteigt; sein Balken läuft über `transform`, also auch weiter, während
+das Spiel rechnet. Neues gehört in diese Häppchen und nicht in das erste Bild. Die Karte wartet am Ende auf das langsamste
+Programm, und das ist der Boden: rund 1,5 s auf jeder Stufe, nach jedem Neustart von Chrome aufs Neue, während alle anderen dann
+aus dessen Vorrat kommen. Was in `ground.js` dazukommt, verlängert also den Start für alle.
+
+**Selbsteinstellung** (`gfx: auto`): `pace.js` entscheidet, `Auto` in `main.js` misst und schaltet. Los geht es mit dem, was auf
+dieser Grafikkarte zuletzt flüssig lief (`Save.prof.tune`), sonst mit einer Schätzung nach ihrem Namen, im Zweifel eine Stufe zu
+tief.
+
+| Es ruckelt, weil … | erst | dann |
+| --- | --- | --- |
+| die Grafikkarte nicht nachkommt (`GL.gpu`) | kleineres Bild, in Schritten von 0,1 bis 0,6 (`GL.dyn`) | eine Stufe tiefer |
+| der Prozessor bremst (Rechenzeit je Bild) | weniger Schatten und Beiwerk (`GL.less`) | eine Stufe tiefer |
+| der Browser keine Stoppuhr hat | ausprobieren, was hilft; was nichts bringt, wird zurückgenommen | |
+| der Bildschirm langsam ist (30 Hz im Stromsparmodus) oder ein fremdes Programm stört | nichts | |
+
+Gemessen wird in Fenstern von 1 s; Laden, Umschalten, Menüseiten, ein verdecktes Fenster und einzelne Hänger zählen nicht, in Ruhe
+nur, was weit unter 30 Bildern bleibt. Hinauf geht es erst nach einer Weile mit viel Luft, und jeder misslungene Aufstieg
+verdoppelt die Pause bis zum nächsten. **In einer Kampfszene ändert sich nie etwas:** Szenen haben ihre eigene Bildgröße (`f`),
+die erst nach dem letzten Bild neu bestimmt wird. Eine neue Stufe wartet, bis das Bild ruht, eine Menüseite davorliegt oder ein
+Schnitt kommt, und das alte Bild vergeht über dem neuen (`Cinema.melt`). Reicht auch das kleinste Bild auf *low* nicht für 14
+Bilder je Sekunde, wechselt das Spiel auf die 2D-Karte und merkt sich das in `Save.prof.weak`, bis jemand unter *Map* wieder
+*Auto* wählt. Eine selbst gewählte Güte rührt niemand an.
+
+**Takt:** Gezeichnet wird bei jedem n-ten Takt des Bildschirms, nie unregelmäßig: 60 Bilder auf 60 Hz, 99 auf 99, je nach Karte
+144 oder 72 auf 144. Bewegt sich 1,5 s lang nichts, genügen 30 bis 37 für Wellen und Fahnen, das spart Strom; die erste Regung
+weckt sofort. Maus und Tasten melden sich selbst, nach dem Gamepad fragt `Input.poll()` auch in den Takten ohne Bild, damit kein
+kurzer Druck verloren geht. Zeitverläufe rechnen deshalb immer mit `dt`, und `window.frames_` zählt gezeichnete Bilder.
+`App.look()` nennt, was gerade gilt; *Frame rate* in den Einstellungen blendet es ein.
 
 **Blick:** Eine neue Partie zeigt erst die ganze Karte und fährt dann zu den eigenen Truppen hinunter (`descend` in `main.js`);
 wer etwas anfasst, übernimmt die Kamera sofort. „Hinunter“ heißt dorthin, wo ein Bild die meisten eigenen Einheiten fasst
@@ -782,14 +1150,15 @@ wer etwas anfasst, übernimmt die Kamera sofort. „Hinunter“ heißt dorthin, 
 kehrt sie an die Stelle zurück, die diese Seite zuletzt vor sich hatte, und rückt nach, wenn die Einheiten weitergezogen sind
 (`follow`); hat sie inzwischen jemand selbst bewegt, bleibt sie stehen.
 
-Seitenaufbau (`index.html`): `canvas#c` Karte in 3D · `canvas#c2` Karte in 2D (`main.js`, bei Bedarf) · `canvas#tags` Schilder ·
-`#hud` gehört `ui.js` · `#menu` gehört `menu.js` · `#letter` Briefbogen (`net.js`) · `#cine` Bauchbinden der Kampfszenen (`cinema.js`) ·
-`#film` Balken, Zeilen und Schriftzug des Vorspanns (`film.js`, bei Bedarf) · `#boot` Ladebild (`main.js`).
-`style.css` enthält Farben, Schrift und gemeinsame Bausteine (`.slate .sheet .scale .bt .main .red .icon .ic .cap .num .dim .scroll kbd .sr`);
-`hud.css` und `menu.css` bauen darauf auf und definieren keine eigenen Grundfarben. `--u` = Größe der Oberfläche.
-`html.calm` = weniger Bewegung, `html.cb` = Farben für Rot-Grün-Schwäche, `html.touch` = zuletzt per Finger bedient; `body.in-menu` =
-Menüseite offen, `body.in-tale` = Schlussgespräch, `body.cine` = Kampfszene, `body.in-film` = Vorspann. Klassen in `hud.css` beginnen mit `h-`, in `menu.css`
-mit `m-`; Kampfszene (`k-`), Vorspann (`f-`) und Briefbogen (`l-`) stehen in `style.css`.
+Seitenaufbau (`index.html`): `canvas#c` Karte in 3D · `canvas#c2` Karte in 2D (`main.js`, bei Bedarf) · `canvas#melt` Überblendung
+(`cinema.js`, bei Bedarf) · `canvas#tags` Schilder · `#hud` gehört `ui.js` · `#menu` gehört `menu.js` · `#letter` Briefbogen
+(`net.js`) · `#cine` Bauchbinden der Kampfszenen (`cinema.js`) · `#film` Balken, Zeilen und Schriftzug des Vorspanns (`film.js`,
+bei Bedarf) · `#boot` Ladebild (`main.js`). `style.css` enthält Farben, Schrift und gemeinsame Bausteine
+(`.slate .sheet .scale .bt .main .red .icon .ic .cap .num .dim .scroll kbd .sr`); `hud.css` und `menu.css` bauen darauf auf und
+definieren keine eigenen Grundfarben. `--u` = Größe der Oberfläche. `html.calm` = weniger Bewegung, `html.cb` = Farben für
+Rot-Grün-Schwäche, `html.touch` = zuletzt per Finger bedient; `body.in-menu` = Menüseite offen, `body.in-tale` = Schlussgespräch,
+`body.cine` = Kampfszene, `body.in-film` = Vorspann. Klassen in `hud.css` beginnen mit `h-`, in `menu.css` mit `m-`; Kampfszene
+(`k-`), Vorspann (`f-`) und Briefbogen (`l-`) stehen in `style.css`.
 
 ## 19. Oberfläche im Spiel (`ui.js`, `hud.css`)
 
@@ -808,26 +1177,28 @@ UI.drift         // true: Diese Runde lief von selbst weiter
 UI.stage(on)     // Kampfszene läuft: alles außer Schildern der Szene ausblenden
 ```
 
-**Leere Runden** (`coast`, Einstellung `flow`): Gibt es nichts zu befehlen, keine Einheit, kein Geld für die Werften und keinen nützlichen
-Kommandeursbefehl, läuft die Runde nach 1,8 s von selbst weiter, aber nur allein gegen den Rechner. Jede Eingabe hält sie an.
+**Leere Runden** (`coast`, Einstellung `flow`): Gibt es nichts zu befehlen, keine Einheit, kein Geld für die Werften und keinen
+nützlichen Kommandeursbefehl, läuft die Runde nach 1,8 s von selbst weiter, aber nur allein gegen den Rechner. Jede Eingabe hält
+sie an.
 
 **Nichts verdeckt, worum es geht.** Wer eine Einheit wählt, deren Ziele unter der Tafel lägen, bekommt die Karte zurechtgeschoben
-(`uncover`). Auf dem Handy dockt die Angriffsvorschau unten an (`data-dock`), statt über dem Ziel zu schweben, und nach einem Zugbefehl
-nennt ein Streifen für 2,8 s, was am Zielort gilt (`glimpse`). Reicht eine Warnung bis zur Tafel der Auswahl, weicht die Tafel nach unten
-aus (`--push`), quer am Handy tritt die Warnung zurück (`data-jam`). `#menu` liegt über der Oberfläche und ist deshalb leer nicht nur
-durchsichtig, sondern `display: none`: Sonst zeigte Chrome auf dem Handy darunter veraltete Tafeln.
+(`uncover`). Auf dem Handy dockt die Angriffsvorschau unten an (`data-dock`), statt über dem Ziel zu schweben, und nach einem
+Zugbefehl nennt ein Streifen für 2,8 s, was am Zielort gilt (`glimpse`). Reicht eine Warnung bis zur Tafel der Auswahl, weicht die
+Tafel nach unten aus (`--push`), quer am Handy tritt die Warnung zurück (`data-jam`). `#menu` liegt über der Oberfläche und ist
+deshalb leer nicht nur durchsichtig, sondern `display: none`: Sonst zeigte Chrome auf dem Handy darunter veraltete Tafeln.
 
-Ein DOM, drei Anordnungen in `#hud[data-lay]`: `wide` Rechner und Tablet, `tall` Handy hochkant, `flat` Handy quer. Jeder Knopf trägt
-`data-a="name:wert"`, ein einziger Zuhörer verteilt die Klicks.
+Ein DOM, drei Anordnungen in `#hud[data-lay]`: `wide` Rechner und Tablet, `tall` Handy hochkant, `flat` Handy quer. Jeder Knopf
+trägt `data-a="name:wert"`, ein einziger Zuhörer verteilt die Klicks.
 
-Texte und Zahlen aus `S.opt` und `S.mis` können aus einer Einladung stammen und gehen immer durch `esc()` oder `num()`, bevor sie in
-`innerHTML` kommen. Bilder der Einheiten bleiben leer, solange die Grafikkarte weg ist; beim Fensterereignis `pictures` holen `ui.js`
-und `menu.js` sie nach.
+Texte und Zahlen aus `S.opt` und `S.mis` können aus einer Einladung stammen und gehen immer durch `esc()` oder `num()`, bevor sie
+in `innerHTML` kommen. Bilder der Einheiten bleiben leer, solange die Grafikkarte weg ist; beim Fensterereignis `pictures` holen
+`ui.js` und `menu.js` sie nach.
 
 **Protokoll:** Jede Seite hat ihr eigenes, aus dem, was sie gesehen hat (`chronicle`); am gemeinsamen Gerät wechselt es mit der
 Übergabe. Nach dem Laden entsteht es aus `Game.recall` neu. *Watch round N again* im Protokoll ruft `Game.rerun`.
 
-Dialoge: `ev`-Zuhörer für `say` liefert ein Versprechen und erfüllt es beim Weiterklicken. Bei `Game.mode == "demo"` zeigt `UI` nichts.
+Dialoge: `ev`-Zuhörer für `say` liefert ein Versprechen und erfüllt es beim Weiterklicken. Bei `Game.mode == "demo"` zeigt `UI`
+nichts.
 
 ## 20. Menüs (`menu.js`, `menu.css`)
 
@@ -843,10 +1214,11 @@ Menu.step              // zählt jeden Wechsel des Blatts (Eingaben: gilt ein Do
 ```
 
 `result` bekommt `{ S, mode, mis, won, draw, res, me, net }` (`res` = `Campaign.result(S)`). Nach einer Mission kommt zuerst das
-Schlussgespräch, die Karte bleibt dabei frei (`solid` = false, `body.in-tale`), dann der Bericht. `online` mit `{ code, guest: 1 }`
-zeigt eine Einladung aus der Adresse: erst ansehen, dann annehmen. Im laufenden Spiel öffnet `pause`; läuft gerade eine Runde, nennt
-sie den gezeigten Stand, nicht den schon errechneten, und aus einer Wiederholung führt sie zurück zum Bericht. Was hinter einer Seite
-liegt (Karte und Oberfläche), ist `inert`. Eine Seite ist ein Eintrag in `PAGES`; ihre Bedienelemente tragen `data-do="aktion"`.
+Schlussgespräch, die Karte bleibt dabei frei (`solid` = false, `body.in-tale`), dann der Bericht. `online` mit
+`{ code, guest: 1 }` zeigt eine Einladung aus der Adresse: erst ansehen, dann annehmen. Im laufenden Spiel öffnet `pause`; läuft
+gerade eine Runde, nennt sie den gezeigten Stand, nicht den schon errechneten, und aus einer Wiederholung führt sie zurück zum
+Bericht. Was hinter einer Seite liegt (Karte und Oberfläche), ist `inert`. Eine Seite ist ein Eintrag in `PAGES`; ihre
+Bedienelemente tragen `data-do="aktion"`.
 
 ## 21. Partien auf zwei Geräten (`net.js`)
 
@@ -880,3 +1252,28 @@ Seite in dieser Runde fest.
 **Fremder Text:** `Net.read` prüft Prüfsumme, Aufbau, Karte und Regeln. Eine Einladung mit unbekannten oder unmöglichen Regeln wird
 abgelehnt statt still geändert, denn sonst liefen die beiden Partien von der ersten Runde an auseinander. `Net.arrive` prüft Partie,
 Seite, Runde und Spielstand; unerlaubte Befehle darin wirft `Sim.check` heraus.
+
+## 22. Zähler (`tally.js`, `stats.html`, `tools/zaehler/`)
+
+Was der Besitzer wissen muss, steht in `tidewar/README.md`; hier, woran die Zahlen hängen.
+
+```js
+Tally.init()                 // einmal beim Start, von main.js; hängt sich an start, over und crash von Game
+Tally.hit(name)              // ein Strich: lädt still die Datei gleichen Namens aus dem Release „zaehler“
+Tally.LIST                   // { name: "Gruppe: Eintrag" }, die einzige Liste: Spiel, Workflow und Auswertung lesen sie
+```
+
+**Weg einer Zahl:** `hit` → GitHub zählt den Abruf → `zaehler.mjs` (Workflow, nachts und nach jeder Veröffentlichung) hängt den
+Stand an `verlauf.csv` auf dem Zweig `stats` → `stats.html` rechnet daraus und aus dem Stand von eben Tage und Summen.
+
+**Summe:** Die Zahl einer Datei steigt nur. Fällt sie, wurde die Datei neu angelegt und zählt wieder von null; die Gesamtzahl ist
+deshalb die Summe der Zuwächse. Antwortet GitHub nur veraltet, ist die Datei älter als die letzte Zeile, und es gilt der höhere
+Wert. `verlauf.mjs` und `stats.html` rechnen das getrennt, ein Test hält sie gleich.
+
+**Was nie passieren darf:** eine Zähldatei ersetzen (sie zählt dann von null), einen Namen der Liste ändern, aus dem Workflow nach
+`main` schreiben, `hit` aus dem Kern rufen. Und das Spiel wartet nie auf eine Antwort: Ohne Netz läuft es genauso.
+
+**Wo nicht gezählt wird:** überall außer auf der echten Adresse (`HOSTS`), im fremden Rahmen, unter Fernsteuerung, bei „Do Not
+Track“, „Global Privacy Control“ und abgeschalteter Einstellung `count`. Spielzeit läuft nur bei sichtbarem Fenster, laufender
+Partie und Eingaben in den letzten drei Minuten; Darstellung und Bildrate werden einmal nach zwei Minuten Spiel gemessen
+(`window.frames_`).

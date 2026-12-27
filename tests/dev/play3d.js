@@ -1,7 +1,8 @@
 // Lädt die Dateien des Spiels, ersetzt Fehlendes durch Platzhalter und zeigt eine Partie. Siehe play3d.html.
 window.frames_ = 0;
 (async () => {
-  const q = new URLSearchParams(location.search),
+  // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+  const q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
     num = (k, d) => (q.has(k) ? +q.get(k) : d),
     pair = (k) => (q.has(k) ? q.get(k).split(",").map(Number) : null),
     load = (f) =>
@@ -13,7 +14,7 @@ window.frames_ = 0;
         document.head.append(s);
       });
   const miss = [];
-  for (const f of "data hex rules map mapgen sim plan ai campaign save gl shape models props terrain fx tween tags army stage view3d cinema film mini audio score sfx play art".split(" "))
+  for (const f of "data hex rules map mapgen sim plan ai campaign save glsl sky skin gl mats post shape models nature props ground sea flora meadow table terrain fx tween tags army stage view3d cinema film mini audio score sfx play art".split(" "))
     if (!(await load(f))) miss.push(f);
   await load("../../tests/dev/situ");
   if (miss.length) console.log("ohne: " + miss.join(" "));
@@ -113,6 +114,7 @@ window.frames_ = 0;
     mk = false;
     Cinema.frame(dt, rt);
     View.frame(dt, rt);
+    Cinema.after();
     window.frames_++;
   };
   window.tick_ = tick;

@@ -4,14 +4,17 @@
 // Mittleres Wasser liegt bei y = 0.
 //
 // Ein Bild entsteht in GL.frame({ cam, env, cast, solid, water, blend }):
-//   1. cast()   zeichnet alles, was Schatten wirft, aus Sicht der Sonne
-//   2. solid()  undurchsichtige Dinge in ein HDR-Ziel mit Kantenglättung
-//   3. water()  Wasser (Mischen an, Tiefe wird geschrieben)
-//   4. blend()  Partikel (vormultipliziertes Alpha, Tiefe wird nur geprüft)
-//   5. Umgebungsverdeckung, Überstrahlen, Farbabstimmung
+//   1. Umgebungsbild (tEnv) aus dem Himmel von sky.js, sobald sich das Licht geändert hat
+//   2. cast()   zeichnet alles, was Schatten wirft, aus Sicht der Sonne; je Schattenstufe einmal
+//   3. solid()  ab Güte high erst nur in die Tiefe (GL.pass == "depth"), daraus Verdeckung und Kontaktschatten,
+//               dann in Farbe (GL.pass == "solid"): Jeder Bildpunkt wird nur einmal beleuchtet
+//   4. water()  Wasser (Mischen an, Tiefe wird geschrieben). Ab Güte high liegen Bild und Tiefe der festen Dinge als
+//               tScene und tDepth bereit
+//   5. blend()  Partikel (vormultipliziertes Alpha, Tiefe wird nur geprüft)
+//   6. Nachbearbeitung in post.js
 //
-// Alle Programme (GL.prog) kennen denselben Kopf: Uniform-Block Env, die Texturen tNoise, tWave, tShadow,
-// tFow, tOver, tEdge, tHeight und die Funktionen lit(), haze(), fow(), hexes(), nz() …
+// Alle Programme (GL.prog) kennen denselben Kopf aus glsl.js: Uniform-Block Env, die festen Texturen und die Funktionen
+// lit(), env(), haze(), fow(), hexes(), nz(), mat() …
 const GL = (() => {
   let gl = null,
     cv = null,
@@ -19,14 +22,24 @@ const GL = (() => {
     W = 0,
     H = 0,
     pass = "",
-    hdr = true,
+    hdr = true, // Zwischenbilder heller als Weiß
+    lean = true, // … auch gepackt in 32 Bit; manche iPhones können nur RGBA16F
+    dyn = 1, // Anteil der Bildgröße, den die Automatik gerade erlaubt
     now = 0;
   const keep = [], // Aufbaufunktionen; laufen nach einem Kontextverlust erneut
     progs = [],
+    /**
+     * Gütestufen. scale: Anteil der Bildgröße · msaa: Kantenglättung · shadow, casc: Schattenkarte, Stufen · pre: erst die
+     * Tiefe, daraus Verdeckung · scene: Bild und Tiefe für Wasser und Partikel · env, mats: Kantenlänge von Umgebung und
+     * Werkstoffen · parts: Partikel · detail: Beiwerk 0..1 · fine: Rundungen der Modelle · grass: Halme 0..1 · lamps:
+     * Punktlichter · vol: Lichtstrahlen · dof: Tiefenunschärfe · fxaa: Glättung im fertigen Bild · px: so viele Bildpunkte
+     * hat die Leinwand höchstens, sonst rechnen sich große Bildschirme zu Tode
+     */
     LV = {
-      low: { scale: 0.75, msaa: 0, shadow: 1024, ao: 0, bloom: 4, parts: 1200, detail: 0.5 },
-      mid: { scale: 1, msaa: 2, shadow: 2048, ao: 0, bloom: 5, parts: 2500, detail: 0.8 },
-      high: { scale: 1, msaa: 4, shadow: 3072, ao: 1, bloom: 6, parts: 5000, detail: 1 },
+      low: { tier: 0, px: 1.3e6, scale: 0.75, msaa: 0, shadow: 1024, casc: 1, pre: 0, scene: 0, env: 32, mats: 128, bloom: 4, parts: 1200, detail: 0.5, fine: 1, grass: 0, lamps: 6, vol: 0, dof: 0, fxaa: 1 },
+      mid: { tier: 1, px: 2.6e6, scale: 1, msaa: 2, shadow: 2048, casc: 1, pre: 1, scene: 0, env: 64, mats: 256, bloom: 5, parts: 2500, detail: 0.8, fine: 1, grass: 0.3, lamps: 10, vol: 0, dof: 0, fxaa: 0 },
+      high: { tier: 2, px: 5.2e6, scale: 1, msaa: 4, shadow: 3072, casc: 2, pre: 1, scene: 1, env: 128, mats: 512, bloom: 6, parts: 5000, detail: 1, fine: 1.5, grass: 0.7, lamps: 16, vol: 1, dof: 1, fxaa: 0 },
+      ultra: { tier: 3, px: 8.4e6, scale: 1, msaa: 4, shadow: 4096, casc: 2, pre: 1, scene: 1, env: 128, mats: 1024, bloom: 6, parts: 8000, detail: 1, fine: 2, grass: 1, lamps: 24, vol: 2, dof: 2, fxaa: 0 },
     };
   let Q = { ...LV.high };
 
@@ -170,177 +183,30 @@ const GL = (() => {
     mix: (a, b, t) => a.map((x, i) => x + (b[i] - x) * t),
   };
 
-  // ---------- Gemeinsamer Shader-Kopf ----------
-  const NL = 12; // Punktlichter
-  const HEAD = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-precision highp sampler2DShadow;
-layout(std140) uniform Env {
-  mat4 VP;      // Kamera (im Schattendurchlauf: Sonne)
-  mat4 LP;      // Sonne
-  vec4 eye;     // xyz Kamera, w Zeit in Sekunden
-  vec4 sun;     // xyz Richtung zur Sonne, w Stärke der Schatten
-  vec4 sunC;    // rgb Licht, w Nacht 0..1
-  vec4 skyC;    // rgb Umgebungslicht von oben, w Wasserstand y
-  vec4 gndC;    // rgb Umgebungslicht von unten, w Nässe 0..1
-  vec4 fogC;    // rgb Dunst, w Dichte
-  vec4 wind;    // xy Richtung mal Stärke, z Stärke der Wolkenschatten, w Blitz 0..1
-  vec4 map;     // xy Felder (W, H), zw Größe in der Welt
-  vec4 wea;     // x Schnee, y Staub, z Dunst ab dieser Entfernung, w Zahl der Punktlichter
-  vec4 hov;     // Zeiger: Feld c, r, Stärke, Art (0 neutral, 1 erlaubt, 2 Angriff, 3 gesperrt)
-  vec4 sel;     // Auswahl: Feld c, r, Stärke, frei
-  vec4 grid;    // x Gitterlinien, y Nebel des Krieges an, z Stärke der Flächen, w frei
-  vec4 lp[${NL}]; // Punktlichter: xyz Ort, w Reichweite
-  vec4 lc[${NL}]; // rgb
-};
-uniform sampler2D tNoise;       // kachelbar: r Wolken, g fein, b Zellen, a weißes Rauschen
-uniform sampler2D tWave;        // kachelbar: rg Wellennormale, b Höhe
-uniform sampler2D tFow;         // r Sicht 0..1 über die Karte
-uniform sampler2D tOver;        // je Feld: rgb Farbe, a Stärke der Fläche
-uniform sampler2D tEdge;        // je Feld: r Bits der Außenkanten, gba Farbe
-uniform sampler2D tHeight;      // r Bodenhöhe über die Karte (von terrain.js)
-const float PI = 3.14159265, HX = 1.7320508, HI = .8660254;
-vec4 nz(vec2 p) { return texture(tNoise, p); }
-float h11(float p) { return fract(sin(p * 91.3458) * 47453.5453); }
-float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-/** Weltort (x, z) -> 0..1 über die Karte samt einem Feld Rand. */
-vec2 mapUV(vec2 p) { return (p + vec2(HX, 1.5)) / (map.zw + vec2(2. * HX, 3.)); }
-/** Höhe des Bodens (ohne Wasser) am Ort p; 0, solange terrain.js nichts geladen hat. */
-float ground(vec2 p) { return texture(tHeight, mapUV(p)).r; }
-/** Hexfeld am Ort p, q = Lage im Feld. */
-ivec2 hexAt(vec2 p, out vec2 q) {
-  vec3 a = vec3(p.x / HX - p.y / 3., 0., p.y * 2. / 3.);
-  a.y = -a.x - a.z;
-  vec3 b = floor(a + .5), d = abs(b - a);
-  if (d.x > d.y && d.x > d.z) b.x = -b.y - b.z;
-  else if (d.z >= d.y) b.z = -b.x - b.y;
-  int r = int(b.z), c = int(b.x) + (r - (r & 1)) / 2;
-  q = p - vec2(HX * (float(c) + .5 * float(r & 1)), 1.5 * float(r));
-  return ivec2(c, r);
-}
-`;
-  const FLIB = `
-uniform highp sampler2DShadow tShadow;
-float cloud(vec2 p) {
-  float n = nz(p * .011 + eye.w * vec2(.0021, .0009)).r;
-  return 1. - wind.z * smoothstep(.42, .66, n);
-}
-float shadow(vec3 p, vec3 n) {
-  if (sun.w <= 0.) return 1.;
-  vec4 q = LP * vec4(p + n * .035 + sun.xyz * .02, 1.);
-  vec3 s = q.xyz * .5 + .5;
-  if (s.x < 0. || s.y < 0. || s.x > 1. || s.y > 1. || s.z > 1.) return 1.;
-  float t = 1. / float(textureSize(tShadow, 0).x), a = 0., r = h21(gl_FragCoord.xy) * 6.283;
-  vec2 u = vec2(cos(r), sin(r)) * t;
-  mat2 m = mat2(u.x, u.y, -u.y, u.x);
-  a += texture(tShadow, vec3(s.xy + m * vec2(.35, .1), s.z));
-  a += texture(tShadow, vec3(s.xy + m * vec2(-1.1, .6), s.z));
-  a += texture(tShadow, vec3(s.xy + m * vec2(.6, 1.3), s.z));
-  a += texture(tShadow, vec3(s.xy + m * vec2(1.5, -.7), s.z));
-  a += texture(tShadow, vec3(s.xy + m * vec2(-.5, -1.5), s.z));
-  a += texture(tShadow, vec3(s.xy + m * vec2(-1.7, -.6), s.z));
-  vec2 f = smoothstep(vec2(0.), vec2(.06), s.xy) * smoothstep(vec2(0.), vec2(.06), 1. - s.xy);
-  return mix(1., a / 6., sun.w * f.x * f.y);
-}
-/** Himmel in Richtung d (für Spiegelungen). */
-vec3 sky(vec3 d) {
-  float h = clamp(d.y, -.2, 1.);
-  vec3 c = mix(fogC.rgb * 1.05, skyC.rgb * 1.5, smoothstep(-.02, .55, h));
-  return mix(gndC.rgb, c, smoothstep(-.12, .04, d.y));
-}
-/** Beleuchtung: Farbe, Normale, Ort, Rauheit, Metall, Verdeckung -> Licht (linear, HDR). */
-vec3 lit(vec3 alb, vec3 n, vec3 p, float ro, float me, float ao) {
-  vec3 v = normalize(eye.xyz - p), l = sun.xyz, h = normalize(v + l);
-  float nl = max(dot(n, l), 0.), nh = max(dot(n, h), 0.), nv = clamp(dot(n, v), 1e-3, 1.), lh = max(dot(l, h), 0.);
-  float sh = nl > 0. ? shadow(p, n) * cloud(p.xz) : 0.;
-  float a = max(ro * ro, .003), a2 = a * a, dn = nh * nh * (a2 - 1.) + 1.;
-  float sp = min(a2 / (4. * dn * dn * max(.1, lh * lh) * (ro + .5)), 24.);
-  vec3 f0 = mix(vec3(.04), alb, me), dif = alb * (1. - me);
-  vec3 c = (dif + f0 * sp) * sunC.rgb * nl * sh;
-  // Umgebung: Himmel oben, Boden unten, dazu ein Hauch Gegenlicht für lesbare Kanten
-  vec3 amb = mix(gndC.rgb, skyC.rgb, n.y * .5 + .5);
-  vec3 F = f0 + (max(vec3(1. - ro), f0) - f0) * pow(1. - nv, 5.);
-  c += (dif * amb + sky(reflect(-v, n)) * F * (1. - ro * .55)) * ao;
-  int k = int(wea.w);
-  for (int i = 0; i < k; i++) {
-    vec3 d = lp[i].xyz - p;
-    float q = dot(d, d), R = lp[i].w, at = max(0., 1. - q / (R * R));
-    c += (dif + .3 * f0) * lc[i].rgb * at * at * (.25 + .75 * max(dot(n, d * inversesqrt(q + 1e-4)), 0.));
-  }
-  return c + dif * wind.w * vec3(.8, .9, 1.2) * (n.y * .5 + .5);
-}
-vec3 haze(vec3 c, vec3 p) {
-  float d = max(0., length(eye.xyz - p) - wea.z), f = 1. - exp(-d * fogC.w);
-  f *= mix(1., .55, smoothstep(0., 3., p.y));
-  return mix(c, fogC.rgb, clamp(f, 0., 1.));
-}
-/** Nebel des Krieges: Was niemand sieht, liegt grau im Dunst. */
-vec3 fow(vec3 c, vec2 p) {
-  if (grid.y < .5) return c;
-  float v = texture(tFow, mapUV(p)).r, l = dot(c, vec3(.3, .55, .15));
-  float n = nz(p * .035 + eye.w * vec2(.004, .002)).r;
-  vec3 d = mix(vec3(l), c, .3) * vec3(.30, .35, .43) + skyC.rgb * .10 * smoothstep(.3, .8, n);
-  return mix(d, c, smoothstep(.05, .95, v));
-}
-/** Gitter, Reichweiten, Auswahl und Zeiger auf Boden und Wasser. */
-vec3 hexes(vec3 col, vec2 p) {
-  vec2 q;
-  ivec2 h = hexAt(p, q);
-  if (h.x < 0 || h.y < 0 || h.x >= int(map.x) || h.y >= int(map.y)) return col;
-  float px = max(length(fwidth(p)) * .75, .004), g = 9., e = 9., t = 0.;
-  vec4 ov = texelFetch(tOver, h, 0), ed = texelFetch(tEdge, h, 0);
-  int m = int(ed.r * 255. + .5);
-  for (int d = 0; d < 6; d++) {
-    float a = float(d) * PI / 3., s = HI - dot(q, vec2(cos(a), sin(a)));
-    g = min(g, s);
-    if (((m >> d) & 1) == 1 && s < e) e = s, t = dot(q, vec2(-sin(a), cos(a)));
-  }
-  float lum = max(.35, dot(skyC.rgb + sunC.rgb * .35, vec3(.4)));
-  col = mix(col, col * .55 + .02 * lum, (1. - smoothstep(px * .4, px * 1.9, g)) * grid.x);
-  if (ov.a > 0.) {
-    float k = ov.a * grid.z;
-    col = mix(col, ov.rgb * lum * 1.15, k * (.62 + .38 * smoothstep(.30, 0., g)));
-  }
-  if (e < 8.) {
-    // Gestrichelt: zwei Striche je Kante, die an den Ecken zusammenlaufen; dafür breiter und ohne viel Schein
-    bool da = (m & 64) != 0;
-    float w = max(.022, px * 1.2) * (da ? 1.6 : 1.), c = smoothstep(w + px, w, e) * .92, b = exp(-e * 8.) * (da ? .16 : .34);
-    if (da) c *= smoothstep(-.15, .2, cos(t * PI * 4.));
-    col = mix(col, ed.gba * lum * 1.35, max(c, b) * grid.z);
-  }
-  if (h == ivec2(sel.xy) && sel.z > 0.) {
-    float pu = .5 + .5 * sin(eye.w * 4.), w = max(.022, px) + .008 * pu, c = smoothstep(w + px, w, abs(g - .06));
-    col = mix(col, vec3(1., .74, .34) * lum * (1.3 + .3 * pu), c * sel.z);
-  }
-  if (h == ivec2(hov.xy) && hov.z > 0.) {
-    vec3 k = hov.w < .5 ? vec3(1., .97, .9) : hov.w < 1.5 ? vec3(.55, .95, 1.) : hov.w < 2.5 ? vec3(1., .35, .22) : vec3(.6);
-    // Klammern in den Ecken statt eines ganzen Rings
-    float an = abs(fract((atan(q.y, q.x) / PI) * 3.) - .5) * 2., c = smoothstep(.034 + px, .034, abs(g - .05)) * smoothstep(.42, .30, an);
-    col = mix(col, k * lum * 1.6, max(c, .10 * smoothstep(.6, 0., g)) * hov.z);
-  }
-  return col;
-}
-`;
+  const { NL, UNIT } = GLSL;
 
   // ---------- Programme ----------
-  const UNIT = { tNoise: 0, tWave: 1, tShadow: 2, tFow: 3, tOver: 4, tEdge: 5, tHeight: 6 };
-  /** Programm aus Vertex- und Fragment-Quelltext (ohne Kopf). defs: { NAME: Wert }. */
-  function prog(name, vs, fs, defs = {}) {
-    const p = { name, vs, fs, defs, id: null, job: null, u: {}, use, set };
+  /**
+   * Programm aus Vertex- und Fragment-Quelltext (ohne Kopf). defs: { NAME: Wert }.
+   * o.solid: zeichnet in solid(); dann gibt es dazu ein Programm, das im Tiefendurchlauf nur die Tiefe schreibt.
+   * o.cut: dessen Fragment-Quelltext, falls Bildpunkte wegfallen (discard) oder die Deckkraft zählt.
+   */
+  function prog(name, vs, fs, defs = {}, o = {}) {
+    const p = { name, vs, fs, defs, v: {}, on: null, deep: null, z: !!o.z, use, set };
     progs.push(p);
-    if (gl) build(p);
+    if (o.solid || o.cut) p.deep = prog(name + "-z", vs, o.cut || "out vec4 o; void main() { o = vec4(1.); }", defs, { z: 1 });
     return p;
     function use() {
-      if (!p.id) build(p);
-      gl.useProgram(p.id);
+      const q = (pass == "depth" && p.deep) || p,
+        v = q.v[Q.tier];
+      p.on = v && v.u ? v : build(q);
+      gl.useProgram(p.on.id);
       return p;
     }
     /** Setzt Uniforms nach Namen; unbekannte Namen werden übergangen. */
     function set(o) {
       for (const k in o) {
-        const u = p.u[k];
+        const u = p.on.u[k];
         if (!u) continue;
         const v = o[k];
         switch (u.type) {
@@ -366,9 +232,9 @@ vec3 hexes(vec3 col, vec2 p) {
       return p;
     }
   }
-  /** Gibt ein Programm zum Übersetzen auf, ohne auf das Ergebnis zu warten. */
-  function kick(p) {
-    if (p.id || p.job) return;
+  /** Gibt ein Programm für die Stufe tier zum Übersetzen auf, ohne auf das Ergebnis zu warten. */
+  function kick(p, tier = Q.tier) {
+    if (p.v[tier]) return;
     const d = Object.entries(p.defs)
       .map(([k, v]) => `#define ${k} ${v}\n`)
       .join("");
@@ -378,21 +244,25 @@ vec3 hexes(vec3 col, vec2 p) {
       gl.compileShader(s);
       return [s, src];
     };
-    const [v, vsrc] = sh(gl.VERTEX_SHADER, HEAD + d + p.vs),
-      [f, fsrc] = sh(gl.FRAGMENT_SHADER, HEAD + d + FLIB + p.fs);
+    const head = GLSL.head(tier) + d,
+      // Endet der Quelltext mit #endif, will der Übersetzer danach noch eine neue Zeile
+      [v, vsrc] = sh(gl.VERTEX_SHADER, head + p.vs + "\n"),
+      [f, fsrc] = sh(gl.FRAGMENT_SHADER, head + GLSL.FLIB + p.fs + "\n");
     const id = gl.createProgram();
     gl.attachShader(id, v);
     gl.attachShader(id, f);
     gl.linkProgram(id);
-    p.job = { id, v, vsrc, f, fsrc };
+    p.v[tier] = { id, u: null, job: { v, vsrc, f, fsrc } };
   }
   /** Übersetzt, prüft und verdrahtet ein Programm; blockiert, bis es fertig ist. */
-  function build(p) {
-    kick(p);
-    const { id, v, vsrc, f, fsrc } = p.job;
-    p.job = null;
-    p.id = id;
-    if (!gl.getProgramParameter(p.id, gl.LINK_STATUS) && !gl.isContextLost()) {
+  function build(p, tier = Q.tier) {
+    kick(p, tier);
+    const V = p.v[tier],
+      { id, job } = V;
+    if (V.u) return V;
+    const { v, vsrc, f, fsrc } = job;
+    V.job = null;
+    if (!gl.getProgramParameter(id, gl.LINK_STATUS) && !gl.isContextLost()) {
       for (const [s, src] of [
         [v, vsrc],
         [f, fsrc],
@@ -407,36 +277,39 @@ vec3 hexes(vec3 col, vec2 p) {
           );
         }
       }
-      throw new Error(`Shader ${p.name}: ${gl.getProgramInfoLog(p.id)}`);
+      throw new Error(`Shader ${p.name}: ${gl.getProgramInfoLog(id)}`);
     }
-    p.u = {};
-    gl.useProgram(p.id);
-    const b = gl.getUniformBlockIndex(p.id, "Env");
-    if (b != gl.INVALID_INDEX) gl.uniformBlockBinding(p.id, b, 0);
-    for (let i = gl.getProgramParameter(p.id, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) {
-      const a = gl.getActiveUniform(p.id, i),
+    V.u = {};
+    gl.useProgram(id);
+    const b = gl.getUniformBlockIndex(id, "Env");
+    if (b != gl.INVALID_INDEX) gl.uniformBlockBinding(id, b, 0);
+    for (let i = gl.getProgramParameter(id, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) {
+      const a = gl.getActiveUniform(id, i),
         n = a.name.replace(/\[0\]$/, ""),
-        loc = gl.getUniformLocation(p.id, a.name);
+        loc = gl.getUniformLocation(id, a.name);
       if (!loc) continue;
-      p.u[n] = { loc, type: a.type };
+      V.u[n] = { loc, type: a.type };
       if (UNIT[n] != null) gl.uniform1i(loc, UNIT[n]);
     }
     gl.deleteShader(v);
     gl.deleteShader(f);
+    return V;
   }
 
   // ---------- Texturen ----------
-  /** Textur anlegen. o: { w, h, data, fmt: "rgba8" | "r8" | "rgba16f" | "r32f" | "r16f" | "depth", near, clamp, mip } */
+  /** Textur anlegen. o: { w, h, data, fmt: "rgba8" | "r8" | "rg8" | "rgba16f" | "rgb11f" | "r32f" | "r16f" | "depth", near, clamp, mip } */
   function tex(o) {
     const t = o.id || gl.createTexture(),
       [i, f, y] = {
         rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
         r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
+        rg8: [gl.RG8, gl.RG, gl.UNSIGNED_BYTE],
+        rgb11f: [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV],
         rgba16f: hdr ? [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT] : [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
         r32f: [gl.R32F, gl.RED, gl.FLOAT],
         r16f: [gl.R16F, gl.RED, gl.FLOAT],
         depth: [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT],
-      }[o.fmt || "rgba8"];
+      }[o.fmt == "rgb11f" && !lean ? "rgba16f" : o.fmt || "rgba8"];
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -463,9 +336,10 @@ vec3 hexes(vec3 col, vec2 p) {
     }
     return t;
   }
-  function bind(unit, t) {
+  /** Textur an eine Einheit binden; kind: "2d" (Vorgabe), "array", "cube". */
+  function bind(unit, t, kind) {
     gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.bindTexture(kind == "array" ? gl.TEXTURE_2D_ARRAY : kind == "cube" ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, t);
   }
   /** Kachelbares Rauschen: Gitterwerte weich überblendet, mehrere Oktaven. */
   function noiseData(n = 256) {
@@ -543,64 +417,21 @@ vec3 hexes(vec3 col, vec2 p) {
       }
     return out;
   }
-  /** Kachelbare Wellen aus vielen gerichteten Sinuswellen: Normale in rg, Höhe in b. */
-  function waveData(n = 256) {
-    let s = 777;
-    const rnd = () => {
-        s = (s * 16807) % 2147483647;
-        return s / 2147483647;
-      },
-      L = [];
-    for (let i = 0; i < 34; i++) {
-      const k = 2 + rnd() ** 1.6 * 22,
-        a = (rnd() - 0.5) * 2.6 + 0.6,
-        kx = Math.round(Math.cos(a) * k),
-        ky = Math.round(Math.sin(a) * k),
-        q = Math.hypot(kx, ky) || 1;
-      L.push([kx, ky, rnd() * 6.283, 1 / Math.pow(q, 1.15)]);
-    }
-    const out = new Uint8Array(n * n * 4),
-      T = Float32Array.from({ length: n * 2 }, (_, i) => Math.sin((i / n) * 6.283185)),
-      hs = new Float32Array(n * n);
-    let m = 0;
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++) {
-        let h = 0;
-        for (const [kx, ky, ph, a] of L) {
-          const t = (((kx * x + ky * y + (ph / 6.283185) * n) % n) + n) % n;
-          // spitze Kämme, breite Täler
-          const w = T[t | 0] * 0.5 + 0.5;
-          h += w * w * a;
-        }
-        hs[y * n + x] = h;
-        m = Math.max(m, h);
-      }
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++) {
-        const k = y * n + x,
-          g = (a, b) => (hs[((b + n) % n) * n + ((a + n) % n)] / m) * 14,
-          dx = g(x + 1, y) - g(x - 1, y),
-          dy = g(x, y + 1) - g(x, y - 1);
-        out[k * 4] = Math.max(0, Math.min(255, 127.5 - dx * 110));
-        out[k * 4 + 1] = Math.max(0, Math.min(255, 127.5 - dy * 110));
-        out[k * 4 + 2] = (hs[k] / m) * 255;
-        out[k * 4 + 3] = 255;
-      }
-    return out;
-  }
-
   // ---------- Zwischenbilder ----------
   let T = {}; // alle Ziele der aktuellen Größe
+  const sound = new Set(); // geprüfte Arten: Jede Nachfrage wartet auf den Treiber, deshalb nur beim ersten Mal
   const status = (n) => {
+    if (sound.has(n)) return;
     const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-    if (s != gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) throw new Error(`Zwischenbild ${n}: ${s}`);
+    if (s == gl.FRAMEBUFFER_COMPLETE) sound.add(n);
+    else if (!gl.isContextLost()) throw new Error(`Zwischenbild ${n}: ${s}`);
   };
   function target(w, h, fmt = "rgba16f") {
     const t = tex({ w, h, fmt }),
       f = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, f);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-    status("Farbe");
+    status("Farbe " + fmt);
     return { t, f, w, h };
   }
   function drop(o) {
@@ -608,165 +439,307 @@ vec3 hexes(vec3 col, vec2 p) {
     for (const x of o.tx || []) gl.deleteTexture(x);
     for (const x of o.fb || []) gl.deleteFramebuffer(x);
   }
-  /** Legt alle Ziele für w × h Bildpunkte an. */
-  function targets(w, h) {
-    if (T.w == w && T.h == h && T.msaa == Q.msaa && T.ao == Q.ao && T.nb == Q.bloom) return T;
+  /**
+   * Legt alle Ziele für w × h Bildpunkte an. main: dorthin wird gezeichnet, mit Kantenglättung ohne lesbare Textur ·
+   * mid: Bild und Tiefe nach den festen Dingen (Güte mit scene oder pre) · col: das fertige Bild samt Tiefe dep.
+   */
+  function targets(w, h, alpha) {
+    const key = [w, h, Q.msaa, Q.pre, Q.scene, alpha ? 1 : 0].join();
+    if (T.key == key) return T;
     drop(T);
-    const o = { w, h, msaa: Q.msaa, ao: Q.ao, nb: Q.bloom, rb: [], tx: [], fb: [] };
-    const col = target(w, h),
-      dep = tex({ w, h, fmt: "depth" });
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, dep, 0);
-    status("Szene");
-    o.col = col;
-    o.dep = dep;
-    o.tx.push(col.t, dep);
-    o.fb.push(col.f);
-    const n = Math.min(Q.msaa, gl.getParameter(gl.MAX_SAMPLES));
-    if (n > 1) {
+    const o = { key, w, h, rb: [], tx: [], fb: [] },
+      fmt = alpha ? "rgba16f" : "rgb11f",
+      whole = (n) => {
+        const c = target(w, h, fmt),
+          d = tex({ w, h, fmt: "depth" });
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, d, 0);
+        status(n + fmt);
+        o.tx.push(c.t, d);
+        o.fb.push(c.f);
+        return { ...c, d };
+      };
+    o.col = whole("Bild");
+    o.dep = o.col.d;
+    const n = Math.min(Q.msaa, gl.getParameter(gl.MAX_SAMPLES)),
+      split = (Q.scene || Q.pre) && !alpha;
+    if (split) o.mid = whole("Szene");
+    if (n > 1 || split) {
       const c = gl.createRenderbuffer(),
         d = gl.createRenderbuffer(),
-        f = gl.createFramebuffer();
-      gl.bindRenderbuffer(gl.RENDERBUFFER, c);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, hdr ? gl.RGBA16F : gl.RGBA8, w, h);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, d);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT24, w, h);
+        f = gl.createFramebuffer(),
+        store = (b, i) => {
+          gl.bindRenderbuffer(gl.RENDERBUFFER, b);
+          gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n > 1 ? n : 0, i, w, h);
+        };
+      store(c, !hdr ? gl.RGBA8 : alpha || !lean ? gl.RGBA16F : gl.R11F_G11F_B10F);
+      store(d, gl.DEPTH_COMPONENT24);
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
-      status("Kantenglättung");
+      status("Kantenglättung " + n + fmt);
       o.ms = f;
       o.rb.push(c, d);
       o.fb.push(f);
     }
-    o.bl = [];
-    for (let i = 0, a = w >> 1, b = h >> 1; i < Q.bloom && a > 4 && b > 4; i++, a >>= 1, b >>= 1) {
-      const d = target(a, b),
-        u = target(a, b);
-      o.bl.push([d, u]);
-      o.tx.push(d.t, u.t);
-      o.fb.push(d.f, u.f);
+    if (split) {
+      o.a1 = target(w >> 1, h >> 1, "rg8");
+      o.a2 = target(w >> 1, h >> 1, "rg8");
+      o.occ = target(w, h, "rg8");
+      for (const x of [o.a1, o.a2, o.occ]) o.tx.push(x.t), o.fb.push(x.f);
     }
-    if (Q.ao) {
-      o.a1 = target(w >> 1, h >> 1, "r8");
-      o.a2 = target(w >> 1, h >> 1, "r8");
-      o.tx.push(o.a1.t, o.a2.t);
-      o.fb.push(o.a1.f, o.a2.f);
-    }
+    o.black = BLACK;
     return (T = o);
   }
-  let SH = null; // Schattenkarte
+  /** Überträgt Farbe und/oder Tiefe aus dem Zeichenziel in das lesbare Ziel d. */
+  function resolve(R, d, bits) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, R.ms);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, d.f);
+    gl.blitFramebuffer(0, 0, R.w, R.h, 0, 0, R.w, R.h, bits, gl.NEAREST);
+  }
+  let SH = null, // Schattenkarte: je Stufe eine Schicht
+    RAW = null; // liest sie als Tiefe statt als Vergleich
   function shadowMap() {
-    if (SH && SH.n == Q.shadow) return SH;
-    if (SH) drop({ tx: [SH.t], fb: [SH.f] });
-    const t = tex({ w: Q.shadow, h: Q.shadow, fmt: "depth", cmp: 1 }),
-      f = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t, 0);
-    gl.drawBuffers([gl.NONE]);
-    gl.readBuffer(gl.NONE);
-    status("Schatten");
-    return (SH = { t, f, n: Q.shadow });
+    if (SH && SH.n == Q.shadow && SH.k == Q.casc) return SH;
+    if (SH) drop({ tx: [SH.t], fb: SH.f });
+    const t = gl.createTexture(),
+      A = gl.TEXTURE_2D_ARRAY,
+      f = [];
+    gl.activeTexture(gl.TEXTURE15);
+    gl.bindTexture(A, t);
+    gl.texStorage3D(A, 1, gl.DEPTH_COMPONENT24, Q.shadow, Q.shadow, Q.casc);
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(A, k, gl.LINEAR);
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(A, k, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(A, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(A, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    for (let i = 0; i < Q.casc; i++) {
+      f.push(gl.createFramebuffer());
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f[i]);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, t, 0, i);
+      gl.drawBuffers([gl.NONE]);
+      gl.readBuffer(gl.NONE);
+      status("Schatten");
+    }
+    gl.bindTexture(A, null);
+    return (SH = { t, f, n: Q.shadow, k: Q.casc });
   }
 
-  // ---------- Nachbearbeitung ----------
+  // ---------- Verdeckung und Kontaktschatten ----------
   const FULL = `out vec2 uv; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
-  const pDown = prog(
-      "bloom-down",
+  // Horizontsuche nach Jimenez u. a. (GTAO) in halber Auflösung; dazu ein kurzer Weg zur Sonne hin durch das Bild
+  const pOcc = prog(
+      "occ",
       FULL,
-      `in vec2 uv; out vec4 o; uniform sampler2D tex0; uniform vec2 px; uniform float cut;
-      vec3 s(vec2 d) { vec3 c = min(texture(tex0, uv + d * px).rgb, vec3(40.)); return c / (1. + cut * max(c.r, max(c.g, c.b))); }
+      `in vec2 uv; out vec4 o; uniform vec4 uP; uniform vec4 uL; // 1/P00, 1/P11, Weite, Bildpunkte je Einheit · Sonne im Blickraum
+      vec3 at(vec2 u) { float z = halfZ(u); return vec3((u * 2. - 1.) * uP.xy * z, -z); }
       void main() {
-        vec3 a = s(vec2(0.)) * .125 + (s(vec2(-1, -1)) + s(vec2(1, -1)) + s(vec2(-1, 1)) + s(vec2(1, 1))) * .125
-          + (s(vec2(-2, 0)) + s(vec2(2, 0)) + s(vec2(0, -2)) + s(vec2(0, 2))) * .0625
-          + (s(vec2(-2, -2)) + s(vec2(2, -2)) + s(vec2(-2, 2)) + s(vec2(2, 2))) * .03125;
-        if (cut > 0.) { float l = max(a.r, max(a.g, a.b)); a *= smoothstep(.35, .95, l); a = a / max(.02, 1. - .9 * l); }
-        o = vec4(a, 1.);
-      }`,
-    ),
-    pUp = prog(
-      "bloom-up",
-      FULL,
-      `in vec2 uv; out vec4 o; uniform sampler2D tex0, tex1; uniform vec2 px; uniform float k;
-      vec3 s(vec2 d) { return texture(tex0, uv + d * px).rgb; }
-      void main() {
-        vec3 a = s(vec2(0.)) * 4. + (s(vec2(-1, 0)) + s(vec2(1, 0)) + s(vec2(0, -1)) + s(vec2(0, 1))) * 2.
-          + s(vec2(-1, -1)) + s(vec2(1, -1)) + s(vec2(-1, 1)) + s(vec2(1, 1));
-        o = vec4(a / 16. * k + texture(tex1, uv).rgb, 1.);
-      }`,
-    ),
-    pAO = prog(
-      "ao",
-      FULL,
-      `in vec2 uv; out vec4 o; uniform sampler2D tDepth; uniform mat4 iP, P; uniform vec2 px;
-      vec3 at(vec2 u) { float d = texture(tDepth, u).r; vec4 q = iP * vec4(vec3(u, d) * 2. - 1., 1.); return q.xyz / q.w; }
-      void main() {
-        float d0 = texture(tDepth, uv).r;
-        if (d0 >= 1.) { o = vec4(1.); return; }
+        float d0 = textureLod(tDepth, uv - .5 * scr.xy, 0.).r;
+        if (d0 >= .99999) { o = vec4(1.); return; }
+        vec2 px = scr.xy;
         vec3 p = at(uv), l = at(uv - vec2(px.x, 0.)), r = at(uv + vec2(px.x, 0.)), t = at(uv - vec2(0., px.y)), b = at(uv + vec2(0., px.y));
         vec3 dx = abs(l.z - p.z) < abs(r.z - p.z) ? p - l : r - p, dy = abs(t.z - p.z) < abs(b.z - p.z) ? p - t : b - p;
-        vec3 n = normalize(cross(dx, dy));
-        float R = .42, a = 0., w = 0., j = h21(gl_FragCoord.xy) * 6.283;
-        for (int i = 0; i < 12; i++) {
-          float f = (float(i) + .6) / 12., g = j + float(i) * 2.39996;
-          vec2 s = vec2(cos(g), sin(g)) * f * R * P[1][1] * .5 / -p.z;
-          vec3 q = at(uv + s * vec2(px.x / px.y, 1.)) - p;
-          float m = dot(q, q), v = dot(q, n) - .012 * -p.z * .12;
-          a += max(0., v) / (m + .02) * smoothstep(R * R, 0., m) * R;
-          w += 1.;
-        }
-        o = vec4(clamp(1. - a / w * 2.3, 0., 1.));
-      }`,
-    ),
-    pBlur = prog(
-      "ao-blur",
-      FULL,
-      `in vec2 uv; out vec4 o; uniform sampler2D tex0, tDepth; uniform vec2 px; uniform vec2 zn;
-      float z(vec2 u) { float d = texture(tDepth, u).r * 2. - 1.; return 2. * zn.x * zn.y / (zn.y + zn.x - d * (zn.y - zn.x)); }
-      void main() {
-        float z0 = z(uv), a = 0., w = 0.;
-        for (int i = -2; i <= 2; i++) { vec2 u = uv + px * float(i) * 1.2; float k = exp(-float(i * i) * .25) * max(0., 1. - abs(z(u) - z0) * 2.5); a += texture(tex0, u).r * k; w += k; }
-        o = vec4(a / max(w, .001));
-      }`,
-    ),
-    pEnd = prog(
-      "final",
-      FULL,
-      `in vec2 uv; out vec4 o;
-      uniform sampler2D tex0, tBloom, tAO; uniform vec4 look; // Belichtung, Sättigung, Vignette, Überstrahlen
-      uniform vec4 tint; // rgb Farbstich, a Körnung
-      uniform vec4 veil; // rgb Schleier, a Stärke
-      uniform float useAO, keepA, tilt; uniform vec2 px;
-      vec3 aces(vec3 x) { x *= .40; return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
-      void main() {
-        vec4 t = texture(tex0, uv);
-        vec3 c = t.rgb;
-        if (tilt > 0.) {
-          // Modell-Unschärfe oben und unten im Bild
-          float b = smoothstep(.16, .55, abs(uv.y - .47)) * tilt;
-          if (b > .01) {
-            vec3 s = c; float w = 1.;
-            for (int i = 0; i < 10; i++) { float a = float(i) * 2.39996, r = sqrt((float(i) + .5) / 10.) * b * 7.; s += min(texture(tex0, uv + vec2(cos(a), sin(a)) * r * px).rgb, vec3(12.)); w += 1.; }
-            c = s / w;
+        vec3 n = normalize(cross(dx, dy)), v = normalize(-p);
+        ivec2 c = ivec2(gl_FragCoord.xy) & 3;
+        float R = uP.z, sr = min(R * uP.w / -p.z, 180.), n1 = float((((c.x + c.y) & 3) << 2) + (c.x & 3)) / 16., n2 = .25 * float((c.y - c.x) & 3), vis = 0.;
+        const int S = TIER > 2 ? 3 : 2, K = TIER > 2 ? 6 : TIER > 1 ? 4 : 3, C = TIER > 1 ? 9 : 6;
+        for (int i = 0; i < S; i++) {
+          float ph = (float(i) + n1) * PI / float(S);
+          vec2 w = vec2(cos(ph), sin(ph));
+          vec3 D = vec3(w, 0.), O = D - dot(D, v) * v, ax = normalize(cross(D, v)), pn = n - ax * dot(n, ax);
+          float ln = max(length(pn), 1e-4), cn = clamp(dot(pn, v) / ln, -1., 1.), g = sign(dot(O, pn)) * acos(cn);
+          vec2 h = vec2(-1.);
+          for (int k = 0; k < K; k++) {
+            float f = (float(k) + n2 + .3) / float(K);
+            vec2 q = w * max(f * f * sr, 1.5 + float(k)) * px;
+            for (int e = 0; e < 2; e++) {
+              vec3 s = at(uv + (e == 0 ? -q : q)) - p;
+              float m = length(s), ch = dot(s / max(m, 1e-4), v);
+              ch = mix(-1., ch, clamp(1.6 - 1.6 * m / R, 0., 1.));
+              if (e == 0) h.x = max(h.x, ch); else h.y = max(h.y, ch);
+            }
           }
+          float h0 = g + max(-acos(h.x) - g, -PI * .5), h1 = g + min(acos(h.y) - g, PI * .5), sg = sin(g);
+          vis += ln * .25 * ((cn + 2. * h0 * sg - cos(2. * h0 - g)) + (cn + 2. * h1 * sg - cos(2. * h1 - g)));
         }
-        if (useAO > 0.) c *= mix(vec3(1.), mix(vec3(.10, .11, .17), vec3(1.), texture(tAO, uv).r), useAO);
-        c += texture(tBloom, uv).rgb * look.w;
-        c *= look.x * tint.rgb;
-        c = aces(c);
-        c = pow(c, vec3(1. / 2.2));
-        float l = dot(c, vec3(.3, .59, .11));
-        c = mix(vec3(l), c, look.y);
-        c = c * c * (3. - 2. * c) * .22 + c * .78; // leichte S-Kurve
-        vec2 q = uv - .5;
-        c *= 1. - look.z * smoothstep(.16, .62, dot(q, q) * 1.25);
-        c = mix(c, veil.rgb, veil.a);
-        c += (h21(gl_FragCoord.xy + fract(eye.w) * 61.) - .5) * tint.a;
-        o = keepA > .5 ? vec4(c * t.a, t.a) : vec4(c, 1.);
+        vis = clamp(vis / float(S), 0., 1.);
+        // Kontaktschatten: Was dicht davor steht, nimmt der Schattenkarte die letzte Lücke
+        float con = 1., len = min(.30, -p.z * .03), j = ign(gl_FragCoord.xy);
+        if (dot(n, uL.xyz) > .02)
+          for (int i = 0; i < C; i++) {
+            float f = (float(i) + j) / float(C);
+            vec3 q = p + n * .006 + uL.xyz * len * f * f;
+            vec2 u = q.xy / (-q.z * uP.xy) * .5 + .5;
+            float d = -q.z - halfZ(u);
+            if (d > .004 && d < .05 + len * .35) { con = min(con, smoothstep(.5, 1., f)); break; }
+          }
+        o = vec4(vis * vis * .25 + vis * .75, con, 0., 1.);
+      }`,
+    ),
+    pOccBlur = prog(
+      "occ-blur",
+      FULL,
+      `in vec2 uv; out vec4 o; uniform sampler2D tex0; uniform vec2 px;
+      void main() {
+        // 4 × 4 Punkte: genau ein Muster der Stichproben, nur auf derselben Fläche
+        float z0 = halfZ(uv), w = 0.; vec2 a = vec2(0.);
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+          vec2 u = uv + (vec2(x, y) - 1.5) * px;
+          float k = max(.0001, 1. - abs(halfZ(u) - z0) * 9. / (1. + z0 * .12));
+          a += texture(tex0, u).rg * k; w += k;
+        }
+        o = vec4(a / w, 0., 1.);
+      }`,
+    ),
+    pOccUp = prog(
+      "occ-up",
+      FULL,
+      `in vec2 uv; out vec4 o; uniform sampler2D tex0;
+      void main() {
+        ivec2 n = textureSize(tex0, 0), i = ivec2(floor(uv * vec2(n) - .5));
+        vec2 f = fract(uv * vec2(n) - .5), a = vec2(0.);
+        float z0 = sceneZ(uv), w = 0.;
+        for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+          ivec2 q = clamp(i + ivec2(x, y), ivec2(0), n - 1);
+          float k = (x == 0 ? 1. - f.x : f.x) * (y == 0 ? 1. - f.y : f.y) + .02;
+          k *= max(.001, 1. - abs(halfZ((vec2(q) + .5) / vec2(n)) - z0) * 12. / (1. + z0 * .12));
+          a += texelFetch(tex0, q, 0).rg * k; w += k;
+        }
+        o = vec4(a / w, 0., 1.);
       }`,
     );
+  /** Rechnet Verdeckung und Kontaktschatten aus der Tiefe in R.mid.d nach R.occ. */
+  function occlude(R, cam, env) {
+    const s = env.sun,
+      V = cam.V,
+      L = [0, 1, 2].map((i) => V[i] * s[0] + V[4 + i] * s[1] + V[8 + i] * s[2]),
+      px = [1 / R.a1.w, 1 / R.a1.h];
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.bindVertexArray(vaoFull);
+    bind(18, R.mid.d);
+    for (const [p, d, src] of [
+      [pOcc, R.a1, null],
+      [pOccBlur, R.a2, R.a1],
+      [pOccUp, R.occ, R.a2],
+    ]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, d.f);
+      gl.viewport(0, 0, d.w, d.h);
+      if (src) bind(9, src.t);
+      p.use().set({ tex0: 9, px, uP: [1 / cam.P[0], 1 / cam.P[5], 0.6, (cam.P[5] * R.h) / 2], uL: [...L, 0] });
+      quad();
+    }
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+  }
+
+  // ---------- Umgebungsbild ----------
+  // Der Himmel von sky.js und der Boden darunter als Würfel; je Stufe so weichgezeichnet, wie ihn eine raue Fläche spiegelt
+  const FACE = [
+      [[0, 0, -1], [0, -1, 0], [1, 0, 0]],
+      [[0, 0, 1], [0, -1, 0], [-1, 0, 0]],
+      [[1, 0, 0], [0, 0, 1], [0, 1, 0]],
+      [[1, 0, 0], [0, 0, -1], [0, -1, 0]],
+      [[1, 0, 0], [0, -1, 0], [0, 0, 1]],
+      [[-1, 0, 0], [0, -1, 0], [0, 0, -1]],
+    ],
+    LEVELS = 6; // Stufen des Würfels, ENVL + 1
+  const pEnv = prog(
+      "env",
+      FULL,
+      `in vec2 uv; out vec4 o; uniform vec3 uA, uB, uD;
+      ${Sky.FULL}
+      void main() {
+        vec2 q = uv * 2. - 1.;
+        vec3 d = normalize(uD + uA * q.x + uB * q.y);
+        // Boden: von der Sonne beschienen, zum Horizont hin im Dunst
+        vec3 g = gndC.rgb * .9 + sunC.rgb * max(sun.y, 0.) * vec3(.030, .032, .020);
+        vec3 c = d.y > 0. ? heaven(d) : mix(mist(d), g, smoothstep(0., -.10, d.y));
+        o = vec4(min(c, vec3(24.)), 1.);
+      }`,
+    ),
+    pEnvBlur = prog(
+      "env-blur",
+      FULL,
+      `in vec2 uv; out vec4 o; uniform vec3 uA, uB, uD; uniform samplerCube tCube; uniform vec2 uR; // Rauheit, Kantenlänge der Quelle
+      void main() {
+        vec2 q = uv * 2. - 1.;
+        vec3 n = normalize(uD + uA * q.x + uB * q.y), u = normalize(cross(abs(n.y) < .99 ? vec3(0., 1., 0.) : vec3(1., 0., 0.), n)), w = cross(n, u), s = vec3(0.);
+        float a = uR.x * uR.x, a2 = a * a, t = 0.;
+        const int N = 32;
+        for (int i = 0; i < N; i++) {
+          float e = (float(i) + .5) / float(N), f = float(i) * 2.39996, ct = sqrt((1. - e) / (1. + (a2 - 1.) * e)), st = sqrt(1. - ct * ct);
+          vec3 h = u * cos(f) * st + w * sin(f) * st + n * ct, l = 2. * ct * h - n;
+          float nl = dot(n, l);
+          if (nl <= 0.) continue;
+          float d = ct * ct * (a2 - 1.) + 1., pd = a2 / (PI * d * d) * .25, lod = .5 * log2(6. * uR.y * uR.y / (float(N) * pd * 4. * PI)) + .5;
+          s += min(textureLod(tCube, l, max(lod, 0.)).rgb, vec3(12.)) * nl;
+          t += nl;
+        }
+        o = vec4(s / t, 1.);
+      }`,
+    );
+  Sky.setup({ prog, FULL, bind, full: () => gl.bindVertexArray(vaoFull), get gl() { return gl; }, get tier() { return Q.tier; } });
+  keep.push(Sky.reset);
+  let EC = null; // { n, raw, env, f, sig, at }
+  function cube(n, levels) {
+    const t = gl.createTexture(),
+      C = gl.TEXTURE_CUBE_MAP;
+    gl.activeTexture(gl.TEXTURE15);
+    gl.bindTexture(C, t);
+    gl.texStorage2D(C, levels, hdr ? gl.RGBA16F : gl.RGBA8, n, n);
+    gl.texParameteri(C, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(C, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(C, k, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(C, null);
+    return t;
+  }
+  /** Backt die Umgebung, wenn sich das Licht seit dem letzten Mal merklich geändert hat. force: in jedem Fall. */
+  function surround(env, force) {
+    const n = Q.env;
+    if (!EC || EC.n != n) {
+      if (EC) drop({ tx: [EC.raw, EC.env], fb: [EC.f] });
+      EC = { n, raw: cube(n, Math.log2(n) + 1), env: cube(n, LEVELS), f: gl.createFramebuffer(), sig: null, at: -9 };
+    }
+    Sky.tick(env, now, force);
+    const sig = [...env.sun, ...env.sunC, ...env.sky, ...env.gnd, ...env.fog, env.night || 0, env.wet || 0, ...Sky.sig],
+      off = EC.sig ? sig.reduce((m, v, i) => Math.max(m, Math.abs(v - EC.sig[i])), 0) : 9,
+      wait = Math.abs(now - EC.at);
+    if (!force && (off < 0.004 ? wait < 0.5 : off < 0.25 && wait < 0.12)) return bind(7, EC.env, "cube");
+    EC.sig = sig;
+    EC.at = now;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(vaoFull);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, EC.f);
+    const C = gl.TEXTURE_CUBE_MAP_POSITIVE_X;
+    Sky.bind(pEnv.use());
+    gl.viewport(0, 0, n, n);
+    FACE.forEach(([uA, uB, uD], i) => {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, C + i, EC.raw, 0);
+      pEnv.set({ uA, uB, uD });
+      quad();
+    });
+    bind(9, EC.raw, "cube");
+    gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    pEnvBlur.use().set({ tCube: 9 });
+    for (let m = 0; m < LEVELS; m++) {
+      gl.viewport(0, 0, n >> m, n >> m);
+      pEnvBlur.set({ uR: [Math.max(0.02, (m / (LEVELS - 1)) ** 2), n] });
+      FACE.forEach(([uA, uB, uD], i) => {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, C + i, EC.env, m);
+        pEnvBlur.set({ uA, uB, uD });
+        quad();
+      });
+    }
+    bind(9, null, "cube");
+    bind(7, EC.env, "cube");
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+  }
 
   // ---------- Netze und Stapel ----------
-  /** Netz aus dem Ergebnis von Shape.done(): { data, n }. 20 Byte je Ecke: Ort 3f, Normale 4b, Farbe 4ub. */
+  /** Netz aus dem Ergebnis von Shape.done(): { data, n }. 28 Byte je Ecke: Ort 3f, Normale 4b, Farbe 4ub, Kanten 4b, Höhe f. */
+  const VS = 28;
   function mesh(s) {
     const m = { s, n: s.n, vb: null, box: s.box };
     m.make = () => {
@@ -776,74 +749,15 @@ vec3 hexes(vec3 col, vec2 p) {
     };
     keep.push(m.make);
     if (gl) m.make();
+    m.free = () => {
+      gl.deleteBuffer(m.vb);
+      keep.splice(keep.indexOf(m.make), 1);
+    };
     return m;
   }
   const IS = 20; // Werte je Exemplar: Matrix 3x4, Farbe+Blitz, Zustand
-  const VM = `
-    layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aN; layout(location = 2) in vec4 aC;
-    layout(location = 3) in vec4 iA; layout(location = 4) in vec4 iB; layout(location = 5) in vec4 iC;
-    layout(location = 6) in vec4 iT; layout(location = 7) in vec4 iF;
-    out vec3 vP, vN, vL; out vec4 vC; flat out vec4 vT, vF; flat out int vM;
-    void main() {
-      int m = int(aC.a * 255. + .5);
-      vec4 p = vec4(aP, 1.);
-      vec3 n = aN.xyz;
-      vec3 o = vec3(iA.w, iB.w, iC.w);
-      if (m == 8) { // Fahne: weht vom Mast weg
-        float k = p.x * 5. + eye.w * 7. + iF.z * 6.;
-        p.z += sin(k) * .10 * smoothstep(0., .5, abs(p.x)); n.x += cos(k) * .45; n = normalize(n);
-      }
-      vL = p.xyz;
-      vP = vec3(dot(iA, p), dot(iB, p), dot(iC, p));
-      if (m == 7) { // Laub wiegt sich, oben mehr als unten
-        float h = max(0., vP.y - o.y), k = eye.w * 1.7 + o.x * .9 + o.z * 1.3;
-        vP.xz += wind.xy * h * h * (.10 + .07 * sin(k) + .04 * sin(k * 2.7 + p.x * 3.));
-      }
-      vN = normalize(vec3(dot(iA.xyz, n), dot(iB.xyz, n), dot(iC.xyz, n)));
-      vC = vec4(aC.rgb, aN.w); vT = iT; vF = iF; vM = m;
-      gl_Position = VP * vec4(vP, 1.);
-    }`;
-  const pMesh = prog(
-      "mesh",
-      VM,
-      `in vec3 vP, vN, vL; in vec4 vC; flat in vec4 vT, vF; flat in int vM; out vec4 o;
-      void main() {
-        if (vF.y < 1. && nz(vL.xy * .9 + vL.z * .7).g + .02 > vF.y) discard;
-        vec3 n = normalize(gl_FrontFacing ? vN : -vN), c = vC.rgb * vC.rgb, e = vec3(0.);
-        float ro = .82, me = 0., ao = clamp(vC.a, 0., 1.);
-        if (vM == 1) { c = vT.rgb * mix(.55, 1.25, vC.r); ro = .55; }
-        else if (vM == 2) { ro = .38; me = .75; }
-        else if (vM == 3) { ro = .92; }
-        else if (vM == 4) { ro = .10; me = .25; }
-        else if (vM == 5) { ro = .4; e = c * 5. * smoothstep(.25, .8, sunC.w) * (.8 + .2 * h11(floor(vF.z * 97.) + 1.)); }
-        else if (vM == 6) { e = c * (3. + 2. * vF.w); }
-        else if (vM == 7) { ro = .9; float s = max(0., dot(-n, sun.xyz)); e = c * sunC.rgb * s * .18; c *= .82 + .36 * nz(vP.xz * .21).r; }
-        else if (vM == 8) { c = vT.rgb * mix(.6, 1.2, vC.r); ro = .85; }
-        else if (vM == 9) { c = mix(c, vec3(.75), .25); ro = .22; }
-        bool own = vM == 1;
-        // Schmutz und Brandspuren
-        if (vF.x > 0.) { float d = nz(vL.xz * .7 + vL.y * .5).g; c *= mix(1., .22, smoothstep(1. - vF.x, 1.25 - vF.x, d + .15)); }
-        // Wetter: Nässe dunkelt ab und glänzt, Schnee und Staub liegen oben auf
-        float up = smoothstep(.45, .85, n.y);
-        if (vM < 5 || vM == 7) {
-          c *= 1. - .28 * gndC.w; ro = mix(ro, ro * .45, gndC.w * up);
-          // Die Seitenfarbe bleibt frei bis auf ein paar Flecken: Freund und Feind muss man auch im Schneetreiben unterscheiden
-          float k = nz(vL.xz * .4 + vL.y * .3).g, on = own ? .85 * smoothstep(.56, .66, k) : smoothstep(.25, .6, k + up * .35);
-          c = mix(c, vec3(.86, .90, .95), wea.x * up * on);
-          c = mix(c, vec3(.55, .40, .24), wea.y * up * (own ? .06 : .45));
-        }
-        vec3 l = lit(c, n, vP, ro, me, ao) + e;
-        l = fow(mix(l, vec3(2.4), vT.a), vP.xz);
-        vec3 h = haze(l, vP);
-        o = vec4(own ? mix(h, l, .6 * wea.y) : h, 1.); // auch der Sandsturm verschluckt die Seitenfarbe nur halb
-      }`,
-    ),
-    pCast = prog(
-      "mesh-cast",
-      VM,
-      `in vec3 vP, vN, vL; in vec4 vC; flat in vec4 vT, vF; flat in int vM; out vec4 o;
-      void main() { if (vF.y < 1. && nz(vL.xy * .9 + vL.z * .7).g + .02 > vF.y) discard; o = vec4(1.); }`,
-    );
+  const pMesh = prog("mesh", Skin.VS, Skin.FS, {}, { cut: Skin.CUT }),
+    pCast = prog("mesh-cast", Skin.VS, Skin.CUT);
   /** Stapel gleicher Netze. o: { max, cast: wirft Schatten, two: beidseitig } */
   function batch(m, o = {}) {
     const B = { m, n: 0, cast: o.cast !== false, two: !!o.two, a: new Float32Array((o.max || 16) * IS), dirty: true };
@@ -861,12 +775,16 @@ vec3 hexes(vec3 col, vec2 p) {
       cap = 0;
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, m.vb);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 4, gl.BYTE, true, 20, 12);
-      gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 20, 16);
+      for (const [i, n, type, unit, at] of [
+        [0, 3, gl.FLOAT, false, 0], // Ort
+        [1, 4, gl.BYTE, true, 12], // Normale, Verschattung
+        [2, 4, gl.UNSIGNED_BYTE, true, 16], // Farbe, Werkstoff
+        [8, 4, gl.BYTE, true, 20], // Knick an den drei Kanten des Dreiecks
+        [9, 1, gl.FLOAT, false, 24], // Höhe der Ecke über der Kante gegenüber
+      ]) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, n, type, unit, VS, at);
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, ib);
       for (let i = 0; i < 5; i++) {
         gl.enableVertexAttribArray(3 + i);
@@ -985,16 +903,17 @@ vec3 hexes(vec3 col, vec2 p) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, d);
     }
   }
-  const mist = { w: 0, h: 0, t: null, on: 0, cur: null, goal: null, out: null, near: null, busy: 0 };
+  const mist = { w: 0, h: 0, t: null, on: 0, cur: null, goal: null, out: null, near: null, busy: 0, men: null, room: null, key: 0 };
   /** Sichtbare Felder (Uint8Array oder null = alles sichtbar). Der Übergang läuft weich in frame(). */
   function sight(w, h, V, snap) {
     const R = 5,
       gx = (w + 2) * R,
       gy = (h + 2) * R;
     if (mist.w != w || mist.h != h || !mist.t) {
-      Object.assign(mist, { w, h, cur: new Float32Array(gx * gy).fill(1), goal: new Float32Array(gx * gy), out: new Uint8Array(gx * gy) });
+      Object.assign(mist, { w, h, cur: new Float32Array(gx * gy).fill(1), goal: new Float32Array(gx * gy), out: new Uint8Array(gx * gy * 2) });
+      Object.assign(mist, { men: new Float32Array(gx * gy), room: new Float32Array(gx * gy), key: 0 });
       if (mist.t) gl.deleteTexture(mist.t);
-      mist.t = tex({ w: gx, h: gy, fmt: "r8", data: mist.out });
+      mist.t = tex({ w: gx, h: gy, fmt: "rg8", data: mist.out });
       // je Bildpunkt die Felder der Umgebung mit Gewicht
       const ww = Hex.X * (w + 0.5),
         wh = 1.5 * (h - 1) + 2;
@@ -1030,6 +949,29 @@ vec3 hexes(vec3 col, vec2 p) {
     if (snap) mist.cur.set(mist.goal);
     mist.busy = 1;
   }
+  /** Wo Figuren stehen, je [x, z, wie deutlich]: Dort lichten sich Nebel und Flugsand (fx.js), sonst fände man sie nicht. */
+  function crowd(L) {
+    if (!mist.t) return;
+    const key = L.reduce((s, [x, z, a]) => s * 1.7 + x * 31 + z * 7 + a, L.length) % 1e9;
+    if (key == mist.key) return;
+    mist.key = key;
+    mist.busy = 1;
+    const gx = (mist.w + 2) * 5,
+      gy = (mist.h + 2) * 5,
+      sx = (Hex.X * (mist.w + 2.5)) / gx,
+      sz = (1.5 * mist.h + 3.5) / gy;
+    mist.men.fill(0);
+    for (const [x, z, a] of L) {
+      const u = (x + Hex.X) / sx - 0.5,
+        v = (z + 1.5) / sz - 0.5;
+      for (let j = Math.max(0, Math.ceil(v - 5)); j <= Math.min(gy - 1, v + 5); j++)
+        for (let i = Math.max(0, Math.ceil(u - 5)); i <= Math.min(gx - 1, u + 5); i++) {
+          const k = a * Math.min(1, Math.max(0, 1.7 - 1.15 * Math.hypot((i - u) * sx, (j - v) * sz))),
+            n = j * gx + i;
+          if (k > mist.men[n]) mist.men[n] = k;
+        }
+    }
+  }
   function mistStep(dt) {
     if (!mist.t || !mist.busy) return;
     const k = 1 - Math.exp(-dt * 5);
@@ -1038,13 +980,17 @@ vec3 hexes(vec3 col, vec2 p) {
       const d = mist.goal[i] - mist.cur[i];
       mist.cur[i] += d * k;
       m = Math.max(m, Math.abs(d));
-      mist.out[i] = mist.cur[i] * 255;
+      mist.out[i * 2] = mist.cur[i] * 255;
+      const e = mist.men[i] - mist.room[i];
+      mist.room[i] += e * k;
+      m = Math.max(m, Math.abs(e));
+      mist.out[i * 2 + 1] = mist.room[i] * 255;
     }
     if (m < 0.004) mist.busy = 0;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, mist.t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, (mist.w + 2) * 5, (mist.h + 2) * 5, gl.RED, gl.UNSIGNED_BYTE, mist.out);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, (mist.w + 2) * 5, (mist.h + 2) * 5, gl.RG, gl.UNSIGNED_BYTE, mist.out);
   }
 
   // ---------- Kamera ----------
@@ -1067,113 +1013,75 @@ vec3 hexes(vec3 col, vec2 p) {
     return { o: [a[0], a[1], a[2]], d: V3.norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]) };
   };
 
-  // ---------- Tageslicht ----------
-  // Stützstellen je Runde im Tag (0..16): Sonnenrichtung (Azimut 0 = Osten, im Uhrzeigersinn; Höhe), Farben
-  const DAYS = [
-    // h, Azimut, Höhe, Sonne, Himmel, Boden, Dunst, Nacht, Belichtung
-    [0, 0.35, 0.5, [3.3, 2.5, 1.7], [0.42, 0.52, 0.72], [0.3, 0.25, 0.2], [0.8, 0.7, 0.6], 0, 1],
-    [2.5, 0.75, 0.82, [3.4, 3.0, 2.45], [0.46, 0.58, 0.78], [0.3, 0.27, 0.22], [0.66, 0.74, 0.82], 0, 0.95],
-    [5, 1.35, 1.05, [3.3, 3.1, 2.75], [0.48, 0.6, 0.8], [0.3, 0.28, 0.24], [0.62, 0.74, 0.86], 0, 0.93],
-    [7.5, 2.1, 0.72, [3.5, 2.75, 1.95], [0.44, 0.54, 0.74], [0.32, 0.27, 0.21], [0.76, 0.72, 0.68], 0, 0.97],
-    [9.2, 2.6, 0.36, [3.4, 1.75, 0.85], [0.42, 0.4, 0.58], [0.3, 0.2, 0.17], [0.86, 0.5, 0.34], 0.25, 1.02],
-    [10.2, 2.8, 0.3, [0.9, 0.55, 0.6], [0.26, 0.29, 0.5], [0.13, 0.11, 0.17], [0.3, 0.26, 0.42], 0.75, 1.15],
-    [11, 0.5, 0.75, [0.62, 0.82, 1.35], [0.17, 0.24, 0.46], [0.08, 0.1, 0.18], [0.1, 0.15, 0.3], 1, 1.3],
-    [13.2, 1.5, 0.95, [0.62, 0.84, 1.4], [0.17, 0.25, 0.47], [0.08, 0.1, 0.18], [0.1, 0.16, 0.32], 1, 1.3],
-    [14.2, 0.2, 0.28, [0.95, 0.6, 0.72], [0.3, 0.32, 0.54], [0.16, 0.14, 0.2], [0.44, 0.36, 0.5], 0.6, 1.12],
-    [15, 0.25, 0.34, [2.7, 1.55, 0.95], [0.4, 0.43, 0.62], [0.27, 0.2, 0.18], [0.84, 0.58, 0.46], 0.15, 1.02],
-    [16, 0.35, 0.5, [3.3, 2.5, 1.7], [0.42, 0.52, 0.72], [0.3, 0.25, 0.2], [0.8, 0.7, 0.6], 0, 1],
-  ];
-  const SKYW = {
-    //        Sonne Himmel  Dunst  Dunstfarbe (Anteil, Farbe)     nass schnee staub Wolken Wind
-    clear: [1, 1, 1, [0, 1, 1, 1], 0, 0, 0, 0.35, 0.5],
-    rain: [0.34, 1.05, 2.2, [0.6, 0.42, 0.48, 0.54], 1, 0, 0, 0.1, 0.9],
-    storm: [0.18, 0.86, 3, [0.7, 0.26, 0.31, 0.38], 1, 0, 0, 0, 1.8],
-    fog: [0.42, 1.2, 9, [0.75, 0.72, 0.76, 0.78], 0.35, 0, 0, 0, 0.25],
-    snow: [0.5, 1.3, 4, [0.7, 0.78, 0.83, 0.9], 0.1, 1, 0, 0.1, 0.6],
-    dust: [0.55, 0.95, 7, [0.8, 0.72, 0.5, 0.28], 0, 0, 1, 0, 1.6],
-  };
-  /** Licht zur Tagesrunde h (0..16) bei Wetter wx. Liefert ein Umgebungsobjekt für frame(). */
-  function day(h, wx = "clear") {
-    h = ((h % 16) + 16) % 16;
-    let i = 0;
-    while (DAYS[i + 1][0] < h) i++;
-    const a = DAYS[i],
-      b = DAYS[i + 1],
-      t = (h - a[0]) / (b[0] - a[0]),
-      s = t * t * (3 - 2 * t),
-      l = (k) => (a[k].length ? V3.mix(a[k], b[k], s) : a[k] + (b[k] - a[k]) * s),
-      w = SKYW[wx] || SKYW.clear,
-      az = l(1),
-      el = l(2),
-      dim = 1 - 0.55 * l(7), // nachts ist Wetterdunst dunkler
-      // Nachts nimmt das Wetter dem Mond weniger Licht als bei Tag der Sonne, sonst sieht man die eigenen Leute nicht
-      sf = w[0] + (1 - w[0]) * 0.6 * l(7),
-      lift = 1 + (1 - w[0]) * 0.42 * l(7),
-      fc = l(6).map((x, k) => x + (w[3][k + 1] * dim * (l(7) > 0.5 ? 0.45 : 1) - x) * w[3][0]);
-    return {
-      sun: V3.norm([Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el) * -0.55 + 0.25]),
-      sunC: l(3).map((x) => x * sf),
-      sky: l(4).map((x) => x * w[1] * lift),
-      gnd: l(5).map((x) => x * w[1] * lift),
-      fog: fc,
-      dens: 0.0035 * w[2],
-      night: l(7),
-      exp: l(8),
-      wet: w[4],
-      snow: w[5],
-      dust: w[6],
-      cloud: w[7] * (1 - l(7) * 0.6),
-      wind: [0.8 * w[8], 0.45 * w[8]],
-      sh: 0.55 + 0.45 * Math.min(1, w[0] * 1.6),
-    };
-  }
-  const mixEnv = (a, b, t) => {
-    const o = {};
-    for (const k in b) o[k] = b[k].length ? V3.mix(a[k] || b[k], b[k], t).concat() : (a[k] ?? b[k]) + (b[k] - (a[k] ?? b[k])) * t;
-    if (a.sun && b.sun) o.sun = V3.norm(b.sun.map((x, i) => a.sun[i] + (x - a.sun[i]) * t));
-    return o;
-  };
-
   // ---------- Punktlichter ----------
   let lamps = [];
-  /** Punktlicht für dieses Bild: Ort, Reichweite, Farbe (HDR). */
-  const lamp = (x, y, z, R, r, g, b) => lamps.push([x, y, z, R, r, g, b]);
+  /** Punktlicht für dieses Bild: Ort, Reichweite, Farbe (HDR). cone: [dx, dy, dz, Kosinus des halben Winkels] für Scheinwerfer. */
+  const lamp = (x, y, z, R, r, g, b, cone) => R > 0 && x + y + z + r + g + b < 1e9 && lamps.push([x, y, z, R, r, g, b, cone]); // ein NaN hier würde das ganze Bild verderben
 
   // ---------- Ein Bild ----------
-  const E = new Float32Array(80 + NL * 8);
+  const E = new Float32Array(116 + NL * 12),
+    AT = { cfg: 96, scr: 100, fwd: 104, shd: 108, mist: 112, lamps: 116 }; // Lage im Block Env
   function putEnv(cam, env, o) {
     E.set(cam.vp, 0);
     E.set(o.LP || cam.vp, 16);
-    E.set([...cam.eye, now], 32);
-    E.set([...env.sun, Q.shadow ? (env.sh ?? 1) : 0], 36);
-    E.set([...env.sunC, env.night || 0], 40);
-    E.set([...env.sky, env.water || 0], 44);
-    E.set([...env.gnd, env.wet || 0], 48);
-    E.set([...env.fog, env.dens || 0], 52);
-    E.set([...(env.wind || [0, 0]), env.cloud || 0, env.flash || 0], 56);
-    E.set(env.map || [1, 1, 1, 1], 60);
-    const n = Math.min(NL, lamps.length);
-    if (lamps.length > NL) {
+    E.set(o.LQ || o.LP || cam.vp, 32);
+    E.set([...cam.eye, now], 48);
+    E.set([...env.sun, Q.shadow ? (env.sh ?? 1) : 0], 52);
+    E.set([...env.sunC, env.night || 0], 56);
+    E.set([...env.sky, env.water || 0], 60);
+    E.set([...env.gnd, env.wet || 0], 64);
+    E.set([...env.fog, env.dens || 0], 68);
+    E.set([...(env.wind || [0, 0]), env.cloud || 0, env.flash || 0], 72);
+    E.set(env.map || [1, 1, 1, 1], 76);
+    const n = Math.min(NL, Q.lamps, lamps.length);
+    if (lamps.length > n) {
       const d = (l) => Math.hypot(l[0] - cam.at[0], l[1] - cam.at[1], l[2] - cam.at[2]) / (l[3] + l[4] + l[5]);
       lamps.sort((a, b) => d(a) - d(b));
     }
-    E.set([env.snow || 0, env.dust || 0, env.fogAt || 0, n], 64);
-    E.set(env.hov || [-9, -9, 0, 0], 68);
-    E.set(env.sel || [-9, -9, 0, 0], 72);
-    E.set([env.grid ?? 0.3, mist.on && !env.noFow ? 1 : 0, env.over ?? 1, 0], 76);
+    E.set([env.snow || 0, env.dust || 0, env.fogAt || 0, n], 80);
+    E.set(env.hov || [-9, -9, 0, 0], 84);
+    E.set(env.sel || [-9, -9, 0, 0], 88);
+    E.set([env.grid ?? 0.3, mist.on && !env.noFow ? 1 : 0, env.over ?? 1, env.white || 0], 92);
+    E.set([0, 0, env.open || 0, o.LQ ? 2 : 1], AT.cfg);
+    E.set([1 / o.w, 1 / o.h, cam.near, cam.far], AT.scr);
+    E.set([...V3.norm(V3.sub(cam.at, cam.eye)), (2 * Math.tan(cam.fov / 2)) / o.h], AT.fwd);
+    E.set(o.shd || [0.01, 0.01, 1.5, 1 / 1024], AT.shd);
+    E.set(env.air || [0, 0, 0, 0], AT.mist);
     for (let i = 0; i < n; i++) {
-      E.set(lamps[i].slice(0, 4), 80 + i * 4);
-      E.set([...lamps[i].slice(4), 0], 80 + NL * 4 + i * 4);
+      const l = lamps[i],
+        c = l[7];
+      E.set(l.slice(0, 4), AT.lamps + i * 4);
+      E.set([l[4], l[5], l[6], c ? c[3] : -2], AT.lamps + NL * 4 + i * 4);
+      E.set(c ? [...V3.norm(c), 0] : [0, -1, 0, 0], AT.lamps + NL * 8 + i * 4);
     }
     gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, E);
+  }
+  /** Meldet den Shadern, was sie lesen dürfen: a Verdeckung, b Bild und Tiefe. */
+  function reads(a, b) {
+    E[AT.cfg] = a;
+    E[AT.cfg + 1] = b;
+    gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, AT.cfg * 4, E, AT.cfg, 4);
   }
   const putVP = (m) => {
     gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, m);
   };
-  /** Sonnenkamera, die den sichtbaren Ausschnitt möglichst eng umschließt. */
-  function sunCam(cam, env, o) {
+  /** Entfernung zum Boden an den Bildecken: [nächste, weiteste]. */
+  function depths(cam, o) {
+    let a = 1e9,
+      b = 0;
+    for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 1]]) {
+      const r = ray(cam, u, v),
+        t = r.d[1] < -0.02 ? ((o.bot ?? -1.5) * 0.3 - r.o[1]) / r.d[1] : 90;
+      a = Math.min(a, Math.max(0.6, t));
+      b = Math.max(b, Math.min(t, o.far || 90));
+    }
+    return [a, b];
+  }
+  /** Sonnenkamera, die den sichtbaren Ausschnitt bis zur Entfernung far möglichst eng umschließt: { m, st: Weite eines Punkts }. */
+  function sunCam(cam, env, o, far) {
     const s = env.sun,
       up = Math.abs(s[1]) > 0.98 ? [0, 0, 1] : [0, 1, 0],
       L = M4.look(V3.mul(s, 60), [0, 0, 0], up),
@@ -1185,7 +1093,7 @@ vec3 hexes(vec3 col, vec2 p) {
       const r = ray(cam, u, v);
       for (const y of [top, bot]) {
         let t = r.d[1] < -0.02 ? (y - r.o[1]) / r.d[1] : 90;
-        t = Math.max(0, Math.min(t, o.far || 90));
+        t = Math.max(0, Math.min(t, far));
         const q = [r.o[0] + r.d[0] * t, Math.max(bot, Math.min(top, r.o[1] + r.d[1] * t)), r.o[2] + r.d[2] * t];
         if (o.box) {
           q[0] = Math.max(o.box[0], Math.min(o.box[2], q[0]));
@@ -1203,58 +1111,123 @@ vec3 hexes(vec3 col, vec2 p) {
       st = size / Q.shadow,
       cx = Math.round((lo[0] + hi[0]) / 2 / st) * st,
       cy = Math.round((lo[1] + hi[1]) / 2 / st) * st;
-    return M4.mul(M4.ortho(cx - size / 2, cx + size / 2, cy - size / 2, cy + size / 2, -hi[2] - 12, -lo[2] + 4), L);
+    // Die Tiefe reicht in jeder Stufe gleich weit zur Sonne hin: Was vor dem Ausschnitt steht, wirft auch Schatten hinein
+    return { st, m: M4.mul(M4.ortho(cx - size / 2, cx + size / 2, cy - size / 2, cy + size / 2, -hi[2] - 12, -lo[2] + 4), L) };
+  }
+  /** Die Sonnenkameras für ein Bild: A nah, B fern; two: Die nahe Stufe lohnt sich. */
+  function suns(cam, env, o) {
+    const far = o.far || 90,
+      [d0, d1] = depths(cam, o),
+      split = Q.casc > 1 && d1 / d0 > 2.4,
+      A = sunCam(cam, env, o, split ? Math.sqrt(Math.max(d0, 1.6) * d1) : far),
+      B = split ? sunCam(cam, env, o, far) : A;
+    return { A, B, two: split && A.st < B.st * 0.8 }; // nur, wenn sie wirklich feiner ist
   }
   const quad = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
-  let vaoFull = null;
+  let vaoFull = null,
+    sunny = null; // Schattenkarte und Sonnenkameras des vorigen Bildes
 
   /**
-   * Zeichnet ein Bild. o: { cam, env, dt, cast, solid, water, blend, box: [x0,z0,x1,z1] der Karte,
-   *   out: { f, w, h } Ziel statt Leinwand, alpha: durchsichtiger Hintergrund, clear: [r,g,b] }
+   * Zeichnet ein Bild. o: { cam, env, dt, cast, solid, water, blend, dense, box: [x0,z0,x1,z1] der Karte,
+   *   out: { f, w, h } Ziel statt Leinwand, alpha: durchsichtiger Hintergrund, clear: [r,g,b], cut: Schnitt, kein Bild davor }
    */
   function frame(o) {
     if (!gl || gl.isContextLost()) return;
+    if (GL.blind && !o.out) return void (now += o.dt || 0);
     const cam = o.cam,
       env = o.env,
-      w = o.out ? o.out.w : Math.max(16, Math.round(W * Q.scale)),
-      h = o.out ? o.out.h : Math.max(16, Math.round(H * Q.scale));
+      k = Q.scale * dyn,
+      w = o.out ? o.out.w : Math.max(16, Math.round(W * k)),
+      h = o.out ? o.out.h : Math.max(16, Math.round(H * k));
     now += o.dt || 0;
+    clockGpu(!o.out);
     mistStep(o.dt || 0);
-    const R = targets(w, h),
-      LP = Q.shadow ? sunCam(cam, env, o) : cam.vp;
-    putEnv(cam, env, { LP });
+    const R = targets(w, h, !!o.alpha),
+      deep = !!R.mid,
+      SM = shadowMap(),
+      // Sparstufe: Schatten entstehen nur in jedem zweiten Bild neu, dazwischen gelten Karte und Sonnenkamera des vorigen
+      still = Q.lazy && !o.out && !o.cut && sunny && sunny.SM == SM && !sunny.again,
+      { A, B, two } = still ? sunny : suns(cam, env, o),
+      near = two ? A : B;
+    sunny = o.out ? null : { SM, A, B, two, again: still };
+    putEnv(cam, env, { LP: near.m, LQ: two ? B.m : null, w, h, shd: [near.st, B.st, 1.5, 1 / Q.shadow] });
     lamps = [];
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
     gl.depthMask(true);
+    gl.depthFunc(gl.LEQUAL);
     bind(0, NOISE);
-    bind(1, WAVE);
+    bind(1, (WAVE && WAVE()) || CALM);
     bind(3, mist.t || BLACK);
     bind(4, over.t || BLACK);
     bind(5, over.e || BLACK);
-    if (Q.shadow) {
-      const s = shadowMap();
-      bind(2, null);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, s.f);
-      gl.viewport(0, 0, s.n, s.n);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      putVP(LP);
+    bind(8, BLACK);
+    bind(17, BLACK);
+    bind(18, BLACK);
+    Mats.bind();
+    surround(env, !!o.out);
+    if (Q.shadow && !still) {
+      bind(2, null, "array");
+      bind(16, null, "array");
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(1.6, 3);
-      pass = "cast";
-      o.cast && o.cast();
+      gl.viewport(0, 0, SM.n, SM.n);
+      for (const [i, C] of (two ? [A, B] : [B]).entries()) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, SM.f[i]);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        putVP(C.m);
+        pass = "cast";
+        GL.casc = i;
+        o.cast && o.cast();
+      }
       gl.disable(gl.POLYGON_OFFSET_FILL);
       putVP(cam.vp);
     }
-    bind(2, shadowMap().t);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, R.ms || R.col.f);
-    gl.viewport(0, 0, w, h);
+    bind(2, SM.t, "array");
+    if (Q.tier > 2) {
+      if (!RAW) {
+        RAW = gl.createSampler();
+        gl.samplerParameteri(RAW, gl.TEXTURE_COMPARE_MODE, gl.NONE);
+        for (const x of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.samplerParameteri(RAW, x, gl.NEAREST);
+        for (const x of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.samplerParameteri(RAW, x, gl.CLAMP_TO_EDGE);
+      }
+      bind(16, SM.t, "array");
+      gl.bindSampler(16, RAW);
+    }
+    const main = R.ms || R.col.f,
+      open = () => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, main);
+        gl.viewport(0, 0, w, h);
+      };
+    open();
     const cc = o.clear || env.fog;
     gl.clearColor(cc[0], cc[1], cc[2], o.alpha ? 0 : 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (deep && Q.pre) {
+      // Erst die Tiefe: Sie ergibt die Verdeckung, und danach wird jeder Bildpunkt nur noch einmal beleuchtet
+      gl.colorMask(false, false, false, false);
+      pass = "depth";
+      o.solid && o.solid();
+      gl.colorMask(true, true, true, true);
+      resolve(R, R.mid, gl.DEPTH_BUFFER_BIT);
+      occlude(R, cam, env);
+      bind(8, R.occ.t);
+      bind(18, BLACK);
+      reads(1, 0);
+      open();
+    }
     pass = "solid";
     o.solid && o.solid();
+    bind(8, BLACK);
+    reads(0, 0);
+    if (deep && Q.scene) {
+      resolve(R, R.mid, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      bind(17, R.mid.t);
+      bind(18, R.mid.d);
+      reads(0, 1);
+      open();
+    }
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     pass = "water";
@@ -1266,80 +1239,67 @@ vec3 hexes(vec3 col, vec2 p) {
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
     pass = "";
+    const depth = !o.alpha && Post.deep();
     if (R.ms) {
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, R.ms);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, R.col.f);
-      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | (Q.ao ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
+      resolve(R, R.col, gl.COLOR_BUFFER_BIT | (depth ? gl.DEPTH_BUFFER_BIT : 0));
       gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+    }
+    if (depth && o.dense) {
+      // Dichter Rauch steht jetzt auch in der Tiefe: Sonst hielten die Unschärfen ihn für den Wald dahinter
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.col.f);
+      gl.viewport(0, 0, w, h);
+      gl.colorMask(false, false, false, false);
+      pass = "dense";
+      o.dense();
+      pass = "";
+      gl.colorMask(true, true, true, true);
     }
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(vaoFull);
-    // Umgebungsverdeckung in halber Auflösung
-    if (Q.ao) {
-      bind(8, R.dep);
-      gl.viewport(0, 0, w >> 1, h >> 1);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, R.a1.f);
-      pAO.use().set({ tDepth: 8, iP: cam.iP, P: cam.P, px: [2 / w, 2 / h] });
-      quad();
-      for (const [s, d, px] of [
-        [R.a1, R.a2, [2 / w, 0]],
-        [R.a2, R.a1, [0, 2 / h]],
-      ]) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, d.f);
-        bind(9, s.t);
-        pBlur.use().set({ tex0: 9, tDepth: 8, px, zn: [cam.near, cam.far] });
-        quad();
-      }
-    }
-    // Überstrahlen
-    let src = R.col;
-    R.bl.forEach(([d], i) => {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, d.f);
-      gl.viewport(0, 0, d.w, d.h);
-      bind(9, src.t);
-      pDown.use().set({ tex0: 9, px: [1 / src.w, 1 / src.h], cut: i ? 0 : 1 });
-      quad();
-      src = d;
-    });
-    for (let i = R.bl.length - 2; i >= 0; i--) {
-      const [d, u] = R.bl[i],
-        lo = i == R.bl.length - 2 ? R.bl[i + 1][0] : R.bl[i + 1][1];
-      gl.bindFramebuffer(gl.FRAMEBUFFER, u.f);
-      gl.viewport(0, 0, u.w, u.h);
-      bind(9, lo.t);
-      bind(10, d.t);
-      pUp.use().set({ tex0: 9, tex1: 10, px: [1 / lo.w, 1 / lo.h], k: 0.85 });
-      quad();
-    }
-    // Ausgabe
-    gl.bindFramebuffer(gl.FRAMEBUFFER, o.out ? o.out.f : null);
-    gl.viewport(0, 0, o.out ? w : W, o.out ? h : H);
-    bind(9, R.col.t);
-    bind(10, R.bl.length > 1 ? R.bl[0][1].t : BLACK);
-    bind(11, Q.ao ? R.a1.t : BLACK);
-    pEnd.use().set({
-      tex0: 9,
-      tBloom: 10,
-      tAO: 11,
-      look: [env.exp ?? 1, env.sat ?? 1.08, env.vig ?? 0.42, (env.bloom ?? 1) * 0.06],
-      tint: [...(env.tint || [1, 1, 1]), o.alpha ? 0 : 0.012],
-      veil: env.veil || [0, 0, 0, 0],
-      useAO: Q.ao ? 0.9 : 0,
-      keepA: o.alpha ? 1 : 0,
-      tilt: o.alpha ? 0 : env.tilt || 0,
-      px: [1 / w, 1 / h],
-    });
-    quad();
+    bind(17, BLACK);
+    bind(18, depth ? R.dep : BLACK);
+    reads(0, depth ? 1 : 0);
+    Post.run({ R, cam, env, w, h, out: o.out, alpha: !!o.alpha, prev: o.out || o.cut ? null : last });
+    if (!o.out) last = cam.vp;
     gl.bindVertexArray(null);
+    if (Q.tier > 2) gl.bindSampler(16, null);
+    clockGpu(false);
+  }
+  let last = null; // Kamera des vorigen Bildes, für die Bewegungsunschärfe
+
+  // ---------- Stoppuhr der Grafikkarte ----------
+  const watch = { x: null, q: [], on: null, ms: 0, n: 0, old: 0 };
+  /** Von vorn messen, weil sich die Arbeit gerade geändert hat: Was noch unterwegs ist, gehört zum alten Bild. */
+  const rewind = () => ((watch.ms = 0), (watch.old = watch.q.length + (watch.on ? 1 : 0)));
+  /** Misst jedes vierte Bild, wie lange die Karte daran rechnet; GL.gpu nennt den gleitenden Mittelwert in ms (0: unbekannt). */
+  function clockGpu(start) {
+    const X = watch.x;
+    if (!X) return;
+    if (!start) {
+      if (watch.on) gl.endQuery(X.TIME_ELAPSED_EXT), watch.q.push(watch.on);
+      watch.on = null;
+      return;
+    }
+    while (watch.q.length && gl.getQueryParameter(watch.q[0], gl.QUERY_RESULT_AVAILABLE)) {
+      const q = watch.q.shift(),
+        ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+      gl.deleteQuery(q);
+      if (watch.old) watch.old--;
+      else if (!gl.getParameter(X.GPU_DISJOINT_EXT) && ms > 0 && ms < 1000) watch.ms += (ms - watch.ms) * (watch.ms ? 0.15 : 1);
+    }
+    if (watch.n++ % 4 || watch.q.length > 6 || !GL.timing) return;
+    watch.on = gl.createQuery();
+    gl.beginQuery(X.TIME_ELAPSED_EXT, watch.on);
   }
 
   /** Rechnet ein kleines Bild in eine eigene 2D-Leinwand (z. B. Einheitenbilder), Hintergrund durchsichtig. */
   function snap(w, h, o) {
-    const q = { ...Q },
+    const q = Q,
       out = target(w, h, "rgba8"),
       old = T;
+    Mats.ready(); // nie mit halbfertigen Werkstoffen
     T = {};
-    Q = { ...Q, msaa: 4, scale: 1, bloom: 3 };
+    Q = { ...Q, msaa: 4, scale: 1, bloom: 3, casc: Q.casc, pre: 0, scene: 0 };
     try {
       frame({ ...o, out, alpha: o.alpha !== false, dt: 0 });
       const a = new Uint8Array(w * h * 4);
@@ -1368,22 +1328,48 @@ vec3 hexes(vec3 col, vec2 p) {
       drop({ tx: [out.t], fb: [out.f] });
       T = old;
       Q = q;
+      if (EC) EC.sig = null; // das Umgebungsbild gehörte zum kleinen Bild
     }
   }
 
   // ---------- Start ----------
   let NOISE = null,
-    WAVE = null,
+    WAVE = null, // rechnet den Seegang des Bilds und gibt die Wellenkarte zurück (sea.js)
+    CALM = null, // stille See, solange es keine gibt
     BLACK = null;
-  /** Güte, mit der es auf dieser Grafikkarte losgeht. */
-  const guess = () =>
-    /swiftshader|llvmpipe|software|basic render/i.test(GL.card)
-      ? "low"
-      : /mali|adreno|powervr|apple gpu|videocore/i.test(GL.card) || Math.min(screen.width, screen.height) < 600
-        ? "mid"
-        : "high";
-  /** Richtet WebGL2 auf der Leinwand ein. false, wenn es nicht verfügbar ist. */
-  function init(canvas, level = "auto") {
+  /** Bildpunkte je CSS-Punkt, mit denen ein Fenster dieser Größe in der Stufe l gezeichnet wird. */
+  const dots = (l, w, h, dpr) => Math.max(0.6, Math.min(dpr, LV[l].tier ? 2 : 1, Math.sqrt(LV[l].px / (w * h))));
+  /** Was der Browser über das Gerät verrät, für Pace.guess. */
+  function device() {
+    const w = innerWidth || 1,
+      h = innerHeight || 1,
+      dpr = devicePixelRatio || 1,
+      touch = navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches;
+    return {
+      card: GL.card,
+      px: Object.keys(LV).map((l) => w * h * dots(l, w, h, dpr) ** 2),
+      dpr,
+      mem: navigator.deviceMemory,
+      cores: navigator.hardwareConcurrency,
+      touch,
+    };
+  }
+  /** Stufe und Bildgröße { l, d }, mit denen es auf einer unbekannten Grafikkarte losgeht. */
+  const guess = () => (typeof Pace == "undefined" ? { l: "high", d: 1 } : Pace.guess(device()));
+  let less = 0, // Sparstufe 0 … 2, wenn der Prozessor bremst
+    tight = false; // wenig Speicher: kleinere Karten
+  /** Haushalt der Stufe l auf diesem Gerät. */
+  function budget(l) {
+    const q = { ...LV[l] };
+    if (tight) Object.assign(q, { mats: Math.min(q.mats, 256), shadow: Math.min(q.shadow, 2048) });
+    // Jede Schattenstufe und der Tiefendurchlauf schicken alle Netze noch einmal zur Karte
+    if (less) Object.assign(q, { casc: 1, lazy: 1, parts: q.parts * 0.6 });
+    if (less > 1) Object.assign(q, { pre: 0, detail: q.detail * 0.5, grass: q.grass * 0.5 });
+    return q;
+  }
+  /** Richtet WebGL2 auf der Leinwand ein. false, wenn es nicht verfügbar ist. fit gibt der Leinwand ihre Größe, solange der
+      Treiber noch nichts zu tun hat; später müsste das warten, bis er alle Programme angenommen hat. */
+  function init(canvas, level = "auto", fit) {
     cv = canvas;
     try {
       gl = cv.getContext("webgl2", {
@@ -1401,11 +1387,15 @@ vec3 hexes(vec3 col, vec2 p) {
     const info = gl.getExtension("WEBGL_debug_renderer_info"),
       name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
     GL.card = name;
-    hdr = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+    lean = !!gl.getExtension("EXT_color_buffer_float");
+    hdr = lean || !!gl.getExtension("EXT_color_buffer_half_float");
     gl.getExtension("OES_texture_float_linear");
-    if (level == "auto") level = guess();
-    GL.level = level;
-    Q = { ...LV[level] };
+    const { mem = 8, touch } = device();
+    tight = mem <= 2 || (touch && (mem <= 4 || Math.min(screen.width, screen.height) < 600));
+    if (level == "auto") level = GL.auto ? GL.auto() : guess().l;
+    GL.level = LV[level] ? level : "high";
+    Q = budget(GL.level);
+    fine();
     cv.addEventListener("webglcontextlost", (e) => {
       e.preventDefault();
       GL.lost = true;
@@ -1414,53 +1404,90 @@ vec3 hexes(vec3 col, vec2 p) {
       GL.lost = false;
       over.t = over.e = mist.t = null;
       T = {};
-      SH = null;
+      SH = RAW = EC = last = sunny = null;
+      Object.assign(watch, { x: null, q: [], on: null, old: 0 });
       setup();
       if (GL.onback) GL.onback();
     });
+    if (fit) fit();
     setup();
     return true;
   }
   function setup() {
-    gl.getExtension("EXT_color_buffer_float");
-    gl.getExtension("EXT_color_buffer_half_float");
-    gl.getExtension("OES_texture_float_linear");
+    // Erweiterungen alle vorweg: Jede neue fragt beim Treiber nach, und der hat gleich lange zu tun
+    const X = "EXT_color_buffer_float EXT_color_buffer_half_float OES_texture_float_linear EXT_texture_filter_anisotropic KHR_parallel_shader_compile";
+    for (const x of X.split(" ")) gl.getExtension(x);
+    watch.x = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+    // Dann die Programme: Der Treiber übersetzt sie nebenher, während hier und in den Modellen gerechnet wird
+    progs.forEach((p) => ((p.v = {}), (p.on = null)));
+    brew(Q.tier).forEach((p) => kick(p));
     ubo = gl.createBuffer();
     gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
     gl.bufferData(gl.UNIFORM_BUFFER, E.byteLength, gl.DYNAMIC_DRAW);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
     vaoFull = gl.createVertexArray();
     NOISE = tex({ w: 256, h: 256, data: noiseData(), repeat: 1, mip: 1 });
-    WAVE = tex({ w: 256, h: 256, data: waveData(), repeat: 1, mip: 1 });
+    CALM = tex({ w: 1, h: 1, data: new Uint8Array([128, 128, 128, 51]) });
     BLACK = tex({ w: 1, h: 1, data: new Uint8Array([0, 0, 0, 0]) });
     bind(6, BLACK);
-    const again = progs.some((p) => p.id);
-    progs.forEach((p) => (p.id = p.job = null));
-    if (again) progs.forEach(kick); // nach einem Kontextverlust alles auf einmal neu aufgeben
     keep.forEach((f) => f());
   }
-  /** Alle Programme übersetzen. Erst werden sie gemeinsam aufgegeben, dann eins nach dem anderen abgeholt:
-      So arbeitet der Treiber auf allen Kernen, und das Ladebild bleibt beweglich. */
-  async function warm(tick) {
+  /** Programme, die ein Bild der Stufe tier braucht: zuerst, womit beim Start gebacken wird, dann die längsten, sonst warten am
+      Ende alle auf einen Nachzügler. */
+  function brew(tier) {
+    const { pre } = Object.values(LV).find((l) => l.tier == tier),
+      n = (p) => (p.name == BAKE ? 1e9 : p.fs.length);
+    return progs.filter((p) => !p.z || pre).sort((a, b) => n(b) - n(a));
+  }
+  const BAKE = "fx-atlas",
+    nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** Fertig übersetzt? Fragt nur nach, ohne zu warten; kann der Browser das nicht, gilt alles als fertig. */
+  function ripe(p, tier) {
     const x = gl.getExtension("KHR_parallel_shader_compile"),
-      nap = (ms) => new Promise((r) => setTimeout(r, ms));
-    let n = 0,
+      v = p.v[tier];
+    return !x || !v || !!v.u || gl.isContextLost() || gl.getProgramParameter(v.id, x.COMPLETION_STATUS_KHR);
+  }
+  /** Alle Programme der Stufe tier übersetzen. Erst werden sie gemeinsam aufgegeben, dann eins nach dem anderen abgeholt:
+      So arbeitet der Treiber auf allen Kernen. Nach je ms Rechenzeit kommt der Browser dran, damit sich das Bild weiterbewegt. */
+  async function warm(tick, tier = Q.tier, ms = 12) {
+    const todo = brew(tier),
+      done = (p) => p.v[tier] && p.v[tier].u;
+    let t = performance.now();
+    const air = async (w = 0) => {
+      if (!w && performance.now() - t < ms) return;
+      await nap(w || (ms < 12 ? 8 : 0));
       t = performance.now();
-    for (const p of progs) {
-      kick(p);
-      if (performance.now() - t < 14) continue;
-      await nap(0);
-      t = performance.now();
-    }
-    for (let l = progs.filter((p) => !p.id); l.length && !gl.isContextLost(); ) {
-      const go = x ? l.filter((p) => !p.job || gl.getProgramParameter(p.job.id, x.COMPLETION_STATUS_KHR)) : [l[0]];
-      for (const p of go) if (!p.id) build(p);
-      l = l.filter((p) => !p.id);
-      n = progs.length - l.length;
-      tick && tick(n / progs.length);
-      await nap(go.length ? 0 : 12);
+    };
+    for (const p of todo) kick(p, tier), await air();
+    for (let l = todo.filter((p) => !done(p)); l.length && !gl.isContextLost(); ) {
+      const go = l.filter((p) => ripe(p, tier));
+      for (const p of go) {
+        if (gl.isContextLost()) break;
+        build(p, tier);
+        await air();
+      }
+      l = l.filter((p) => !done(p));
+      tick && tick(1 - l.length / todo.length);
+      await air(go.length ? 0 : 12);
     }
     tick && tick(1);
+  }
+  /** Fx.init() backt mit einem Programm: wartet, bis es übersetzt ist, ohne den Browser anzuhalten. */
+  async function oven() {
+    const p = progs.find((p) => p.name == BAKE);
+    while (p && !ripe(p, Q.tier)) await nap(6);
+  }
+  /** Wartet, bis die Grafikkarte alles Aufgetragene erledigt hat, und prüft dann, welche Zwischenbilder sie kann. Im ersten Bild
+      käme jede Antwort erst nach allem, was noch unterwegs ist, und solange stünde die Seite still. */
+  async function idle() {
+    const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    for (let i = 0; s && i < 300 && !gl.isContextLost() && gl.getSyncParameter(s, gl.SYNC_STATUS) != gl.SIGNALED; i++) await nap(6);
+    gl.deleteSync(s);
+    for (const f of ["rgba16f", "rgb11f", "rg8", "rgba8"]) {
+      const t = target(4, 4, f);
+      drop({ tx: [t.t], fb: [t.f] });
+    }
   }
   /** Größe der Leinwand in CSS-Punkten; dpr = Bildpunkte je CSS-Punkt. */
   function size(w, h, dpr = 1) {
@@ -1471,10 +1498,49 @@ vec3 hexes(vec3 col, vec2 p) {
       cv.height = H;
     }
   }
+  let shifting = null, // { l, p }: Stufe, die gerade nebenher übersetzt wird
+    later = 0;
+  /** Güte sofort umstellen. Fehlende Programme übersetzt der nächste Aufruf, das kann stocken; shift() vermeidet das. */
   function level(l) {
     if (!LV[l]) return;
+    shifting = null;
     GL.level = l;
-    Q = { ...LV[l] };
+    Q = budget(l);
+    fine();
+    if (EC) EC.sig = null;
+    rewind();
+    clearTimeout(later);
+    later = setTimeout(trim, 15000);
+    if (GL.onlevel) GL.onlevel(l);
+  }
+  /** Gibt die Programme der anderen Stufen frei. Erst eine Weile nach dem Wechsel: Bewährt er sich nicht, geht es gleich zurück. */
+  function trim() {
+    if (!gl || gl.isContextLost()) return;
+    const on = [Q.tier, shifting && LV[shifting.l].tier];
+    for (const p of progs)
+      for (const t in p.v)
+        if (!on.includes(+t)) {
+          const { id, job } = p.v[t];
+          if (job) gl.deleteShader(job.v), gl.deleteShader(job.f);
+          gl.deleteProgram(id);
+          delete p.v[t];
+        }
+  }
+  /** Rundungen der Modelle, die ab jetzt entstehen. */
+  const fine = () => typeof Shape != "undefined" && (Shape.fine = Q.fine);
+  /** Güte ohne Ruckeln umstellen: übersetzt die Programme nebenher, wartet auf calm() und schaltet dann um. Ein späterer
+      Wunsch geht vor. */
+  function shift(l, calm) {
+    if (!LV[l] || !gl) return Promise.resolve();
+    if (shifting && shifting.l == l) return shifting.p;
+    const s = (shifting = { l });
+    return (s.p = warm(null, LV[l].tier, 3)
+      .then(calm)
+      .then(() => {
+        if (shifting != s) return;
+        shifting = null;
+        if (!gl.isContextLost()) level(l);
+      }));
   }
 
   const GL = {
@@ -1483,9 +1549,15 @@ vec3 hexes(vec3 col, vec2 p) {
     LV,
     init,
     warm,
+    oven,
+    idle,
     size,
     setLevel: level,
+    shift,
+    trim,
     guess,
+    device,
+    dots,
     prog,
     tex,
     bind,
@@ -1494,18 +1566,24 @@ vec3 hexes(vec3 col, vec2 p) {
     batch,
     areas,
     sight,
+    crowd,
     look,
     project,
     ray,
-    day,
-    mixEnv,
+    day: Sky.day,
+    mixEnv: Sky.mix,
     lamp,
     frame,
     snap,
     card: "",
     level: "high",
+    casc: 0, // Schattenstufe, die gerade gezeichnet wird: 0 nah, 1 fern
+    timing: true, // Stoppuhr der Grafikkarte an
     lost: false,
+    blind: false, // Bilder nur mitzählen, nicht zeichnen: So zeigt sich, wie schnell der Bildschirm ist, siehe pace.js
+    auto: null, // nennt die Stufe, mit der es bei „auto“ losgeht; sonst entscheidet guess()
     onback: null,
+    onlevel: null,
     /** Funktion, die GL-Dinge anlegt: läuft sofort (falls bereit) und nach jedem Kontextverlust. */
     keep(f) {
       keep.push(f);
@@ -1514,6 +1592,9 @@ vec3 hexes(vec3 col, vec2 p) {
     get gl() {
       return gl;
     },
+    /** Alle Programme, für Prüfungen: build(p, tier) übersetzt eines und wirft bei Fehlern. */
+    progs,
+    build,
     get q() {
       return Q;
     },
@@ -1523,6 +1604,36 @@ vec3 hexes(vec3 col, vec2 p) {
     get time() {
       return now;
     },
+    get gpu() {
+      return watch.ms;
+    },
+    /** Hier meldet sea.js die Funktion an, die zu Beginn jedes Bilds die Wellenkarte tWave liefert. */
+    set wave(f) {
+      WAVE = f;
+    },
+    /** Anteil der Bildgröße 0,4 … 1; die Automatik senkt ihn, bevor sie eine Gütestufe aufgibt. */
+    get dyn() {
+      return dyn;
+    },
+    set dyn(v) {
+      const d = Math.max(0.4, Math.min(1, v));
+      if (d != dyn) (dyn = d), rewind();
+    },
+    /** Sparstufe 0 … 2: weniger Durchläufe und Beiwerk, wenn der Prozessor nicht nachkommt. */
+    get less() {
+      return less;
+    },
+    set less(c) {
+      if (less == c) return;
+      less = c;
+      if (gl) (Q = budget(GL.level)), rewind();
+    },
+    /** Dreieck über das ganze Bild, für Nachbearbeitung und Backen (Programm muss gebunden sein). */
+    quad() {
+      gl.bindVertexArray(vaoFull);
+      quad();
+    },
+    FULL,
     get w() {
       return W;
     },

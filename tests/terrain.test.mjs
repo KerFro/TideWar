@@ -118,6 +118,47 @@ test("Gebirge: Absatz im Süden, Gipfel im Norden", () => {
     assert.ok(hi(p) > lo(l) + 0.35, wo + " ohne Gipfel: " + hi(p).toFixed(2));
   });
 });
+test("Untergrund: Berg über seinem Sockel, Strand und Watt laufen als Sand ins Wasser", () => {
+  const way = (m, x, z) => {
+    const i = Math.round((x - m.R.x0) / m.R.sx),
+      j = Math.round((z - m.R.z0) / m.R.sz);
+    return m.R.way[(j * m.R.nx + i) * 4 + 3];
+  };
+  for (const m of maps)
+    for (const t of m.S.G) {
+      const [x, z] = Hex.pos(t.c, t.r),
+        wo = name(m, t);
+      if (t.t == "m") {
+        assert.equal(way(m, x, z + 0.27), 0, wo + " Standplatz gilt als Berg");
+        const p = [];
+        for (let a = -0.6; a < 0.61; a += 0.1) for (let b = -0.95; b < -0.29; b += 0.1) p.push(way(m, x + a, z + b));
+        assert.ok(hi(p) > 150, wo + " kein Berg: " + hi(p));
+      }
+      // neben Bergfeldern steht hier deren Höhe, also null
+      const q = (Math.round((z - m.R.z0) / m.R.sz) * m.R.nx + Math.round((x - m.R.x0) / m.R.sx)) * 4;
+      if ((t.t == "b" || t.fl) && !m.R.mat[q + 2]) assert.ok(way(m, x, z) > 200, wo + " ohne Sand");
+    }
+});
+test("Schläge: jede Frucht kommt vor, nur auf Ackerland, Reihen laufen quer zur Achse", () => {
+  const seen = new Set();
+  for (const id of ["tea", "long"]) {
+    const { S, R } = maps.find((m) => m.id == id);
+    Terrain.model(S);
+    let n = 0;
+    for (let x = R.x0; x < R.x0 + (R.nx - 1) * R.sx; x += 0.31)
+      for (let z = R.z0; z < R.z0 + (R.ny - 1) * R.sz; z += 0.29) {
+        const q = Terrain.plot(x, z);
+        if (!q) continue;
+        n++;
+        seen.add(q.crop);
+        assert.ok(Math.abs(Math.hypot(q.ax, q.az) - 1) < 0.01 && q.y >= 0 && q.r >= 0 && q.r < 1, id);
+        const e = Terrain.plot(x + q.ax * 0.02, z + q.az * 0.02);
+        if (e && e.r == q.r) assert.ok(Math.abs(Math.abs(e.y - q.y) - 0.02) < 0.004, id + " Reihen schief");
+      }
+    assert.ok(n > 50, id + ": kaum Äcker");
+  }
+  assert.deepEqual([...seen].sort(), ["cabbage", "clover", "plough", "rape", "seed", "wheat"]);
+});
 test("Flaches Wasser ist überall nass, tiefes deutlich tiefer", () => {
   const wet = [];
   every((q) => q.t == "~" && !q.fl && !q.rd, (wo, l, a, h) => {
@@ -206,6 +247,45 @@ test("Aufbauzeit der größten Karte", (t) => {
   l.sort((a, b) => a - b);
   t.diagnostic(`${S.W} × ${S.H} Felder: ${l[0].toFixed(0)} … ${l[4].toFixed(0)} ms`);
   assert.ok(l[0] < 900, "langsam: " + l[0]);
+});
+
+test("Kartentisch: Gegenstände liegen neben dem Block, nicht ineinander, und Hohes verdeckt das Spielfeld nicht", () => {
+  const { Table, Shape } = core(["shape", "table"], ["Table", "Shape"]),
+    net = {};
+  Shape.fine = 2;
+  let sum = 0;
+  for (const k in Table.KIT) {
+    const m = Table.build(k),
+      f = new Float32Array(m.data),
+      w = Shape.SIZE / 4;
+    sum += m.n / 3;
+    net[k] = { box: m.box, p: Array.from({ length: m.n }, (_, i) => [f[i * w], f[i * w + 1], f[i * w + 2]]) };
+  }
+  assert.ok(sum < 25000, `${sum} Dreiecke`);
+  for (const { id, R } of maps) {
+    const [x0, z0, x1, z1] = [R.x0 + R.i0 * R.sx, R.z0 + R.j0 * R.sz, R.x0 + R.i1 * R.sx, R.z0 + R.j1 * R.sz],
+      put = Table.lay([x0, z0, x1, z1], { w: x1 - x0 + 11, h: z1 - z0 + 10 }, 1 + ((R.seed * 1e4) | 0)).map(({ k, x, z, a }) => {
+        const at = (u, v) => [x + u * Math.cos(a) - v * Math.sin(a), z + u * Math.sin(a) + v * Math.cos(a)],
+          [[a0, , b0], [a1, , b1]] = net[k].box;
+        // Aus 50° Höhe gesehen darf nichts, was über den Block ragt, vor ihm stehen, egal aus welcher Richtung
+        const free = lo(net[k].p.map(([u, y, v]) => {
+          const [px, pz] = at(u, v);
+          return Math.hypot(Math.max(x0 - px, px - x1, 0), Math.max(z0 - pz, pz - z1, 0)) - Math.max(0, y - 2.3) * 0.84;
+        }));
+        assert.ok(free > 0.05, `${id}: ${k} steht zu nah (${free.toFixed(2)})`);
+        return { k, a, q: [at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)] };
+      });
+    for (const p of put)
+      for (const o of put)
+        if (p != o)
+          assert.ok(
+            [p.a, p.a + Math.PI / 2, o.a, o.a + Math.PI / 2].some((w) => {
+              const on = (l) => l.map(([x, z]) => x * Math.cos(w) + z * Math.sin(w));
+              return lo(on(p.q)) > hi(on(o.q)) || lo(on(o.q)) > hi(on(p.q));
+            }),
+            `${id}: ${p.k} und ${o.k} liegen ineinander`,
+          );
+  }
 });
 
 test("Farben für die Übersichtskarte", () => {

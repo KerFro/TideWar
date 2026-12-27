@@ -2,7 +2,7 @@
 // DevTools-Protokoll. Wird von den Browser-Tests und von tests/shot.mjs benutzt.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -56,11 +56,44 @@ export function serve(dir = ROOT, { age = 0, own = () => null } = {}) {
   });
 }
 
+// Jeder Start bekommt ein eigenes, leeres Browserprofil im Temp-Ordner und löscht es am Ende wieder
+const PROFILE = "tidewar-chrome-",
+  open = new Map(); // Ordner -> Browser, noch nicht geschlossen
+process.on("exit", () => {
+  // Abgebrochener Lauf: Browser beenden und aufräumen, so gut es noch geht
+  for (const [dir, proc] of open) {
+    proc.kill();
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    } catch (x) {} // noch gesperrt: Das holt sweep() nach
+  }
+});
+/** Räumt Profile weg, die abgestürzte Läufe hinterlassen haben: älter als zwei Stunden und von keinem Browser gesperrt.
+    Höchstens zwölf auf einmal, damit kein Start lange wartet. */
+let swept = false;
+function sweep() {
+  if (swept) return;
+  swept = true;
+  let n = 0;
+  for (const name of readdirSync(tmpdir())) {
+    if (!/^tidewar-chrome-\w{6}$/.test(name) || n >= 12) continue;
+    const dir = join(tmpdir(), name);
+    try {
+      if (Date.now() - statSync(dir).mtimeMs < 72e5) continue;
+      if (existsSync(join(dir, "lockfile"))) closeSync(openSync(join(dir, "lockfile"), "r+")); // Windows: scheitert, solange er läuft
+      if (existsSync(join(dir, "SingletonLock"))) continue; // macOS und Linux
+      n++;
+      rmSync(dir, { recursive: true, force: true });
+    } catch (x) {}
+  }
+}
+
 /** Startet Chrome. opts: { w, h, dpr, mobile, webgl (false = WebGL aus), dark, args, headed } */
 export async function launch(opts = {}) {
   const bin = chromePath();
   if (!bin) throw new Error("Kein Chrome/Edge gefunden – CHROME_PATH setzen.");
-  const dir = mkdtempSync(join(tmpdir(), "tidewar-chrome-"));
+  sweep();
+  const dir = mkdtempSync(join(tmpdir(), PROFILE));
   const w = opts.w || 1280,
     h = opts.h || 800;
   const args = [
@@ -70,6 +103,11 @@ export async function launch(opts = {}) {
     `--window-size=${w},${h}`,
     "--no-first-run",
     "--no-default-browser-check",
+    // Chrome lädt sonst im Hintergrund eigene Zusatzpakete nach, gut 30 MB je Profil
+    "--disable-component-update",
+    "--disable-background-networking",
+    "--disable-sync",
+    "--disable-features=OptimizationHints,OptimizationGuideModelDownloading,Translate,MediaRouter",
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows",
@@ -82,6 +120,7 @@ export async function launch(opts = {}) {
     "about:blank",
   ].filter(Boolean);
   const proc = spawn(bin, args, { stdio: "ignore" });
+  open.set(dir, proc);
   const portFile = join(dir, "DevToolsActivePort");
   let port;
   for (let i = 0; i < 200 && !port; i++) {
@@ -102,13 +141,14 @@ export async function launch(opts = {}) {
       /* schon zu */
     }
     if (proc.exitCode == null) proc.kill();
-    for (let i = 0; i < 10; i++)
+    // Windows gibt die Dateien erst frei, wenn auch die Nebenprozesse zu Ende sind
+    for (let i = 0; i < 40 && existsSync(dir); i++)
       try {
         rmSync(dir, { recursive: true, force: true });
-        break;
       } catch (x) {
         await sleep(200);
       }
+    if (!existsSync(dir)) open.delete(dir);
   };
   try {
     const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -307,9 +347,9 @@ export class Page {
       ...o,
     });
   }
+  /** Kurz antippen. Beides geht ohne Warten hinaus: Stockt die Seite, würde daraus sonst ein langer Druck, und der zeigt nur. */
   async tap(x, y) {
-    await this.touch("touchStart", [[x, y]]);
-    await this.touch("touchEnd", []);
+    await Promise.all([this.touch("touchStart", [[x, y]]), this.touch("touchEnd", [])]);
   }
   /** Taste drücken und loslassen; mod: "ctrl", "shift" oder "ctrl+shift". */
   async key(k, mod = "", o = {}) {
@@ -326,19 +366,21 @@ export class Page {
   /** Klickt ein DOM-Element (CSS-Selektor) an seiner sichtbaren Mitte an, wie ein echter Nutzer. */
   async clickOn(sel) {
     // Wie ein Mensch: erst klicken, wenn das Element nach einer Einblendung stillsteht (höchstens eine Sekunde warten).
-    // Zeichnet die Oberfläche es währenddessen neu, gilt das neue.
+    // Zeichnet die Oberfläche es währenddessen neu, gilt das neue. Einblendungen beginnen gern verzögert: Bis dahin steht das
+    // Element zwar still, gleitet aber los, sobald die Maus unten ist.
     const r = await this.eval(`(async () => {
       const find = () => document.querySelector(${JSON.stringify(sel)});
       let e = find();
       if (!e) return null;
       e.scrollIntoView({ block: "nearest" });
       const next = () => new Promise((ok) => (requestAnimationFrame(ok), setTimeout(ok, 50)));
+      const glides = (a) => a.playState == "running" && a.effect.target?.contains(e) && a.effect.getComputedTiming().endTime < 5000;
       let b = e.getBoundingClientRect();
       for (let i = 0, still = 0; i < 60 && still < 2; i++) {
         await next();
         if (!e.isConnected && !(e = find())) return null;
         const n = e.getBoundingClientRect();
-        still = Math.abs(n.x - b.x) + Math.abs(n.y - b.y) + Math.abs(n.width - b.width) < 0.5 ? still + 1 : 0;
+        still = Math.abs(n.x - b.x) + Math.abs(n.y - b.y) + Math.abs(n.width - b.width) < 0.5 && !document.getAnimations().some(glides) ? still + 1 : 0;
         b = n;
       }
       const x = b.x + b.width / 2, y = b.y + b.height / 2, t = document.elementFromPoint(x, y);

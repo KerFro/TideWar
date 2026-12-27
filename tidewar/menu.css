@@ -126,10 +126,11 @@ html.calm #menu * {
 .m-shade {
   position: absolute;
   inset: 0;
+  /* Schmal gehalten: Rechts davon steht das Motiv der Titelregie (cinema.js, spare) */
   background:
-    radial-gradient(82% 78% at 0 100%, rgba(10, 23, 34, 0.96) 0, rgba(10, 23, 34, 0.9) 48%, rgba(10, 23, 34, 0.56) 74%, transparent),
-    radial-gradient(64% 62% at 0 0, rgba(10, 23, 34, 0.9) 0, rgba(10, 23, 34, 0.76) 52%, transparent),
-    linear-gradient(0deg, rgba(10, 23, 34, 0.76), transparent 22%);
+    radial-gradient(60% 82% at 0 84%, rgba(10, 23, 34, 0.94) 0, rgba(10, 23, 34, 0.86) 42%, rgba(10, 23, 34, 0.46) 72%, transparent),
+    radial-gradient(56% 58% at 0 0, rgba(10, 23, 34, 0.82) 0, rgba(10, 23, 34, 0.62) 48%, transparent),
+    linear-gradient(0deg, rgba(10, 23, 34, 0.7), transparent 18%);
 }
 .m-edge {
   position: absolute;
@@ -930,6 +931,10 @@ html.calm #menu * {
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+a.m-link {
+  display: inline-flex; /* sonst gilt die Mindesthöhe für Finger nicht */
+  align-items: center;
 }
 /* Fotos: Porträts mit weißem Rand, wie in einer Akte */
 .m-photo {
@@ -3239,7 +3244,7 @@ html.calm #menu * {
 /* ---- Hochkant ---- */
 @media (max-aspect-ratio: 1/1) {
   .m-shade {
-    background: linear-gradient(0deg, rgba(10, 23, 34, 0.97) 0, rgba(10, 23, 34, 0.9) 42%, rgba(10, 23, 34, 0.2) 63%, rgba(10, 23, 34, 0.66) 78%, rgba(10, 23, 34, 0.74));
+    background: linear-gradient(0deg, rgba(10, 23, 34, 0.97) 0, rgba(10, 23, 34, 0.9) 40%, rgba(10, 23, 34, 0.08) 58%, rgba(10, 23, 34, 0.1) 70%, rgba(10, 23, 34, 0.52) 80%, rgba(10, 23, 34, 0.72));
   }
   .m-title {
     --edge: 1.5em;
@@ -3373,8 +3378,8 @@ html.calm #menu * {
   }
   .m-shade {
     background:
-      linear-gradient(270deg, rgba(10, 23, 34, 0.94) 0, rgba(10, 23, 34, 0.84) 40%, transparent 66%),
-      radial-gradient(70% 90% at 0 0, rgba(10, 23, 34, 0.9) 0, rgba(10, 23, 34, 0.7) 50%, transparent);
+      linear-gradient(270deg, rgba(10, 23, 34, 0.94) 0, rgba(10, 23, 34, 0.87) 32%, rgba(10, 23, 34, 0.64) 43%, rgba(10, 23, 34, 0.3) 54%, rgba(10, 23, 34, 0.09) 63%, transparent 72%),
+      radial-gradient(74% 104% at 0 0, rgba(10, 23, 34, 0.86) 0, rgba(10, 23, 34, 0.76) 40%, rgba(10, 23, 34, 0.46) 66%, rgba(10, 23, 34, 0.13) 87%, transparent);
   }
   .m-mast {
     left: calc(var(--sl) + var(--edge) + 1.4em);

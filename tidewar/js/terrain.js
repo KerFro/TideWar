@@ -14,8 +14,7 @@ const Terrain = (() => {
   const X = Math.sqrt(3),
     TIDE = 0.22, // Tidenhub ab Mittelwasser
     RES = 10, // Stützstellen je Längeneinheit
-    RIM = 0.42, // Rand des Blocks außerhalb der Felder
-    BASE = -1.9; // Unterkante des Blocks
+    RIM = 0.42; // Rand des Blocks außerhalb der Felder
   const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x),
     mix = (a, b, t) => a + (b - a) * t,
     ease = (a, b, x) => {
@@ -226,6 +225,7 @@ const Terrain = (() => {
       mat: new Uint8Array(n * 4), // Anteile des Landes: Wald · bebaut · Gebirge · Acker
       sea: new Uint8Array(n * 4), // Strand · Watt · Werksgelände · offene See
       rim: new Uint8Array(n * 4), // Abstand zum Ufer bei Ebbe, Mittel, Flut (1 = ein Hundertstel) · bei Ebbe vom Meer abgeschnitten
+      way: new Uint8Array(n * 4), // Weg zur Straßenmitte x, z (128 = 0, 200 = eine Einheit) · Rinnen im Fels, Priele im Watt · im Gebirge Höhe über dem Sockel (255 = 0,5), sonst sandiges Ufer
       free: new Uint8Array(n), // Platz für Einheiten: hier wächst nichts
       // je Feld, mit zwei Feldern Rand
       K: new Uint8Array(E),
@@ -386,10 +386,8 @@ const Terrain = (() => {
 
   /** Rechnet Höhen und Werkstoffe im Ausschnitt [a0, a1) × [b0, b1) der Stützstellen. */
   function form(R, a0, a1, b0, b1) {
-    const { W, H, nx, x0, z0, sx, sz, h, mat, sea, free, K, Y, gx, gz, fo, ur, wk, hi, fa, op, seed } = R,
+    const { W, H, nx, x0, z0, sx, sz, h, mat, sea, way, free, K, Y, gx, gz, fo, ur, wk, hi, fa, op, seed } = R,
       E = W + 4,
-      w = a1 - a0,
-      peak = new Float32Array(w * (b1 - b0)),
       nbr = [0, 1].map((o) => Hex.DIR[o].map(([c, r]) => r * E + c)),
       pull = Float32Array.from(K, (k) => PULL[k]),
       dunes = R.biome == "desert",
@@ -416,7 +414,9 @@ const Terrain = (() => {
         else if (dc >= db) rc = -ra - rb;
         const ux = x - X * (ra + rc / 2),
           uz = z - 1.5 * rc,
-          st = (1 - ease(0.54, 0.76, Math.abs(ux))) * ease(-0.27, -0.1, uz) * (1 - ease(0.68, 0.9, uz));
+          st = (1 - ease(0.54, 0.76, Math.abs(ux))) * ease(-0.27, -0.1, uz) * (1 - ease(0.68, 0.9, uz)),
+          // Die Ecken des Rechtecks ragen aus dem Feld. Fels verträgt die Stufe, die dort entsteht, Sand nicht
+          sb = st && st * (1 - ease(0.8, 1, Math.max(Math.abs(ux), Math.abs(ux) / 2 + Math.abs(uz) * 0.866) / 0.866));
         const oc = ra + (rc - (rc & 1)) / 2,
           own = rc >= -2 && rc < H + 2 && oc >= -2 && oc < W + 2 ? (rc + 2) * E + oc + 2 : -1;
         // Im Gebirge genügt eine runde Mulde, ringsum steht Fels
@@ -465,7 +465,7 @@ const Terrain = (() => {
             lz -= DZ[k];
           }
           // Im Standplatz überwiegt immer das eigene Feld
-          if (e == own && K[e] >= FLAT) g *= 1 + (K[e] == FLAT ? 0.5 : 1.6) * st;
+          if (e == own && K[e] >= FLAT) g *= 1 + (K[e] == FLAT ? 0.5 * sb : 1.6 * (K[e] == BEACH ? sb : st));
           const q2 = g * g,
             v = Y[e] + gx[e] * lx + gz[e] * lz;
           wO += g * op[e];
@@ -502,7 +502,8 @@ const Terrain = (() => {
           }
         }
         wO /= W0 + W1 + W2 + W3 + W4;
-        const soft = W2 ? ease(0.24, 0.88, (W2 * W2) / (W0 * W0 + W1 * W1 + W2 * W2)) : 0;
+        const soft = W2 ? ease(0.24, 0.88, (W2 * W2) / (W0 * W0 + W1 * W1 + W2 * W2)) : 0,
+          reach = W3 && W0 + W1 ? 0.283 * Math.log((W0 + W1) / W3) : 9; // Weg vom Rand des Strands ins Wasser hinaus
         W0 *= W0;
         W0 *= W0;
         W1 *= W1;
@@ -528,6 +529,13 @@ const Terrain = (() => {
             flat = Y2 / S2;
           y += sum * (mix(Math.max(low, -0.5), flat, soft) - mix(Math.max(low, -0.5), flat, wT / sum)) * 0.85;
         }
+        // Der Strand läuft unter Wasser flach weiter und fällt erst draußen ab, sonst bräche er genau an der Wasserlinie ab
+        if (reach < 0.7 && wD + wS > 0.0005 && wL < 0.5) {
+          const low = (wD * (S0 ? Y0 / S0 : 0) + wS * (S1 ? Y1 / S1 : 0)) / (wD + wS),
+            t = clamp((reach + 0.3) / mix(0.6, 1, clamp((-0.4 - low) / 0.7))),
+            d = mix(Y3 / S3, low, Math.pow(t, 1.8)) - y;
+          y += d * (1 - wT) * (d > 0 ? 1 - 2 * wL : Math.max(0, 1 - 6 * wL) * ease(-0.5, -0.25, reach));
+        }
         // Anteile innerhalb des Landes; sie gelten bis über die Uferkante hinaus
         const one = S4 ? 1 / S4 : 0;
         wF *= one;
@@ -536,14 +544,15 @@ const Terrain = (() => {
         wH *= one;
         wA *= one;
         // Kleinformen je Untergrund
+        let creek = 0;
         const lo = gn(x * 0.55 + o2, z * 0.55 + o1 + 5);
         if (wD > 0.01) y += wD * (0.16 * lo + 0.05 * n3);
         if (wS > 0.01) y += wS * (0.07 * lo + 0.03 * n3);
         if (wT > 0.01) {
-          // Priele: schmale Rinnen, die auch bei Ebbe Wasser führen
-          const v = Math.abs(gn(x * 0.7 + o1 + 60, z * 0.7 + o2) + 0.32 * n4),
-            pr = 1 - ease(0.015, 0.1, v);
-          y += wT * (0.024 * lo + 0.008 * n4 - 0.16 * pr * (1 - 0.75 * st));
+          // Priele: wenige breite, flache Rinnen in Schwüngen. Zum Strand hin laufen sie aus, sonst blieben dort Löcher stehen
+          const v = Math.abs(gn(x * 0.34 + o1 + 60, z * 0.34 + o2) + 0.2 * n2 + 0.04 * n4);
+          creek = (1 - ease(0.02, 0.17, v)) * ease(-0.12, 0.2, gn(x * 0.17 + o2 + 9, z * 0.17 + o1)) * ease(0.6, 0.97, wT) * (1 - 0.5 * st);
+          y += wT * (0.02 * lo + 0.004 * n4 - 0.075 * creek);
         }
         if (wB > 0.01) y += wB * 0.03 * n3 * (1 - st);
         if (wL > 0.01) {
@@ -567,9 +576,11 @@ const Terrain = (() => {
         sea[a4 + 1] = wT * 255;
         sea[a4 + 2] = wK * 255;
         sea[a4 + 3] = wO * 255;
+        way[a4 + 2] = 255 * creek;
+        way[a4 + 3] = wH ? 0 : (255 * (W2 + W3)) / (W2 + W3 + W4 + 1e-6);
       }
     }
-    mountains(R, peak, a0, a1, b0, b1);
+    mountains(R, a0, a1, b0, b1);
     ways(R, a0, a1, b0, b1);
     basins(R, a0, a1, b0, b1);
     skin(R, a0, a1, b0, b1);
@@ -577,144 +588,189 @@ const Terrain = (() => {
     ponds(R);
   }
 
-  /** Gebirge: je Feld ein Gipfel im Norden, verschieden hoch, versetzt und gedreht. Grate verbinden Nachbargipfel;
-   *  ein ruhiges Richtungsfeld ordnet sie zu Zügen, und um die Standplätze bleiben runde Mulden. */
-  function mountains(R, P, a0, a1, b0, b1) {
-    const { W, H, nx, x0, z0, sx, sz, h, free, K, Y, seed } = R,
+  /** Rinnen, die einen Hang hinablaufen (nach Clay John): −1 in der Rinne … 1 auf der Rippe. (dx, dz): Richtung quer zum Hang. */
+  function rill(x, z, dx, dz) {
+    const i = Math.floor(x),
+      j = Math.floor(z);
+    let s = 0,
+      t = 1e-6;
+    for (let b = -1; b < 2; b++)
+      for (let a = -1; a < 2; a++) {
+        const p = PERM[PERM[(i + a) & 255] + ((j + b) & 255)],
+          u = x - i - a - 0.5 - 0.25 * NX[p],
+          v = z - j - b - 0.5 - 0.25 * NZ[p],
+          g = 1 - (u * u + v * v) * 0.64;
+        if (g <= 0) continue;
+        s += g * g * Math.cos((u * dx + v * dz) * 6.2832);
+        t += g * g;
+      }
+    return s / t;
+  }
+  /** Gebirge je Landschaft. lift: Höhe der Gipfel · wide: Breite des Hangs je Höhe · bow: hohler (> 1) oder bauchiger Hang · pass: Anteil
+   *  offener Sättel · rill: Tiefe der Rinnen · bank: Dicke der Felsbänke, step: wie weit sie vortreten · mesa: Höhe der Tafelberge. */
+  const ALP = {
+    temperate: { lift: 1, wide: 0.8, bow: 1.18, pass: 0.3, rill: 0.34, bank: 0.17, step: 0.5, mesa: 9 },
+    tropic: { lift: 0.95, wide: 0.5, bow: 0.62, pass: 0.7, rill: 0.26, bank: 0.24, step: 0.3, mesa: 9 },
+    desert: { lift: 1.35, wide: 0.62, bow: 0.9, pass: 0.5, rill: 0.2, bank: 0.21, step: 0.85, mesa: 0.66 },
+    arctic: { lift: 1.08, wide: 0.66, bow: 1.4, pass: 0.3, rill: 0.36, bank: 0.24, step: 0.3, mesa: 9 },
+    volcanic: { lift: 1.02, wide: 0.86, bow: 1.5, pass: 0.45, rill: 0.34, bank: 0.2, step: 0.25, mesa: 9 },
+  };
+  const KAR = 0.27; // Mitte des Kars südlich der Feldmitte: Dort steht die Einheit
+  /** Gebirge: Um jeden Standplatz liegt ein Kar. Wo drei Kare aneinanderstoßen, steht ein Gipfel, dazwischen laufen Grate; nach Süden bleibt
+   *  das Kar offen, solange dort kein Berg folgt. So verbinden sich Nachbarfelder von selbst zu Ketten. Jede Stützstelle rechnet nur mit
+   *  den Feldern ringsum, deshalb gleicht ein nachgerechneter Ausschnitt dem Ganzen. */
+  function mountains(R, a0, a1, b0, b1) {
+    const { W, H, nx, x0, z0, sx, sz, h, way, free, K, seed } = R,
       E = W + 4,
       w = a1 - a0,
-      hill = (c, r) => c >= -2 && r >= -2 && c < W + 2 && r < H + 2 && K[(r + 2) * E + c + 2] == HILL,
-      cone = (s, e) => (s >= 1 ? 0 : Math.pow(1 - s, e)),
-      bend = new Float32Array(P.length * 2).fill(9); // Verbiegung je Rasterpunkt, nur wo gebraucht
-    let any = 0;
-    /** Hebt P im Umkreis [xa, xb] × [za, zb] auf f(x, z); die Orte sind vom Rauschen verbogen. */
-    const raise = (xa, xb, za, zb, f) => {
-      const ia = Math.max(a0, Math.floor((xa - x0) / sx)),
-        ib = Math.min(a1, Math.ceil((xb - x0) / sx)),
-        ja = Math.max(b0, Math.floor((za - z0) / sz)),
-        jb = Math.min(b1, Math.ceil((zb - z0) / sz));
-      for (let j = ja; j < jb; j++)
-        for (let i = ia; i < ib; i++) {
-          const k = (j - b0) * w + i - a0,
-            x = x0 + i * sx,
-            z = z0 + j * sz;
-          if (bend[k * 2] == 9) {
-            bend[k * 2] = gn(x * 1.5 + seed, z * 1.5 + 3) * 0.24 + gn(x * 3.7 + 2, z * 3.7 + seed) * 0.07;
-            bend[k * 2 + 1] = gn(x * 1.5 + 8, z * 1.5 + seed) * 0.2 + gn(x * 3.7 + seed, z * 3.7 + 11) * 0.07;
-          }
-          const y = f(x + bend[k * 2], z + bend[k * 2 + 1]);
-          if (y > P[k]) P[k] = y;
-          any = 1;
-        }
-    };
-    // Der größte unter seinen Nachbarn wird ein Hauptgipfel, die übrigen bleiben Vorberge
-    const top = (c, r) => {
-      const [cx, cz] = Hex.pos(c, r),
-        own = hash(c, r, 11);
-      let nb = 0,
-        chief = 1;
-      for (const [i, j] of Hex.DIR[r & 1])
-        if (hill(c + i, r + j)) {
-          nb++;
-          if (hash(c + i, r + j, 11) > own) chief = 0;
-        }
-      const A = nb == 0 ? 0.8 + 0.3 * own : chief ? 0.98 + 0.05 * nb * hash(c, r, 12) : 0.46 + 0.36 * own + 0.02 * nb;
-      let t = gn(cx * 0.085 + seed, cz * 0.085 + 17) * 3.6; // Streichrichtung des Zugs
-      t -= Math.round(t / Math.PI) * Math.PI;
-      return {
-        x: cx + (hash(c, r, 15) - 0.5) * 0.56,
-        z: cz - 0.45 - (nb ? 0.4 : 0.15) * hash(c, r, 16),
-        A: Math.min(A, (1.95 - Y[(r + 2) * E + c + 2]) / 1.12),
-        t,
-        chief,
-      };
-    };
-    for (let r = -1; r <= H; r++)
-      for (let c = -1; c <= W; c++) {
-        if (!hill(c, r)) continue;
-        const [cx, cz] = Hex.pos(c, r),
-          p = top(c, r),
-          a = clamp(p.t, -0.7, 0.7) + (hash(c, r, 17) - 0.5) * 0.5,
-          ca = Math.cos(a),
-          sa = Math.sin(a),
-          side = hash(c, r, 13) < 0.5 ? -1 : 1,
-          ra = 0.6 + 0.24 * hash(c, r, 18),
-          rb = 0.42 + 0.12 * hash(c, r, 19),
-          far = 0.4 + 0.2 * hash(c, r, 20),
-          low = 0.45 + 0.3 * hash(c, r, 21);
-        raise(p.x - 1.3, p.x + 1.3, p.z - 1.1, p.z + 1.1, (x, z) => {
-          const u = (x - p.x) * ca + (z - p.z) * sa,
-            v = (z - p.z) * ca - (x - p.x) * sa;
-          return (
-            p.A *
-            Math.max(
-              cone(Math.sqrt((u / ra) ** 2 + (v / rb) ** 2), p.chief ? 1.25 : 1.05),
-              low * cone(Math.sqrt(((u - side * far) / 0.44) ** 2 + ((v - 0.06) / 0.37) ** 2), 1.1),
-              0.42 * cone(Math.sqrt(((u + side * 0.52) / 0.36) ** 2 + ((v - 0.12) / 0.34) ** 2), 1.1),
-            )
-          );
-        });
-        // Grate nach Osten, Südosten und Südwesten; die beiden schrägen laufen an der Feldkante entlang.
-        // Schräge sind häufiger, sonst entstehen Zeilen, aber selten beide zugleich, sonst entstehen Waben
-        const fits = [0, 1, 2].map((d) => Math.abs(Math.cos((d * Math.PI) / 3 - p.t))),
-          want = fits.map((v, d) => v - (d ? 0.28 : 0.64) - 0.44 * hash(c, r, 22 + d));
-        if (want[1] > 0 && want[2] > 0 && hash(c, r, 33) > 0.18) want[want[1] > want[2] ? 2 : 1] = -1;
-        for (let d = 0; d < 3; d++) {
-          const [i, j] = Hex.DIR[r & 1][d];
-          if (want[d] < 0 || !hill(c + i, r + j)) continue;
-          const fit = fits[d],
-            luck = hash(c, r, 22 + d),
-            q = top(c + i, r + j),
-            g = d == 1 ? 1 : -1,
-            m = d ? [cx + g * (1.04 + 0.2 * luck), cz - 0.2 + 0.2 * hash(c, r, 26 + d)] : [(p.x + q.x) / 2, (p.z + q.z) / 2 - 0.05 - 0.3 * luck],
-            wide = 0.31 + 0.1 * hash(c, r, 30 + d),
-            L = [];
-          for (let n = 0; n <= 7; n++) {
-            const u = n / 7,
-              e = 1 - u;
-            L.push([
-              e * e * p.x + 2 * u * e * m[0] + u * u * q.x,
-              e * e * p.z + 2 * u * e * m[1] + u * u * q.z,
-              mix(p.A, q.A, u) * (0.84 - 0.4 * Math.sin(Math.PI * u)) * (0.7 + 0.3 * fit),
-            ]);
-          }
-          const lx = L.map((l) => l[0]),
-            lz = L.map((l) => l[1]);
-          raise(Math.min(...lx) - 0.65, Math.max(...lx) + 0.65, Math.min(...lz) - 0.65, Math.max(...lz) + 0.65, (x, z) => {
-            let y = 0;
-            for (let n = 0; n < 7; n++) {
-              const A = L[n],
-                B = L[n + 1],
-                vx = B[0] - A[0],
-                vz = B[1] - A[1],
-                u = clamp(((x - A[0]) * vx + (z - A[1]) * vz) / (vx * vx + vz * vz + 1e-9)),
-                s = Math.hypot(x - A[0] - u * vx, z - A[1] - u * vz) / wide;
-              if (s < 1) y = Math.max(y, mix(A[2], B[2], u) * cone(s, 1.1));
-            }
-            return y;
-          });
-        }
+      n = w * (b1 - b0),
+      hill = (c, r) => (c >= -2 && r >= -2 && c < W + 2 && r < H + 2 && K[(r + 2) * E + c + 2] == HILL ? 1 : 0),
+      by = (c, r) => Hex.DIR[r & 1].map(([i, j]) => [c + i, r + j]),
+      M = [];
+    for (let r = -2; r < H + 2; r++)
+      for (let c = -2; c < W + 2; c++) {
+        const [x, z] = Hex.pos(c, r);
+        if (x < x0 + a0 * sx - 2.6 || x > x0 + a1 * sx + 2.6 || z < z0 + b0 * sz - 2.8 || z > z0 + b1 * sz + 2.8) continue;
+        if (hill(c, r) || by(c, r).some(([i, j]) => hill(i, j))) M.push([c, r, x, z]);
       }
-    if (!any) return;
-    // Schroffen: Rauschen mit scharfen Kämmen; am Standplatz endet der Fels
+    if (!M.length) return;
+    const L = ALP[R.biome] || ALP.temperate,
+      far = (x, z) => L.lift * (0.95 + 0.3 * gn(x * 0.19 + seed, z * 0.19 + 5)),
+      D = new Float32Array(n).fill(9), // Abstand zum nächsten Standplatz oder zum Rand des Gebirges
+      A = new Float32Array(n), // Höhe über dem Sockel
+      T = new Float32Array(n), // Höhe des Grats, zu dem der Hang gehört
+      G = new Float32Array(n * 2), // Richtung vom Grat weg: bergab
+      B = new Float32Array(n * 2).fill(9); // verbogener Ort
+    /** Ruft f(k, x, z) mit den verbogenen Orten aller Stützstellen im Rechteck. */
+    const near = (xa, xb, za, zb, f) => {
+      const ia = Math.max(a0, Math.ceil((xa - x0) / sx)),
+        ib = Math.min(a1 - 1, Math.floor((xb - x0) / sx)),
+        ja = Math.max(b0, Math.ceil((za - z0) / sz)),
+        jb = Math.min(b1 - 1, Math.floor((zb - z0) / sz));
+      for (let j = ja; j <= jb; j++)
+        for (let i = ia, k = (j - b0) * w + ia - a0; i <= ib; i++, k++) {
+          if (B[k * 2] == 9) {
+            const u = x0 + i * sx,
+              v = z0 + j * sz;
+            B[k * 2] = u + gn(u * 1.15 + seed, v * 1.15 + 3) * 0.24 + gn(u * 2.9 + 2, v * 2.9 + seed) * 0.11;
+            B[k * 2 + 1] = v + gn(u * 1.15 + 8, v * 1.15 + seed) * 0.24 + gn(u * 2.9 + seed, v * 2.9 + 11) * 0.11;
+          }
+          f(k, B[k * 2], B[k * 2 + 1]);
+        }
+    };
+    /** Grat von [x, z, Höhe] zu [x, z, Höhe], dazwischen auf s eingesattelt. */
+    const crest = ([ax, az, ah], [bx, bz, bh], s) => {
+      const ex = bx - ax,
+        ez = bz - az,
+        l = ex * ex + ez * ez,
+        m = 0.24 + L.wide * Math.max(ah, bh) + 0.3;
+      near(Math.min(ax, bx) - m, Math.max(ax, bx) + m, Math.min(az, bz) - m, Math.max(az, bz) + m, (k, x, z) => {
+        const u = clamp(((x - ax) * ex + (z - az) * ez) / l),
+          t = Math.abs(1 - 2 * u),
+          y = s + ((u < 0.5 ? ah : bh) - s) * t * Math.sqrt(t),
+          dx = x - ax - u * ex,
+          dz = z - az - u * ez,
+          d = Math.sqrt(dx * dx + dz * dz),
+          q = d / (0.24 + L.wide * y);
+        if (q >= 1) return;
+        const v = y * Math.pow(1 - q, L.bow);
+        if (v > A[k]) (A[k] = v), (T[k] = y), (G[k * 2] = dx / (d + 1e-6)), (G[k * 2 + 1] = dz / (d + 1e-6));
+      });
+    };
+    // Gipfel an der Nordspitze jedes Bergfelds: Der größte unter seinen Nachbarn wird Hauptgipfel, die übrigen bleiben Vorberge
+    const north = (c, r) => {
+      const [x, z] = Hex.pos(c, r),
+        q = by(c, r),
+        luck = (k) => hash(c, r, k),
+        chief = q.every(([i, j]) => !hill(i, j) || hash(i, j, 11) <= luck(11)),
+        own = hill(c, r),
+        up = own ? (chief ? 1.12 + 0.2 * luck(12) : 0.78 + 0.32 * luck(12)) : hill(...q[4]) && hill(...q[5]) ? 0.08 + 0.2 * luck(12) : 0;
+      return [x + (luck(15) - 0.5) * 0.34, z - 0.7 + 0.12 * luck(16), up * far(x, z)];
+    };
+    /** Höhe, wo das Feld, sein östlicher und sein nordöstlicher Nachbar zusammenstoßen. */
+    const east = (c, r) => {
+      const [x, z] = Hex.pos(c, r),
+        q = by(c, r),
+        own = hill(c, r),
+        ne = hill(...q[5]),
+        e = hill(...q[0]),
+        up = own + e == 0 ? 0.06 : [0, 0.32, 0.54, 0.64][own + e + ne] * (0.5 + hash(c, r, 13));
+      return [x + 0.866 + (hash(c, r, 17) - 0.5) * 0.16, z - 0.23 - (ne ? 0 : 0.12), up * far(x, z)];
+    };
+    for (const [c, r, x, z] of M) {
+      const own = hill(c, r),
+        q = by(c, r),
+        luck = (k) => hash(c, r, k);
+      if (own)
+        near(x - 1.5, x + 1.5, z - 1.4, z + 1.9, (k, u, v) => {
+          const d = Math.hypot(u - x, v - z - KAR) - 0.45;
+          if (d < D[k]) D[k] = d;
+        });
+      else {
+        const lap = K[(r + 2) * E + c + 2] <= FLAT ? 0.04 : 0.24; // so weit reicht der Fuß ins Nachbarfeld
+        near(x - 1.9, x + 1.9, z - 1.9, z + 1.9, (k, u, v) => {
+          const a = Math.abs(u - x),
+            d = Math.max(a, a * 0.5 + Math.abs(v - z) * 0.866) - 0.866 + lap;
+          if (d < D[k]) D[k] = d;
+        });
+        continue;
+      }
+      const N = north(c, r),
+        NE = east(c, r),
+        NW = east(...q[3]),
+        s = (a, b, k, both) => Math.min(a[2], b[2]) * (both && luck(k) < L.pass ? 0.15 + 0.3 * luck(k + 3) : 0.62 + 0.36 * luck(k + 3)),
+        // Ein Nebengipfel auf einer Schulter macht aus dem Horn einen Bergstock
+        right = luck(18) < 0.5,
+        P = [x + (right ? 1 : -1) * (0.4 + 0.14 * luck(19)), z - 0.5 - 0.12 * luck(26), N[2] * (0.56 + 0.26 * luck(27))];
+      crest(N, P, P[2] * 0.86);
+      crest(P, right ? NE : NW, s(P, right ? NE : NW, 20, hill(...q[right ? 5 : 4])));
+      crest(N, right ? NW : NE, s(N, right ? NW : NE, 21, hill(...q[right ? 4 : 5])));
+      if (hill(...q[0])) {
+        const S = north(...q[1]);
+        crest(NE, S, s(NE, S, 22, 1));
+      }
+    }
     for (let j = b0; j < b1; j++)
       for (let i = a0; i < a1; i++) {
-        const m = P[(j - b0) * w + i - a0];
-        if (!m) continue;
+        const k = (j - b0) * w + i - a0,
+          at = j * nx + i;
+        if (A[k] <= 0 || D[k] <= 0) continue;
         const x = x0 + i * sx,
           z = z0 + j * sz,
-          r1 = 1 - 2.6 * Math.abs(gn(x * 2.6 + 5, z * 2.6 + seed)),
-          r2 = 1 - 2.6 * Math.abs(gn(x * 6.1 + seed, z * 6.1));
-        h[j * nx + i] += (m * (0.84 + 0.3 * r1) + 0.07 * r2 * Math.min(1, m * 4)) * (1 - free[j * nx + i] / 255);
+          top = T[k],
+          gx = -G[k * 2 + 1],
+          gz = G[k * 2];
+        // Zum Standplatz hin endet der Hang als Wand
+        let y = Math.min(A[k], 2.4 * D[k] * ease(0, 0.2, D[k]));
+        if (y > L.mesa * top) y = L.mesa * top + (y - L.mesa * top) * 0.12;
+        const s = y / (top + 1e-6),
+          cut = ease(0.02, 0.35, s) * (1 - 0.75 * ease(0.7, 1, s)),
+          r1 = rill(x * 2.3 + seed, z * 2.3, gx, gz),
+          r2 = rill(x * 4.9, z * 4.9 + seed, gx, gz),
+          m = 1 - free[at] / 255;
+        // Rinnen und Rippen quer dazu; der Kamm bleibt stehen, bekommt aber Scharten
+        y -= L.rill * cut * top * (0.5 - 0.5 * r1 + (0.2 - 0.2 * r2));
+        y *= 1 + 0.35 * gn(x * 2.7 + 1, z * 2.7 + seed) * s;
+        y = Math.max(0, y);
+        // Bänke: harte Schichten treten als Stufen heraus
+        const q = (y + 0.1 * x - 0.05 * z + 0.05 * gn(x * 0.8 + 3, z * 0.8 + seed)) / L.bank,
+          f = q - Math.floor(q);
+        y += L.step * L.bank * (ease(0.25, 0.75, f) - f) * ease(0.05, 0.25, y);
+        y += 0.05 * (0.6 - 3 * Math.abs(gn(x * 5.3 + 5, z * 5.3 + seed))) * ease(0.04, 0.3, y);
+        y = Math.min(Math.max(0, y), 1.94 - h[at]) * m;
+        h[at] += y;
+        way[at * 4 + 2] = 255 * cut * (0.5 - 0.5 * r1) * m;
+        way[at * 4 + 3] = Math.min(255, 510 * y);
       }
   }
 
   /** Trägt den Abstand zur Straßenmitte ein und ebnet den Untergrund: Einschnitte, Dämme, Rampen. */
   function ways(R, a0, a1, b0, b1) {
-    const { nx, x0, z0, sx, sz, h, skin, ways } = R,
+    const { nx, x0, z0, sx, sz, h, skin, way, ways } = R,
       w = a1 - a0,
       D = new Float32Array(w * (b1 - b0)).fill(0.6),
       Q = new Float32Array(w * (b1 - b0)),
+      N = new Float32Array(w * (b1 - b0) * 2),
       far = 0.58;
     for (const { p } of ways) {
       const [A, B, C] = p;
@@ -744,6 +800,8 @@ const Terrain = (() => {
             if (d < D[k]) {
               D[k] = d;
               Q[k] = py + (qy - py) * u;
+              N[k * 2] = u * ex - x;
+              N[k * 2 + 1] = u * ez - z;
             }
           }
         px = qx;
@@ -757,6 +815,9 @@ const Terrain = (() => {
           d = D[k],
           at = j * nx + i;
         skin[at * 4 + 3] = d;
+        // Der bloße Abstand hätte in der Mitte der Straße einen Knick, den das Raster verschluckt; der Weg dorthin läuft glatt durch null
+        way[at * 4] = 128 + 200 * N[k * 2];
+        way[at * 4 + 1] = 128 + 200 * N[k * 2 + 1];
         if (d < 0.42) h[at] = mix(h[at], Q[k], 1 - ease(0.15, 0.42, d));
       }
   }
@@ -944,6 +1005,60 @@ const Terrain = (() => {
     return (h[k] * (1 - a) + h[k + 1] * a) * (1 - b) + (h[k + R.nx] * (1 - a) + h[k + R.nx + 1] * a) * b;
   }
 
+  // ---------- Äcker ----------
+  const LOT = 2.2, // Weite einer Flur; sie zerfällt in acht Schläge
+    CROPS = [[0.28, "wheat"], [0.42, "rape"], [0.56, "cabbage"], [0.74, "plough"], [0.88, "seed"], [1, "clover"]];
+  /** Schlag am Ort, Zwilling von plot() in ground.js: { crop, d: Abstand zum Rand der Frucht, y: Lage quer zu den Furchen, ax, az:
+   *  Richtung quer zu den Furchen, r: Zufall des Schlags }; null, wo kein Acker ist. */
+  function plot(R, x, z) {
+    const wx = (z) => 0.09 * Math.sin(z * 0.83 + 1.3),
+      wz = (x) => 0.09 * Math.sin(x * 0.71 + 4.1),
+      share = (x, z) => {
+        const u = clamp((x - R.x0) / R.sx, 0, R.nx - 1.001),
+          v = clamp((z - R.z0) / R.sz, 0, R.ny - 1.001),
+          i = u | 0,
+          j = v | 0,
+          m = (a, b) => R.mat[((j + b) * R.nx + i + a) * 4 + 3];
+        return mix(mix(m(0, 0), m(1, 0), u - i), mix(m(0, 1), m(1, 1), u - i), v - j) / 255;
+      },
+      own = share(x, z);
+    if (own < 0.16) return null;
+    const px = x + wx(z),
+      pz = z + wz(x),
+      qx = (px * 0.94 + pz * 0.34) / LOT,
+      qz = (pz * 0.94 - px * 0.34) / LOT,
+      c = Math.floor(qx),
+      r = Math.floor(qz),
+      f = [qx - c, qz - r],
+      lo = [0, 0],
+      hi = [1, 1],
+      k = 0.7 + 0.6 * hash(c, r, 190);
+    let b = 0;
+    for (let l = 0; l < 3; l++) {
+      const a = (hi[0] - lo[0]) * k > hi[1] - lo[1] ? 0 : 1,
+        t = lo[a] + (hi[a] - lo[a]) * (0.36 + 0.28 * hash(c, r, 200 + l * 8 + b));
+      if (f[a] < t) hi[a] = t;
+      else (lo[a] = t), (b |= 1 << l);
+    }
+    const mx = (c + (lo[0] + hi[0]) / 2) * LOT,
+      mz = (r + (lo[1] + hi[1]) / 2) * LOT,
+      cx = mx * 0.94 - mz * 0.34,
+      cz = mx * 0.34 + mz * 0.94;
+    if (share(cx - wx(cz), cz - wz(cx)) < 0.5) return null;
+    const long = hi[0] - lo[0] > hi[1] - lo[1],
+      e = Math.min(f[0] - lo[0], hi[0] - f[0], f[1] - lo[1], hi[1] - f[1]) * LOT,
+      rd = R.skin[(clamp(Math.round((z - R.z0) / R.sz), 0, R.ny - 1) * R.nx + clamp(Math.round((x - R.x0) / R.sx), 0, R.nx - 1)) * 4 + 3],
+      luck = hash(c, r, 240 + b);
+    return {
+      crop: CROPS.find((q) => luck < q[0])[1],
+      d: Math.min(e, (own - 0.16) * 0.5, rd - 0.153),
+      y: (long ? f[1] - lo[1] : f[0] - lo[0]) * LOT,
+      ax: long ? -0.34 : 0.94,
+      az: long ? 0.94 : 0.34,
+      r: luck,
+    };
+  }
+
   // ---------- Landschaften ----------
   // Farben als sRGB; die Belichtung hellt kräftig auf, deshalb liegen sie dunkler, als man sie später sieht.
   const LOOK = {
@@ -952,11 +1067,11 @@ const Terrain = (() => {
       floor: "#2f3a20",
       rock: ["#857c6e", "#4a453e"],
       sand: "#ae9a6e",
-      mud: "#75695a",
+      mud: "#9c8d72",
       bed: ["#a08f63", "#39483f"], // Meeresgrund flach, tief
       road: "#85714f",
       town: "#837b6d",
-      crop: ["#94804a", "#526a34", "#5a4634"],
+      crop: ["#a08748", "#a5932c", "#4c6a4a", "#5a4634", "#56743a"], // Weizen, Raps, Kohl, gepflügt, Saat
       cap: "#e9eef4",
       water: ["#2f7f7c", "#0d3547"],
       alga: "#4a5a2c",
@@ -964,18 +1079,18 @@ const Terrain = (() => {
       leaf: [0.74, 0.84, 0.62, 0.8], // Laub: Farbton, Sättigung
       soak: [3.4, 1.15, 1.0],
       cut: ["#3a2a1c", "#7c5836", "#a08258", "#6d665c"],
-      form: [1.12, 0, 0, 0], // Schneegrenze, Grundschnee, Lava, Dünen
+      form: [1.26, 0, 0, 0], // Schneegrenze, Grundschnee, Lava, Dünen
     },
     tropic: {
       grass: ["#356226", "#578032", "#8d9548"],
       floor: "#24361a",
       rock: ["#7f7864", "#454636"],
       sand: "#d8c594",
-      mud: "#85745a",
+      mud: "#b3a17f",
       bed: ["#cdb98a", "#2f5a5a"],
       road: "#9a7a50",
       town: "#a3967c",
-      crop: ["#8c9a3c", "#3f7a34", "#75502f"],
+      crop: ["#8c9a3c", "#5f8f34", "#3f7a44", "#75452a", "#4a8034"],
       cap: "#7f9a58",
       water: ["#1fa79c", "#07445c"],
       alga: "#4c6a30",
@@ -990,11 +1105,11 @@ const Terrain = (() => {
       floor: "#6e6238",
       rock: ["#ad7c50", "#6a4630"],
       sand: "#d2b27a",
-      mud: "#86704f",
+      mud: "#ab8d62",
       bed: ["#bfa06a", "#3a564f"],
       road: "#8c7352",
       town: "#b09a74",
-      crop: ["#8f8a3e", "#55702f", "#7a5a38"],
+      crop: ["#a08c46", "#7f8436", "#55702f", "#7a5a38", "#667a34"],
       cap: "#c9a06a",
       water: ["#2c8f86", "#0b3f52"],
       alga: "#5a6034",
@@ -1009,11 +1124,11 @@ const Terrain = (() => {
       floor: "#6f7f80",
       rock: ["#777c82", "#3c4148"],
       sand: "#8d8c85",
-      mud: "#62645f",
+      mud: "#7d7c73",
       bed: ["#77807a", "#22343d"],
       road: "#6f6a62",
       town: "#8b8d8d",
-      crop: ["#a9a994", "#9aa39a", "#8a8478"],
+      crop: ["#a9a994", "#a39f80", "#9aa39a", "#8a8478", "#99a08c"],
       cap: "#eaf1f8",
       water: ["#2a6474", "#08222f"],
       alga: "#48523c",
@@ -1028,11 +1143,11 @@ const Terrain = (() => {
       floor: "#2c2a22",
       rock: ["#504a48", "#262324"],
       sand: "#3a3634",
-      mud: "#3c3832",
+      mud: "#4c463e",
       bed: ["#4a463e", "#1c2a2c"],
       road: "#6a5e54",
       town: "#5f5852",
-      crop: ["#6f6a34", "#4c5a2c", "#3a2c24"],
+      crop: ["#7a6f38", "#6f6a30", "#4c5a2c", "#3a2c24", "#4f5e2e"],
       cap: "#8a8078",
       water: ["#2a6a62", "#08282f"],
       alga: "#3a4a24",
@@ -1045,777 +1160,6 @@ const Terrain = (() => {
   };
   const lin = (h) => [1, 3, 5].map((i) => Math.pow(parseInt(h.slice(i, i + 2), 16) / 255, 2.2));
 
-  // ---------- Shader ----------
-  // Gemeinsam: Gitterpunkt aus Kachel und Eckennummer. Höhe kommt aus der Textur, das Netz selbst ist leer.
-  const GRID = `
-    layout(location = 0) in vec4 iK;  // Kachel: Spalte, Zeile, Schrittweite, Schrittweiten der Nachbarn (je 2 Bit)
-    uniform vec4 uG;                  // Ort = xy + Gitterpunkt * zw
-    uniform vec4 uB;                  // Block in Gitterpunkten: Spalte, Zeile von … bis
-    vec2 cell() {
-      ivec2 v = ivec2(gl_VertexID % 17, gl_VertexID / 17);
-      int e = int(iK.w);
-      // An gröberen Nachbarn rasten die Ecken ein, sonst entstehen Risse
-      if (v.x == 0) { int s = 1 << (e & 3); v.y = v.y / s * s; }
-      if (v.x == 16) { int s = 1 << ((e >> 2) & 3); v.y = v.y / s * s; }
-      if (v.y == 0) { int s = 1 << ((e >> 4) & 3); v.x = v.x / s * s; }
-      if (v.y == 16) { int s = 1 << ((e >> 6) & 3); v.x = v.x / s * s; }
-      // Kacheln im Block enden an seinem Rand, die der Küste davor beginnen dort
-      vec2 c = iK.xy + vec2(v);
-      return vec2(iK.x < uB.z ? min(c.x, uB.z) : c.x, iK.y < uB.w ? min(c.y, uB.w) : c.y);
-    }
-    float high(vec2 c) { return texelFetch(tHeight, ivec2(c), 0).r; }
-  `;
-  const COAST = `
-    uniform sampler2D tSkin; // Steigung x, z · Verschattung · Abstand zur Straßenmitte
-    uniform vec4 uO; // offene See: Anteil, Umkreis um den Block, Dunkel des Zimmers
-    /** Küste vor dem Block, solange die See offen ist: Höhe des Landes im Abstand d vom Punkt e am Rand, wo es h hoch ist.
-        Es reicht ungleich weit hinaus und fällt dann schroff ab, Strand und Watt laufen flach aus. Mit der See wächst sie heraus. */
-    float coast(vec2 e, vec2 d, float h) {
-      d *= max(1., 1.6 / max(uO.y, .01));
-      vec2 p = e + d;
-      float l = length(d), a = textureLod(tNoise, p * .071 + .13, 0.).r, b = textureLod(tNoise, p * .23, 0.).r;
-      float k = smoothstep(.17, .31, h), w = .35 + 1.10 * smoothstep(.30, .70, a * .6 + b * .4);
-      float y = h + (b - .5) * .30 * k * smoothstep(0., .5, l) - (h + 1.2) * mix(smoothstep(0., 2.4, l), smoothstep(.22, 1.2, l / w), k);
-      // Wo am Rand gerade ein Hang ins Wasser läuft, wüchse sonst eine schmale Landzunge hinaus
-      return y - clamp(h + .15, 0., .35) * (1. - k) * smoothstep(0., .2, l) * smoothstep(.6, 1.1, length(textureLod(tSkin, mapUV(e), 0.).xy));
-    }
-  `;
-  const SWELL = `
-    /** Dünung: Höhe der Wasserfläche über dem Pegel; flacht zum Ufer hin ab. */
-    float swell(vec2 p, float d) {
-      float s = length(wind.xy), a = .005 + .020 * s * s, t = eye.w;
-      vec2 w = normalize(wind.xy + vec2(1e-4, 0.));
-      float y = sin(dot(p, w) * 1.9 - t * 1.5) + .7 * sin(dot(p, vec2(w.x * .5 - w.y, w.y * .5 + w.x)) * 2.7 - t * 1.9 + 1.3)
-        + .5 * sin(dot(p, vec2(w.x * .8 + w.y * .6, w.y * .8 - w.x * .6)) * 3.9 - t * 2.4 + 4.1);
-      return y * a * smoothstep(.05, .8, d);
-    }
-  `;
-  const COMMON = `
-    precision highp int;
-    precision highp sampler2DArray;
-    uniform sampler2DArray tKind;  // 0: Wald, bebaut, Gebirge, Acker · 1: Strand, Watt, Werksgelände, offene See · 2: Uferabstände, stiller Tümpel
-    uniform sampler2DArray tGrain; // Kleinrelief: Steigung x, y · Höhe · Körnung; Bild 1: Gestein mit Klüften
-    uniform vec3 uC[20];
-    uniform vec4 uF;     // Landschaft: Schneegrenze, Grundschnee, Lava, Dünen
-    uniform vec4 uS;     // Wasserstand: nasse Marke, Rest der Pfützen, Andrang 0..1, Richtung -1 | 1
-    uniform vec4 uX;     // Block: x0, z0, x1, z1
-    uniform vec3 uK;     // Dämpfung im Wasser je Längeneinheit
-    #define KIND(uv, l) texture(tKind, vec3(uv, l))
-    #define GRASS uC[0]
-    #define PALE uC[1]
-    #define DRY uC[2]
-    #define FLOOR uC[3]
-    #define ROCK uC[4]
-    #define DARK uC[5]
-    #define SAND uC[6]
-    #define MUD uC[7]
-    #define BED uC[8]
-    #define SILT uC[9]
-    #define ROAD uC[10]
-    #define TOWN uC[11]
-    #define CROP 12
-    #define CAP uC[15]
-    #define SEAS uC[16]
-    #define SEAD uC[17]
-    #define ALGA uC[18]
-    #define LAWN uC[19]
-    vec2 rot(vec2 p) { return vec2(p.x * .8 - p.y * .6, p.x * .6 + p.y * .8); }
-    /** Weg des Lichts durch den Wasserblock vom Punkt p zum Auge: bis zur Oberfläche oder zur Schnittkante. */
-    float path(vec3 p, vec3 v, float lv) {
-      vec3 t = (mix(vec3(uX.x, -9., uX.y), vec3(uX.z, lv, uX.w), step(0., v)) - p) / (v + vec3(1e-5));
-      return max(0., min(t.y, min(t.x > 0. ? t.x : 99., t.z > 0. ? t.z : 99.)));
-    }
-    /** Wie bumped, aber für h = f(v) mit glattem v und bekannter Steigung k = f'(v): ohne Bildpunktstufen. */
-    vec3 bent(vec3 p, vec3 n, float v, float k) {
-      vec3 a = dFdx(p), b = dFdy(p), r1 = cross(b, n), r2 = cross(n, a);
-      float det = dot(a, r1);
-      vec3 g = sign(det) * (dFdx(v) * r1 + dFdy(v) * r2) * k;
-      float l = length(g), m = abs(det) * 1.2;
-      return normalize(abs(det) * n - g * min(1., m / max(l, 1e-9)));
-    }
-    /** Normale n am Ort p, verbogen durch die Kleinhöhe h (in Welteinheiten). */
-    vec3 bumped(vec3 p, vec3 n, float h) {
-      vec3 a = dFdx(p), b = dFdy(p), r1 = cross(b, n), r2 = cross(n, a);
-      float det = dot(a, r1), hx = dFdx(h), hy = dFdy(h);
-      vec3 g = sign(det) * (hx * r1 + hy * r2);
-      float l = length(g), m = abs(det) * 1.6;
-      return normalize(abs(det) * n - g * min(1., m / max(l, 1e-9)));
-    }
-  `;
-  const GROUND_VS = `${GRID}${COAST}
-    out vec3 vP; out vec3 vS; // vS: Küste vor dem Block: Steigung x, z und Abstand zu seinem Rand
-    float fall(vec2 c) {
-      vec2 i = clamp(c, uB.xy, uB.zw);
-      return coast(uG.xy + i * uG.zw, (c - i) * uG.zw / max(1., 1.6 / max(uO.y, .01)), high(i));
-    }
-    void main() {
-      vec2 c = cell(), i = clamp(c, uB.xy, uB.zw), d = (c - i) * uG.zw / max(1., 1.6 / max(uO.y, .01));
-      vP = vec3(uG.xy + i * uG.zw + d, high(i)).xzy;
-      vS = vec3(0.);
-      if (c != i) {
-        vP.y = fall(c);
-        vS = vec3(vec2(fall(c + vec2(1., 0.)) - fall(c - vec2(1., 0.)), fall(c + vec2(0., 1.)) - fall(c - vec2(0., 1.))) / (2. * uG.zw), length((c - i) * uG.zw));
-      }
-      gl_Position = VP * vec4(vP, 1.);
-    }`;
-  const GROUND_FS = `${COMMON}
-    uniform sampler2D tSkin;
-    in vec3 vP; in vec3 vS; out vec4 o;
-    #define GR(q) texture(tGrain, vec3(q, 0.))
-    #define CR(q) texture(tGrain, vec3(q, 1.))
-    vec2 slope(vec4 g) { return (g.rg - .5) * 2.; }
-    /** Fels von allen Seiten aufgetragen: Schichten, Klüfte, grobe Blöcke. b: Verbiegung der Normale. */
-    vec3 rock(vec3 p, vec3 n, vec3 dx, vec3 dy, out vec3 b) {
-      vec3 w = pow(abs(n), vec3(5.)); w /= w.x + w.y + w.z;
-      #define SIDES(k) vec4 a = textureGrad(tGrain, vec3(p.zy * k, 1.), dx.zy * k, dy.zy * k), c = textureGrad(tGrain, vec3(p.xy * k + .37, 1.), dx.xy * k, dy.xy * k), e = textureGrad(tGrain, vec3(p.xz * k, 1.), dx.xz * k, dy.xz * k)
-      vec4 m, l;
-      { SIDES(.42); m = a * w.x + c * w.z + e * w.y; vec2 f = slope(a) * w.x, g = slope(c) * w.z, h = slope(e) * w.y; b = vec3(g.x + h.x, f.y + g.y, f.x + h.y) * 1.5; }
-      { SIDES(1.5); l = a * w.x + c * w.z + e * w.y; vec2 f = slope(a) * w.x, g = slope(c) * w.z, h = slope(e) * w.y; b += vec3(g.x + h.x, f.y + g.y, f.x + h.y) * .8; }
-      float s = texture(tNoise, vec2(p.y * 1.3 + m.b * .13, .31), 1.6).r, t = smoothstep(.36, .60, s);
-      vec3 c = mix(DARK, ROCK, clamp(m.b * .75 + t * .35 + l.b * .5 - .42, 0., 1.));
-      return c * (.55 + .30 * m.a + .22 * l.a);
-    }
-    void main() {
-      float lv = skyC.w, d = lv - vP.y;
-      vec3 v = normalize(eye.xyz - vP), dx = dFdx(vP), dy = dFdy(vP);
-      vec2 p = vP.xz, uv = mapUV(p);
-      // Unter Wasser zittert das Bild des Grundes mit den Wellen
-      if (d > 0.) p += (texture(tWave, p * .31 + eye.w * vec2(.021, .017)).rg - .5) * min(d, .5) * .16;
-      vec4 sk = texture(tSkin, uv), m = KIND(uv, 0.), s = KIND(uv, 1.);
-      sk.xy = mix(sk.xy, vS.xy, smoothstep(0., .12, vS.z));
-      sk.w += vS.z * 4.; // Straßen enden am Rand
-      float h = vP.y, st = length(sk.xy), rd = sk.w, px = length(abs(dx.xz) + abs(dy.xz));
-      vec4 a = nz(p * .043 + .17), b = nz(rot(p) * .17), c = nz(p * .53 + b.rg * .06), e = nz(rot(p) * 1.9);
-      float n2 = b.g, n3 = c.g, n4 = e.g, j = n3 - .5, mh = 0., ro = .92, ao = sk.z;
-      vec4 gr = GR(p * .83), gs = GR(rot(p) * .31);
-      vec2 bp = slope(gr) * .30 + slope(gs) * .30; // Kleinrelief der ebenen Böden
-      vec3 n0 = normalize(vec3(-sk.x, 1., -sk.y));
-
-      // ---- Wiese: große, mittlere, kleine Flecken ----
-      vec3 al = mix(GRASS, PALE, smoothstep(.30, .74, a.g * .45 + b.r * .35 + n2 * .20));
-      al = mix(al, DRY, smoothstep(.56, .80, a.r * .30 + b.r * .30 + n3 * .40) * .60);
-      al *= (.66 + .30 * n3 + .40 * gr.b) * (.90 + .20 * n2);
-      vec3 turf = al;
-      float fv = 0., fk = 0.; // Furchen: Lage und Steigung
-
-      // ---- Äcker um Städte: ganze Schläge mit Hecken, je Schlag eine Frucht oder Weide ----
-      if (m.a > .02) {
-        vec2 S = vec2(.98, .66), f = vec2(p.x * .94 + p.y * .34, p.y * .94 - p.x * .34) / S;
-        float sh = .5 * mod(floor(f.y), 2.);
-        f.x += sh;
-        vec2 id = floor(f), q = fract(f), k0 = (id + .5 - vec2(sh, 0.)) * S;
-        float r = h21(id);
-        // Gehört die Mitte des Schlags zum Ackerland?
-        if (KIND(mapUV(vec2(k0.x * .94 - k0.y * .34, k0.x * .34 + k0.y * .94)), 0.).a > .52 && r < .80) {
-          float w = h21(id + 1.7) > .45 ? q.y * S.y : q.x * S.x, k = 13. + 8. * h21(id + 7.);
-          vec3 cr = r < .20 ? uC[CROP] : r < .42 ? uC[CROP + 1] : r < .54 ? uC[CROP + 2] : al * 1.12;
-          float fu = sin(w * k * 6.283) * .5 + .5, fd = (1. - smoothstep(.25, .6, px * k)) * step(r, .54);
-          float ed = min(min(q.x, 1. - q.x) * S.x, min(q.y, 1. - q.y) * S.y) + j * .025;
-          cr *= (.82 + .20 * mix(.5, fu, fd)) * (.52 + .34 * n3 + .56 * gr.b) * (.88 + .24 * h21(id + 3.)) * (.92 + .16 * b.r);
-          float he = smoothstep(.052, .010, ed + (n4 - .5) * .03) * step(r, .60) * (.55 + .45 * smoothstep(.3, .6, b.g));
-          cr = mix(cr, FLOOR * (.9 + 1.2 * n4), he * .8);
-          float in_ = smoothstep(.0, .012, ed) * smoothstep(.30, .55, m.a + .2);
-          mh = mix(mh, he * .014, in_);
-          fv = w * k; fk = cos(fv * 6.283) * .030 * fd * in_ * smoothstep(.0, .03, ed - px * 2.);
-          al = mix(al, cr, in_ * .94);
-        }
-      }
-
-      // ---- Waldboden ----
-      float fo = smoothstep(.34, .60, m.r + j * .5);
-      if (fo > 0.) {
-        // unter den Bäumen Laub und Nadeln, auf der Lichtung im Süden des Felds dunkles Gras
-        vec2 q; hexAt(p + (b.rg - .5) * .5, q);
-        float cl = (1. - smoothstep(.48, .80, abs(q.x))) * smoothstep(-.34, .0, q.y) * (1. - smoothstep(.56, .98, q.y));
-        vec3 k = mix(FLOOR * (.45 + .5 * n4 + .6 * gr.b) * (.8 + .5 * b.r), turf * (.56 + .2 * n4), cl * .72);
-        al = mix(al, k, fo * .92);
-      }
-      // ---- Wüste: Dünenkämme, ausgetrocknete Wasserläufe ----
-      if (uF.w > 0.) {
-        float op = (1. - fo) * (1. - smoothstep(.2, .5, m.g)) * (1. - smoothstep(.3, .6, m.a)) * (1. - smoothstep(.2, .5, m.b));
-        float wd = abs(a.g * .85 + b.r * .15 - .5), wa = smoothstep(.040, .012, wd) * op * .55 * smoothstep(.45, .60, nz(p * .017 + .3).r);
-        al *= 1. + .16 * op * clamp(dot(sk.xy, vec2(-.9, -.4)) * 3., -1., 1.);
-        al = mix(al, mix(MUD, DRY, .5) * (.62 + .5 * CR(p * .75).a) * (.8 + .3 * gr.b), wa);
-      }
-
-      // ---- Stadt: Höfe, Pflaster, Gärten · Werke: Betonplatten ----
-      float tw = smoothstep(.44, .60, m.g + j * .30) * smoothstep(.27, .33, h);
-      if (tw > 0.) {
-        float wk = smoothstep(.40, .60, s.b), cb = CR(p * 1.9).a, cf = 1. - smoothstep(.012, .035, px);
-        vec3 t = TOWN * (.66 + .22 * n2 + .36 * gr.b) * (1. - .22 * (1. - cb) * cf);
-        float ga = smoothstep(.54, .60, b.r * .6 + a.g * .4 + j * .16) * (1. - wk);
-        t = mix(t, mix(LAWN, turf, .4) * (.62 + .3 * n3 + .4 * gr.b), ga * .9);
-        vec2 q = abs(fract(p * vec2(2.9, 3.4)) - .5);
-        float jo = smoothstep(.5 - .012 - px * 1.2, .5, max(q.x, q.y)) * (1. - smoothstep(.02, .05, px));
-        vec3 k = TOWN * (.72 + .18 * n2 + .22 * gr.b) * (.93 + .14 * h21(floor(p * vec2(2.9, 3.4)))) * (1. - .35 * jo);
-        k *= 1. - .26 * smoothstep(.60, .78, b.r * .5 + n3 * .5); // Ölflecken
-        t = mix(t, k, wk);
-        mh = mix(mh, mix(cb * .010 * (1. - ga), -jo * .008, wk), tw);
-        bp *= 1. - .6 * tw;
-        al = mix(al, t, tw * .95);
-      }
-
-      // ---- Fels an steilen Stellen und im Gebirge ----
-      float rk = smoothstep(mix(.70, .34, m.b), mix(1.05, .74, m.b), st + j * .45);
-      rk *= smoothstep(-.85, -.25, h);
-      if (rk > .004) {
-        vec3 rb, r = rock(vP, n0, dx, dy, rb);
-        // Bauplätze am Wasser haben Ufermauern aus Quadern
-        float ma = smoothstep(.45, .6, m.g) * step(m.b, .5) * smoothstep(-.35, -.2, h);
-        if (ma > 0.) {
-          vec2 q = vec2(abs(n0.x) > abs(n0.z) ? p.y : p.x, h) * vec2(5.6, 13.);
-          q.x += .5 * mod(floor(q.y), 2.);
-          vec2 e2 = min(fract(q), 1. - fract(q)) / vec2(5.6, 13.);
-          float jo = mix(1., smoothstep(.002, .010 + px, min(e2.x, e2.y)), 1. - smoothstep(.012, .04, px));
-          vec3 w = mix(TOWN, ROCK, .45) * (.70 + .16 * h21(floor(q)) + .30 * gr.b) * mix(.66, 1., jo);
-          r = mix(r, w, ma);
-          rb *= 1. - .7 * ma;
-          mh = mix(mh, jo * .005, ma * rk);
-        }
-        // Gezeitenzone: Tang bis zur Hochwasserlinie, darüber ein heller Salzrand
-        float z = smoothstep(.27, .17, h + j * .06) * (1. - m.b);
-        r = mix(r, mix(DARK * .7, ALGA, .55) * (.35 + 1.1 * gr.b), z * .72);
-        r += ROCK * .22 * smoothstep(.045, .0, abs(h - .275 - j * .05)) * (1. - m.b);
-        r = mix(r, turf * 1.05, .75 * smoothstep(.80, .45, st) * smoothstep(.46, .60, n3) * (1. - ma)); // Bewuchs auf Absätzen
-        al = mix(al, r, rk);
-        mh *= 1. - rk * (1. - ma);
-        n0 = normalize(n0 - rb * .55 * rk);
-        bp *= 1. - rk;
-      }
-      // Geröll auf dem Absatz am Berg
-      float scr = smoothstep(.45, .8, m.b + j * .35) * (1. - rk);
-      if (scr > 0.) {
-        float cs = CR(p * 2.3).a * .55 + CR(rot(p) * 1.1).a * .45;
-        al = mix(al, mix(ROCK, DRY, .35) * (.50 + .8 * gr.b) * (.78 + .30 * cs), scr * mix(.38, .82, smoothstep(.36, .60, n3 * .7 + n4 * .3)));
-      }
-
-      // ---- Ufer: Sand am Strand, Schlick im Watt, Grund im Meer ----
-      float be = smoothstep(-.18, -.36, h), low = smoothstep(.30, .20, h + j * .08);
-      float du = smoothstep(.17, .34, h) * (1. - low); // zum Land hin wächst Dünengras hinein
-      float sa = max(smoothstep(.36, .56, s.r + j * .34 + (n4 - .5) * .28 - du * .34), low) * (1. - rk * smoothstep(-.35, .0, h));
-      float dg = smoothstep(.02, .30, s.r) * smoothstep(1., .55, sa) * smoothstep(.20, .30, h) * (1. - rk);
-      al = mix(al, mix(DRY, SAND, .35) * (.55 + .8 * gr.b) * (.8 + .4 * n4), dg * .75);
-      vec3 sd = SAND * (.80 + .14 * n2 + .22 * gr.b) * (1. - .10 * smoothstep(.55, .75, b.r));
-      float mu = smoothstep(.36, .60, s.g + j * .4) * smoothstep(.16, .05, h);
-      vec3 mc = MUD * (.80 + .22 * n2 + .22 * gr.b);
-      mc = mix(mc, SAND * .62, smoothstep(.50, .75, b.r * .6 + n3 * .4) * .55); // sandige Rücken
-      mc = mix(mc, ALGA * (.6 + .6 * n4), smoothstep(.58, .72, a.g * .5 + n3 * .5) * .55); // Grünalgen
-      float ms = smoothstep(.60, .68, nz(p * .11 + 3.7).g) * smoothstep(.35, .7, c.b + n4 * .3); // Muschelbänke
-      ms *= 1. - .75 * smoothstep(.012, .04, px);
-      mc = mix(mc, DARK * (.35 + .7 * n4), ms * .8);
-      sd = mix(sd, mc, mu);
-      vec3 bd = mix(BED, SILT, smoothstep(-.42, -1.0, h)) * (.74 + .52 * n2);
-      bd = mix(bd, SILT * vec3(.50, .72, .46), smoothstep(.55, .70, b.r * .6 + n3 * .4) * .80 * smoothstep(-.9, -.4, h)); // Seegras
-      sd = mix(sd, bd, be);
-      al = mix(al, sd, sa);
-      mh *= 1. - sa;
-      bp *= 1. - mix(.55, .80, mu) * sa * (1. - ms * mu);
-
-      // Rippeln im Watt und am Strand
-      float hw = smoothstep(.10, .30, s.r) * smoothstep(.12, .26, h);
-      sa = max(sa * (1. - .55 * hw * smoothstep(.52, .60, n4 * .6 + c.b * .4)), be); // Grasbüschel im Sand
-      float rp = dot(p, vec2(1.9, 6.1)) + (b.r - .5) * 9. + n2 * 2.4, rf = (1. - smoothstep(.20, .50, fwidth(rp))) * sa * (1. - be);
-      float ra = sin(rp * 6.283) * .5 + .5, ri = rf * mix(.13, 1., mu) * smoothstep(.28, .50, c.r + .1);
-      float rk2 = cos(rp * 6.283) * mix(.026, .013, mu) * ri; // Steigung der Rippeln
-      al *= 1. - .10 * ri * (1. - ra);
-
-      // ---- Straßen ----
-      float ww = mix(.105, .130, max(tw, mu)), rw = smoothstep(ww + .030, ww - .015, rd + j * .05);
-      if (rw > 0.) {
-        float dam = max(mu, smoothstep(.45, .65, s.r)), cb = CR(p * 1.6).a, ru = smoothstep(.030, .0, abs(rd - .052));
-        vec3 r = ROAD * (.68 + .22 * n2 + .40 * gr.b) * (1. - .22 * ru * (1. - tw));
-        vec3 q = mix(TOWN, ROCK, .5) * (.60 + .5 * gr.b) * (.62 + .38 * cb);
-        float pv = max(dam, tw * .8);
-        r = mix(r, q, pv);
-        al = mix(al, r, rw);
-        fk *= 1. - rw;
-        rk2 *= 1. - rw;
-        mh = mix(mh, mix(-ru * .008, cb * .014, pv), rw);
-        bp *= 1. - .5 * rw;
-      }
-      al *= 1. - .25 * smoothstep(ww + .10, ww + .01, rd) * (1. - rw) * (1. - mu) * step(rd, .4);
-
-      // ---- Nässe: folgt dem Wasserstand und trocknet langsam ----
-      al *= 1. - .26 * sa * (1. - mu) * smoothstep(.16, .0, h - lv + (n2 - .5) * .06) * smoothstep(-.02, .0, h - lv); // feuchter Sand
-      float wl = uS.x + (n2 - .5) * .035, wet = smoothstep(wl + .028, wl - .012, h) * max(sa, rk);
-      wet = max(wet, mu * .8);
-      float rain = gndC.w * (1. - smoothstep(.0, .02, d));
-      al *= mix(1., mix(.55, .70, mu), wet) * (1. - .30 * rain * (1. - wet));
-      ro = mix(ro, .40, wet);
-      ro = mix(ro, .45, rain * (.4 + .6 * max(rw, tw)));
-      // Tang und Schaumreste an der letzten Hochwasserlinie
-      float rim = smoothstep(.016, .0, abs(h - wl + .010 + (n3 - .5) * .035)) * sa * (1. - rk) * smoothstep(.015, .05, h - lv);
-      al = mix(al, vec3(.60, .58, .52), rim * smoothstep(.50, .75, e.b) * .55);
-      al = mix(al, DARK * .5, smoothstep(.012, .0, abs(h - .172 + j * .05)) * smoothstep(.42, .6, n4) * smoothstep(.5, .8, s.r) * step(lv, h) * .7);
-
-      // ---- Pfützen, die nach dem Ablaufen stehen bleiben ----
-      float hol = smoothstep(.995, .93, sk.z) * .10; // in Mulden eher
-      float pu = mu * (1. - rw) * smoothstep(.56 - .05 * uS.y, .585, 1. - (c.r * .55 + b.r * .45) + hol - .030 * ra * rf) * step(lv, h) * smoothstep(.50, .22, st) * (1. - ms);
-      pu = max(pu, rain * smoothstep(.60, .68, n2 * .6 + c.r * .4) * (1. - smoothstep(.12, .3, st)) * (.25 + .75 * max(rw, tw)));
-      float film = mu * wet * (1. - pu) * (1. - rw) * step(lv, h) * smoothstep(.75, .25, ra) * rf * smoothstep(.36, .56, 1. - c.r + .06 * uS.y);
-      mh *= 1. - pu;
-      bp *= 1. - .9 * pu;
-      rk2 *= 1. - pu;
-      al = mix(al, al * mix(.30, .55, smoothstep(.4, 1., pu)) + SEAS * .04, pu);
-      ro = mix(ro, .09, pu);
-
-      // ---- Schnee: Gipfel, Arktis, Wetter ----
-      float up = n0.y, sn = smoothstep(uF.x - .10, uF.x + .16, h + (n3 - .5) * .42 + (a.r - .5) * .1) * smoothstep(.40, .62, up + j * .22) * (1. - .85 * uF.y * rw) * (1. - .55 * uF.y * tw);
-      sn = max(sn, uF.y * smoothstep(.52, .74, up + j * .3) * smoothstep(.24, .36, h + j * .06) * (1. - .85 * rw) * (1. - .55 * tw));
-      sn = max(sn, wea.x * smoothstep(.45, .85, up) * smoothstep(.24, .58, n3 + up * .32) * smoothstep(-.02, .06, h - lv) * (1. - .5 * rw) * (1. - .62 * sa * (1. - .6 * smoothstep(.45, .65, n2 * .5 + b.r * .5))));
-      float dr = b.g * .5 + n2 * .3 + gs.b * .5; // Verwehungen
-      sn *= 1. - uF.y * .75 * smoothstep(.60, .74, a.g * .45 + n3 * .35 + (1. - dr) * .30) * (1. - smoothstep(.5, .9, wea.x));
-      vec3 sw = CAP * mix(vec3(.50, .58, .70), vec3(.74, .75, .76), smoothstep(.35, .85, dr)) * (.90 + .16 * gr.b) * mix(.86, 1., ao);
-      al = mix(al, sw, sn);
-      ro = mix(ro, .62, sn);
-      mh *= 1. - sn;
-      fk *= 1. - .8 * sn;
-      rk2 *= 1. - .8 * sn;
-      bp *= 1. - .45 * sn;
-      al = mix(al, vec3(.40, .27, .14), wea.y * .42 * up * (1. - sn));
-
-      vec3 n = n0;
-#ifndef LOW
-      n = bumped(vP, normalize(n0 - vec3(bp.x, 0., bp.y)), mh);
-      n = bent(vP, bent(vP, n, rp, rk2), fv, fk);
-#endif
-
-      // ---- Unter Wasser: Farbe schluckt der Weg durchs Wasser, darüber tanzt das Lichtnetz ----
-      float sub = smoothstep(.0, .012, d);
-      if (d > 0.) {
-        float k1 = nz(p * .46 + eye.w * vec2(.013, .007)).b, k2 = nz(rot(p) * .55 - eye.w * vec2(.009, .012)).b;
-        float ca = pow(min(k1, k2) * 1.55, 4.) * exp(-d * 1.9) * smoothstep(.0, .12, d);
-        al *= 1. + ca * 1.5 * (1. - .7 * sunC.w);
-        al *= exp(-(path(vP, v, lv) + d * .8) * uK);
-        ro = 1.;
-      }
-      vec3 glow = vec3(0.);
-      if (uF.z > 0. && h > .2) {
-        // Risse in der Kruste: meist nur dunkle Glut, an wenigen Stellen fließt es hell
-        float cr = CR(p * .50 + (b.rg - .5) * .12).a, hot = a.r * .55 + b.r * .25 + n3 * .20;
-        float ma = max(smoothstep(.55, .72, hot) * smoothstep(.35, .7, m.b), smoothstep(.70, .80, hot) * .8) * (1. - tw) * (1. - fo) * (1. - rw) * (1. - smoothstep(.1, .3, m.a));
-        float be2 = .72 + .28 * sin(eye.w * .9 + n2 * 9.), la = smoothstep(.42, .04, cr) * smoothstep(.35, .9, ma), ember = smoothstep(.85, .2, cr) * ma;
-        al *= 1. - .6 * ember;
-        glow = (vec3(1., .15, .02) * ember * .16 + mix(vec3(1., .16, .015), vec3(1., .46, .10), smoothstep(.5, 1., la)) * la * 1.7) * be2 * uF.z;
-      }
-      vec3 col = lit(al, n, vP, ro, 0., ao) + glow;
-      // Himmel in Pfützen und auf nassem Schlick
-      float nv = max(v.y, .05);
-      vec2 zi = (texture(tWave, p * .42 + eye.w * .012).rg - .5) * (.10 + .10 * length(wind.xy));
-      vec3 rf3 = reflect(-v, normalize(vec3(-sk.x * .3 + zi.x, 1., -sk.y * .3 + zi.y)));
-      vec3 sp = sky(rf3);
-      float wo = smoothstep(.42, .70, textureLod(tNoise, rf3.xz / (rf3.y + .4) * .16 + p * .012, 2.).r);
-      sp = mix(sp * vec3(.72, .86, 1.), vec3(dot(sp, vec3(.40))) * 1.35, wo * (1. - .6 * sunC.w));
-      col += sp * (pu * (.17 + .8 * pow(1. - nv, 4.)) + wet * mu * .05 + film * .13) * (1. - sub);
-      float gz = pow(max(dot(normalize(v + sun.xyz), normalize(vec3(zi.x * 1.6, 1., zi.y * 1.6))), 0.), 400.);
-      col += sunC.rgb * gz * pu * .5 * shadow(vP, vec3(0., 1., 0.)) * (1. - sub);
-      // Fensterlicht auf dem Pflaster
-      col += vec3(1., .55, .22) * .16 * tw * sunC.w * smoothstep(.35, .75, b.g) * (1. - sub);
-      col = mix(hexes(col, vP.xz), col, sub);
-      o = vec4(haze(fow(col, vP.xz), vP), 1.);
-    }`;
-  const CAST_FS = `out vec4 o; void main() { o = vec4(1.); }`;
-
-  // Schnittkanten: Erdschichten und Gestein. Das Licht des Kartenzimmers fällt von vorn darauf.
-  const CUT_VS = `
-    layout(location = 0) in vec4 aP; // Spalte, Zeile, oben 1 | unten 0, Seite 0 W · 1 O · 2 N · 3 S
-    uniform vec4 uG;
-    out vec3 vP; out float vT; flat out vec3 vN;
-    void main() {
-      float h = texelFetch(tHeight, ivec2(aP.xy), 0).r;
-      vP = vec3(uG.x + aP.x * uG.z, aP.z > .5 ? h : ${BASE.toFixed(2)}, uG.y + aP.y * uG.w);
-      vT = h;
-      vN = aP.w < .5 ? vec3(-1., 0., 0.) : aP.w < 1.5 ? vec3(1., 0., 0.) : aP.w < 2.5 ? vec3(0., 0., -1.) : vec3(0., 0., 1.);
-      gl_Position = VP * vec4(vP, 1.);
-    }`;
-  const ROOM = `
-    /** Weiches Licht des Zimmers auf senkrechten Flächen: Tageslicht von schräg vorn, nachts die Lampe. */
-    vec3 room(vec3 n) {
-      float f = max(dot(n, normalize(vec3(.35, .55, .76))), 0.), r = max(dot(n, normalize(vec3(.95, .3, -.1))), 0.);
-      return skyC.rgb * .55 + sunC.rgb * (.20 * f + .10 * r) + vec3(1., .62, .32) * (.05 + .40 * sunC.w) * (.35 * f + r);
-    }
-  `;
-  const CUT_FS = `${COMMON}${ROOM}
-    uniform vec3 uE[4]; // Mutterboden, Erde, Lehm, Fels
-    in vec3 vP; in float vT; flat in vec3 vN; out vec4 o;
-    void main() {
-      vec2 q = vec2(abs(vN.x) > .5 ? vP.z : vP.x, vP.y);
-      vec4 a = nz(q * vec2(.11, .5)), b = nz(q * vec2(.6, .9)), c = nz(q * 1.9), g = nz(q * vec2(.05, .02) + .5);
-      float t = vT - vP.y, land = smoothstep(.18, .30, vT), w = (g.r - .5) * .34 + (a.r - .5) * .14, k = w - vP.y, mh;
-      // Mutterboden mit Wurzeln, darunter Erde
-      vec3 al = uE[1] * (.70 + .55 * b.g) * (.85 + .3 * c.g);
-      al = mix(al, uE[0] * (.65 + .7 * c.g), smoothstep(.095, .055, t + (b.g - .5) * .07) * land);
-      al = mix(SAND * .82 * (.8 + .3 * c.g), al, max(land, smoothstep(.06, .11, t + (b.g - .5) * .06)));
-      mh = b.g * .02 + c.g * .012;
-      // Lehm, Kiesband, Mergel
-      al = mix(al, uE[2] * (.74 + .45 * b.g) * (.9 + .2 * sin((k + b.r * .05) * 90.)), smoothstep(.10, .15, k));
-      float px = length(fwidth(q)), kb = smoothstep(.36, .39, k) * smoothstep(.52, .48, k), pe = mix(smoothstep(.75, .20, c.b), .45, smoothstep(.006, .022, px));
-      al = mix(al, mix(uE[2] * .45, uE[3] * 1.35, pe) * (.75 + .5 * b.g), kb);
-      mh = mix(mh, pe * .006, kb);
-      // Fels in gebrochenen Bänken
-      float rk = smoothstep(.66, .72, k + (b.r - .5) * .16), y = k * 5.2 + (a.g - .5) * .9, f = fract(y), id = floor(y);
-      float aa = px * 5., jo = smoothstep(.10 + aa, .0, min(f, 1. - f)), cr = smoothstep(.035 + px * .6, .0, abs(fract(q.x * (.55 + .3 * h11(id)) + h11(id + 5.) + (b.g - .5) * .12) - .5));
-      vec3 r = uE[3] * (.62 + .55 * h11(id + 2.)) * (.70 + .55 * b.g) * (1. - .62 * max(jo, cr * .8)) * (1. + .22 * smoothstep(.62, .92, f)); // Oberkanten fangen Licht
-      r = mix(r, uE[2] * .8, .35 * smoothstep(.6, .8, h11(id + 9.)));
-      al = mix(al, r, rk);
-      mh = mix(mh, b.g * .035, rk);
-      al = mix(al, uE[1] * .62, smoothstep(.028, .0, abs(k - .69 + (b.r - .5) * .16))); // Fuge zwischen Lehm und Fels
-      vec3 n = vN;
-#ifndef LOW
-      n = bumped(vP, vN, mh);
-#endif
-      vec3 v = normalize(eye.xyz - vP);
-      float dep = smoothstep(${BASE.toFixed(2)}, ${(BASE + 1.2).toFixed(2)}, vP.y), under = smoothstep(.0, .05, skyC.w - vP.y) * step(vT, skyC.w);
-      vec3 col = al * room(n) * mix(.42, 1., dep);
-      col += pow(max(dot(n, normalize(v + vec3(.35, .55, .76))), 0.), 24.) * .05 * sunC.rgb * rk;
-      vec2 p = clamp(vP.xz, uX.xy + .5, uX.zw - .5);
-      o = vec4(fow(col, p), 1.);
-    }`;
-
-  // Himmel über der offenen See: Dunst am Horizont, Sonne oder Mond, nachts Sterne, Wolken je nach Wetter
-  const DOME = `
-    float billow(vec2 u) { return nz(u).r * .60 + nz(u * 2.3 + .37).r * .26 + nz(u * 6.1 + .11).g * .14; }
-    vec3 dome(vec3 d) {
-      float h = max(d.y, 0.), n = sunC.w, wet = gndC.w, s = max(dot(d, sun.xyz), 0.), fair = (1. - n) * (1. - wet);
-      vec3 low = fogC.rgb * mix(1.02, .80, n), c = mix(low, skyC.rgb * mix(mix(vec3(1.2), vec3(.52, .92, 1.42), fair), vec3(.16), n), 1. - exp(-h * mix(3.4, 4.6, fair)));
-      c += sunC.rgb * (pow(s, 5.) * .055 + pow(s, 48.) * .12) * (1. - .85 * wet);
-      vec2 u = d.xz / (h + .17) * .050 + eye.w * vec2(.0011, .0006);
-      float k = billow(u), th = mix(.53, .34, wet), cl = smoothstep(th, th + .15, k) * smoothstep(.005, .12, h), thick = smoothstep(th + .02, th + .26, k);
-      if (n > .02) {
-        // Sterne: je Zelle höchstens einer, manche hell, sie flimmern leicht
-        vec3 g = d * 74., i = floor(g), f = fract(g) - .5;
-        float a = h21(i.xy + i.z * 7.31), b = h21(i.yz + i.x * 3.17), l = length(f - (vec3(a, b, fract(a * 17.)) - .5) * .5);
-        c += vec3(.75, .85, 1.) * smoothstep(.13, .0, l) * step(.86, b) * (.25 + 1.5 * a * a * a) * (.75 + .25 * sin(eye.w * (2. + 3. * a) + b * 40.)) * n * smoothstep(.02, .22, h) * (1. - cl);
-      }
-      // Wolken: zur Sonne hin hell, im Kern dunkel
-      float side = clamp((k - billow(u + sun.xz * .010)) * 5., -1., 1.);
-      vec3 cc = mix(low * 1.10 + sunC.rgb * .10, skyC.rgb * .50 + low * .18, thick) * mix(1., .55, wet) + sunC.rgb * max(side, 0.) * .10 * (1. - .7 * wet);
-      c = mix(c, cc * mix(1., .55, n), cl * .92);
-      // Wetterleuchten hinter den Wolken
-      c += wind.w * vec3(.62, .72, 1.) * (.20 + .9 * k * smoothstep(.0, .3, h));
-      float disc = smoothstep(.99950, .99968, s) * (1. - cl) * (1. - wet);
-      c += mix(sunC.rgb * 4., vec3(.95, .97, 1.) * (.75 + .5 * nz(d.xy * 9.).r), n) * disc;
-      return c;
-    }
-  `;
-  const SKY_VS = `
-    out vec2 vQ;
-    void main() { vQ = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1.; gl_Position = vec4(vQ, .999999, 1.); }`;
-  const SKY_FS = `${DOME}
-    uniform mat4 uI; // Bild -> Welt
-    uniform vec4 uO; // offene See: Anteil, Umkreis um den Block, Dunkel des Zimmers
-    in vec2 vQ; out vec4 o;
-    void main() {
-      vec4 q = uI * vec4(vQ, 1., 1.);
-      vec3 d = normalize(q.xyz / q.w - eye.xyz);
-      o = vec4(mix(vec3(uO.z), dome(d), uO.x), 1.);
-    }`;
-
-  // Wasserfläche
-  const SEA_VS = `${GRID}${SWELL}
-    out vec3 vP;
-    void main() {
-      vec2 c = cell();
-      vec2 p = uG.xy + c * uG.zw;
-      float lv = skyC.w;
-      vP = vec3(p.x, lv + swell(p, lv - high(c)), p.y);
-      gl_Position = VP * vec4(vP, 1.);
-    }`;
-  // Offene See rund um den Block, bis zum Horizont. Ein Stück weit liegt sie noch unter seinem Wasser, damit keine Naht bleibt
-  const WIDE_VS = `${SWELL}${COAST}
-    layout(location = 0) in vec3 aP;
-    uniform vec4 uX;
-    out vec3 vP;
-    void main() {
-      vec2 p = aP.xz, e = clamp(p, uX.xy, uX.zw);
-      float l = length(p - e), d = skyC.w - (l > 0. ? coast(e, p - e, ground(e)) : ground(e));
-      vP = vec3(p.x, skyC.w + swell(p, d) * (1. - smoothstep(4., 13., l)), p.y);
-      // Unter dem Wasser des Blocks liegt sie tiefer: Sonst sticht bei Sturm ihr Grund durch die Wellen. Gerechnet wird
-      // sie weiter wie an der Oberfläche, damit am Rand kein Strich entsteht
-      vec2 q = min(p - uX.xy, uX.zw - p);
-      gl_Position = VP * vec4(vP - vec3(0., min(max(min(q.x, q.y), 0.) * 2., .5), 0.), 1.);
-    }`;
-  const SEA_FS = `${COMMON}${DOME}${COAST}
-    in vec3 vP; out vec4 o;
-    vec2 rings(vec2 p) {
-      vec2 r = vec2(0.);
-      for (int k = 0; k < 2; k++) {
-        vec2 q = p * (3.3 + 1.7 * float(k)) + float(k) * 7.3, i = floor(q);
-        float h = h21(i + float(k) * 19.), a = fract(eye.w * (.8 + h * .5) + h * 7.);
-        vec2 f = fract(q) - .5 - (vec2(h21(i + 3.1), h21(i + 8.7)) - .5) * .4;
-        float l = length(f), w = (l - a * .34) * 26.;
-        r += f / max(l, .02) * cos(clamp(w, -1.57, 1.57)) * sign(-w) * (1. - a) * smoothstep(0., .1, a);
-      }
-      return r;
-    }
-    /** Wellen, kubisch vergrößert: Aus der Nähe zeichnet die einfache Zwischenrechnung sonst ein Gewebe aufs Wasser.
-        px: Weite eines Bildpunkts in u, z: um so viele Stufen gröber. */
-    vec4 wave(vec2 u, float px, int z) {
-      float n = float(textureSize(tWave, z).x), l = log2(max(px * n, 1.));
-      if (uS.w < .5 || l > .8) return texture(tWave, u, float(z) * 1.3);
-      l += float(z);
-      u = u * n - .5;
-      vec2 i = floor(u), f = u - i, q = 1. - f;
-      vec2 a = q * q * q / 6., b = (4. - 6. * f * f + 3. * f * f * f) / 6., d = f * f * f / 6., c = 1. - a - b - d;
-      vec2 g = a + b, h = c + d, r = (i + b / g - .5) / n, s = (i + d / h + 1.5) / n;
-      return g.y * (g.x * textureLod(tWave, r, l) + h.x * textureLod(tWave, vec2(s.x, r.y), l))
-        + h.y * (g.x * textureLod(tWave, vec2(r.x, s.y), l) + h.x * textureLod(tWave, s, l));
-    }
-    /** Schaumkronen im Sturm: kurze Kämme auf den Wellenrücken, die aufreißen und in Windrichtung ausziehen. */
-    float caps(vec2 a, float t) {
-      float o = 0.;
-      for (int k = 0; k < 3; k++) {
-        float b = float(k);
-        vec2 q = (a - vec2(t * (.36 - .06 * b), 0.)) * vec2(.78, 1.30) * (1. + .5 * b) + b * vec2(3.7, 8.1);
-        q.x += h21(vec2(floor(q.y), b)) * 7.;
-        vec2 i = floor(q), f = fract(q);
-        float h = h21(i + b * 17.), l = fract(t * (.12 + .10 * h) + h * 11.), e = h21(i + 5.3);
-        vec2 d = f - vec2(.78, .5 + (e - .5) * .34);
-        d.x += d.y * d.y * 2.2; // in der Mitte läuft der Kamm voraus
-        float m = smoothstep(.030, -.015, d.x) * smoothstep(-mix(.10, .62, l), -.01, d.x) * smoothstep(.10 + .14 * e, .02, abs(d.y));
-        o = max(o, m * smoothstep(.0, .10, l) * smoothstep(1., .30, l) * step(.25, h));
-      }
-      return o;
-    }
-#ifdef OPEN
-    float land(vec2 p) { vec2 e = clamp(p, uX.xy, uX.zw); return coast(e, p - e, ground(e)); }
-    /** Grund, den man an der Stelle p durch d tiefes Wasser sieht; gemalt wie im Block (GROUND_FS), damit an seinem Rand keine
-        Kante entsteht. mud: Anteil Watt, st: Gefälle, ao: Verschattung. */
-    vec3 seabed(vec3 p, vec3 v, float d, float mud, float st, float ao) {
-      float l = d / max(v.y, .2), h = p.y - d;
-      vec2 q = p.xz - v.xz * l;
-      q += (texture(tWave, q * .31 + eye.w * vec2(.021, .017)).rg - .5) * min(d, .5) * .16;
-      vec4 b = nz(rot(q) * .17), c = nz(q * .53 + b.rg * .06), gr = texture(tGrain, vec3(q * .83, 0.));
-      vec3 sd = SAND * (.80 + .14 * b.g + .22 * gr.b), bd = mix(BED, SILT, smoothstep(-.42, -1., h)) * (.74 + .52 * b.g);
-      mud = smoothstep(.36, .60, mud + (c.g - .5) * .4) * smoothstep(.16, .05, h);
-      sd = mix(sd, MUD * (.80 + .22 * b.g + .22 * gr.b), mud);
-      bd = mix(bd, SILT * vec3(.50, .72, .46), smoothstep(.55, .70, b.r * .6 + c.g * .4) * .80 * smoothstep(-.9, -.4, h));
-      sd = mix(sd, mix(DARK * .9, ALGA, .45) * (.45 + .9 * gr.b), smoothstep(.70, 1.05, st + (c.g - .5) * .45) * smoothstep(-.85, -.25, h)); // Fels mit Tang
-      vec3 al = mix(sd, bd, smoothstep(-.18, -.36, h)) * mix(.55, .70, mud); // nass
-      float k1 = nz(q * .46 + eye.w * vec2(.013, .007)).b, k2 = nz(rot(q) * .55 - eye.w * vec2(.009, .012)).b;
-      al *= 1. + pow(min(k1, k2) * 1.55, 4.) * exp(-d * 1.9) * smoothstep(.0, .12, d) * 1.5 * (1. - .7 * sunC.w) * smoothstep(1., .4, st);
-      return lit(al * exp(-(l + d * .8) * uK), vec3(0., 1., 0.), vec3(q.x, h, q.y), 1., 0., ao);
-    }
-#endif
-    /** Abstand zum Ufer beim gezeigten Wasserstand. */
-    float shore(vec3 r) {
-      float k = clamp(skyC.w / .22, -1., 1.);
-      return 2.55 * (k < 0. ? mix(r.g, r.r, -k) : mix(r.g, r.b, k));
-    }
-    void main() {
-      vec2 p = vP.xz, uv = mapUV(p);
-      float g = texture(tHeight, uv).r, t = eye.w, storm = length(wind.xy);
-      vec4 sk = texture(tSkin, uv), s = KIND(uv, 1.), rm = KIND(uv, 2.);
-      vec3 v = normalize(eye.xyz - vP);
-      float off = 0.; // so weit draußen vor dem Block
-#ifdef OPEN
-      vec2 pe = clamp(p, uX.xy, uX.zw), in2 = min(p - uX.xy, uX.zw - p);
-      off = length(p - pe);
-      float edge = off > 0. ? off : -min(in2.x, in2.y), rand = uO.y + (nz(p * .11).r - .5) * min(uO.y * .5, 3.);
-      if (edge > rand || h21(gl_FragCoord.xy) > smoothstep(-1.15, -.25, edge)) discard;
-      float deep = smoothstep(.0, 3.5, off);
-      if (off > 0.) {
-        vec2 x = vec2(.06, 0.);
-        g = land(p);
-        sk.xy = off < 3.5 ? (vec2(land(p + x.xy), land(p + x.yx)) - g) / x.x : vec2(0.);
-      }
-      s.a = mix(s.a, 1., deep);
-      rm = mix(rm, vec4(1., 1., 1., 0.), deep);
-#endif
-      vec2 w = normalize(wind.xy + vec2(1e-4, 0.)), ex = vec2(.12, 0.);
-      float n0 = nz(p * .19 + t * .004).r;
-      // Das Wasser leckt am Ufer vor und zurück
-      float d = vP.y - g + sin(t * .8 + n0 * 15.) * .008, dd = max(d, 0.);
-      float sr = shore(rm.rgb), sd = dd / max(length(sk.xy), .06);
-#ifdef OPEN
-      if (off > 0.) sr = max(sr, min(sd, 2.55)); // vor dem Block kennt nur die Küste den Abstand
-#endif
-      sd = min(sr, sd);
-      vec2 gs = vec2(shore(KIND(mapUV(p + ex.xy), 2.).rgb), shore(KIND(mapUV(p + ex.yx), 2.).rgb)) - sr;
-      gs /= max(length(gs), .02);
-#ifdef OPEN
-      gs = mix(gs, -sk.xy / max(length(sk.xy), .02), smoothstep(.0, .3, off)) * (1. - deep);
-#endif
-
-      // ---- Wellen ----
-      float px = length(fwidth(p));
-      vec4 w1 = wave(p * .083 - w * t * .021, px * .083, 0), w2 = wave(rot(p) * .19 - rot(w) * t * .034, px * .19, 0), w3 = wave(rot(rot(p)) * .43 + vec2(-.043, .037) * t, px * .43, 1); // eine Stufe gröber: sonst Moiré mit dem Bildraster
-      float calm = rm.a * smoothstep(-.10, -.19, skyC.w); // Tümpel im Watt
-      float open = s.a * (1. - calm), am = (.09 + .12 * open) * (.55 + .85 * storm) * smoothstep(.0, .25, dd);
-      float gale = smoothstep(.55, 1.4, storm), far = 1. - .75 * smoothstep(.03, .16, px);
-      vec2 nn = ((w1.rg - .5) * 1.3 + (w2.rg - .5) * 1.1 + (w3.rg - .5) * .8 * far) * am * 2. * far;
-      float rain = smoothstep(.6, 1., gndC.w);
-      if (rain > 0.) nn += rings(p) * .10 * rain * (1. - smoothstep(.02, .06, px));
-      // Brecher: Kämme laufen zum Ufer, je flacher, desto dichter
-      float near = smoothstep(1.35, .30, sr) * smoothstep(.0, .06, dd) * smoothstep(.95, .40, dd);
-      float ph = sr * 1.65 + t * .17 + n0 * 2.2 + (w2.b - .5) * .25, f = fract(ph), id = floor(ph);
-      float seg = smoothstep(.40, .62, nz(p * .085 + id * .37).r) * (.45 + .55 * open);
-      nn += gs * near * seg * (.10 + .10 * storm) * (smoothstep(.0, .10, f) * smoothstep(.45, .10, f) - .35 * smoothstep(.80, 1., f));
-      vec3 n = normalize(vec3(-nn.x, 1., -nn.y));
-
-      // ---- Farbe nach Tiefe ----
-      float pl = dd / max(v.y, .3) + dd * .8, tr = exp(-pl * dot(uK, vec3(.12, .55, .33)) * 1.05);
-      float sh = shadow(vP, vec3(0., 1., 0.)) * cloud(p);
-      vec3 li = sunC.rgb * max(sun.y, 0.) * (.35 + .65 * sh) + skyC.rgb * 1.15;
-      vec3 sc = mix(SEAS, SEAD, 1. - exp(-dd * 2.3));
-      sc *= .92 + .22 * (w1.b - .5) + .20 * (n0 - .5);
-      // Licht schimmert durch Wellenkämme
-      sc += SEAS * (.30 * smoothstep(.55, .95, w1.b * .6 + w2.b * .4) * (.3 + storm * .5) * open + .5 * near * seg * smoothstep(.0, .08, f) * smoothstep(.35, .08, f));
-      vec3 c = sc * li * (1. - tr);
-
-      // ---- Spiegelung und Glitzern ----
-      float nv = clamp(dot(n, v), 0., 1.), F = .02 + .98 * pow(1. - nv, 5.) * (1. - .35 * open * min(1., storm));
-      vec3 r = reflect(-v, n);
-      r.y = abs(r.y);
-      vec3 sr3 = sky(r) * (.88 + .40 * smoothstep(.45, .75, textureLod(tNoise, r.xz / (r.y + .5) * .13 + t * .002, 3.).r) * (1. - .7 * sunC.w));
-      vec3 hv = normalize(v + sun.xyz), n5 = normalize(vec3(-nn * .9 - (texture(tWave, rot(p) * 1.1 + t * .045).rg + texture(tWave, p * 2.7 - t * .06).rg * .8 - .9) * (.26 + .30 * open), 1.).xzy);
-      float gl = max(dot(n5, hv), 0.), tw = nz(p * 2.6 + t * vec2(.05, -.03)).g;
-      float fern = smoothstep(.018, .07, px);
-      float sp = pow(gl, mix(520., 260., fern)) * 2.6 * mix(smoothstep(.36, .62, tw), .22, fern) + pow(max(dot(n, hv), 0.), 90.) * .14;
-      vec3 re = sr3 * F + sunC.rgb * sp * (1. - .9 * gale) * sh * smoothstep(.0, .1, dd) * (1. + .3 * sunC.w - .8 * sunC.w * fern);
-      float al = (1. - tr) * (1. - F) + F;
-
-      // ---- Schaum: Saum am Ufer, Brecher, Gischt an Klippen, Schaumkronen ----
-      vec2 q = p + (w2.rg - .5) * .14 - gs * (.5 - f) * .10 * near;
-      float c1 = nz(q * .62 + t * vec2(.008, -.005)).b, c2 = nz(rot(q) * 1.45 - t * vec2(.006, .010)).b, c3 = nz(q * 2.9).g;
-      float web = c1 * .58 + c2 * .44 + (c3 - .5) * .45;
-      float cliff = smoothstep(.7, 1.6, length(sk.xy)), pul = .5 + .5 * sin(t * .9 + n0 * 22.);
-      float f1 = exp(-sd * 17.) * .80 + exp(-sd * 5.) * .22 * (.5 + .5 * pul) + cliff * exp(-sr * 9.) * (.25 + .30 * pul) * (.5 + open);
-      float f2 = exp(-f * 4.6) * smoothstep(1., .97, f) * seg * near * smoothstep(.03, .16, sr) * (.60 + .30 * storm);
-      f2 += .25 * near * seg * smoothstep(.9, .2, f) * (1. - near * .3);
-      f1 *= 1. - .92 * calm;
-      float f4 = uS.z * (smoothstep(.045, .0, dd) * .80 + .42 * smoothstep(.17, .03, dd) * smoothstep(.36, .62, nz(p * .23 + t * .01).g));
-      float fo = 1. - (1. - clamp(f1, 0., .95)) * (1. - clamp(f2, 0., .9)) * (1. - clamp(f4, 0., .9));
-      fo = smoothstep(1.02 - fo, 1.42 - fo, web) * smoothstep(.0, .010, dd);
-      if (gale > 0.) {
-        // Streifen liegen in Windrichtung, der Schaum darin reißt faserig auf
-        vec2 a = vec2(dot(p, w), dot(p, vec2(-w.y, w.x))) + (w2.rg - .5) * .10;
-        float fib = nz(a * vec2(.55, 2.6) - vec2(t * .16, 0.)).b, lane = nz(a * vec2(.05, .55) - vec2(t * .012, 0.)).r;
-        float cap = caps(a, t) * smoothstep(.20, .62, fib + .10) + .20 * smoothstep(.56, .74, lane) * smoothstep(.40, .75, fib);
-        fo = max(fo, cap * gale * (.35 + .65 * open) * smoothstep(.15, .5, dd) * (1. - .5 * smoothstep(.05, .14, px)) * .80);
-      }
-      vec3 fl = vec3(.74, .79, .80) * (li * .60 + .03);
-      vec3 rgb = c * (1. - F) + re;
-      rgb = mix(rgb, fl, fo * .90);
-      al = mix(al, 1., fo * .90);
-      float ed = smoothstep(.0, .014, dd);
-      rgb *= ed;
-      al *= ed;
-#ifdef OPEN
-      vec3 bed = vec3(0.);
-      if (deep < .98) bed = seabed(vP, v, dd, s.g, length(sk.xy), mix(sk.z, 1., deep));
-      rgb = edge < -.06 ? bed : rgb + (1. - al) * bed; // am Rand schon Wasser: Die Flächen liegen nicht genau übereinander
-      // Zieht sich die See zurück, läuft ihr Rand als Schaum aus
-      rgb = mix(rgb, vec3(.74, .79, .80) * (li * .60 + .03), smoothstep(.9, .0, rand - edge) * smoothstep(.30, .62, web) * .85 * step(uO.x, .999));
-      rgb = haze(mix(fow(rgb, p), rgb, smoothstep(0., 5., off)), vP);
-      // In der Ferne geht sie in den Dunst über, bleibt aber einen Hauch dunkler als der Himmel: So steht eine Kimm im Bild
-      o = vec4(mix(rgb, dome(normalize(vec3(-v.x, .012, -v.z))) * .84, .92 * (1. - exp(-pow(off / 62., 1.35)))), 1.);
-      return;
-#endif
-
-      // Markierungen decken den Grund mit ab: hexes() ist linear, also getrennt nach Faktor und Zugabe
-      rgb = fow(rgb / max(al, .001), p) * al;
-      vec3 hb = hexes(vec3(0.), p);
-      float ha = hexes(vec3(1.), p).g - hb.g, on = smoothstep(.0, .02, dd);
-      ha = mix(1., ha, on);
-      rgb = rgb * ha + hb * on;
-      al = 1. - ha * (1. - al);
-      o = vec4(haze(rgb / max(al, .001), vP) * al, al);
-    }`;
-  // Seitenwände des Wassers: wie gegossenes Harz
-  const SIDE_VS = `${SWELL}
-    layout(location = 0) in vec4 aP;
-    uniform vec4 uG;
-    out vec3 vP; out float vT; flat out vec3 vN;
-    void main() {
-      vec2 p = uG.xy + aP.xy * uG.zw;
-      float h = texelFetch(tHeight, ivec2(aP.xy), 0).r, lv = skyC.w;
-      vT = lv + swell(p, lv - h);
-      vP = vec3(p.x, aP.z > .5 ? max(vT, h) : h, p.y);
-      vN = aP.w < .5 ? vec3(-1., 0., 0.) : aP.w < 1.5 ? vec3(1., 0., 0.) : aP.w < 2.5 ? vec3(0., 0., -1.) : vec3(0., 0., 1.);
-      gl_Position = VP * vec4(vP + vN * .002, 1.);
-    }`;
-  const SIDE_FS = `${COMMON}
-    uniform vec4 uO;
-    in vec3 vP; in float vT; flat in vec3 vN; out vec4 o;
-    void main() {
-      vec3 v = normalize(eye.xyz - vP), r = refract(-v, vN, .74), q = vP;
-      // Weg im Block bis zum Grund
-      float l = 0., st = .10;
-      for (int i = 0; i < 12; i++) {
-        q += r * st;
-        if (q.y < ground(q.xz) || any(lessThan(q.xz, uX.xy)) || any(greaterThan(q.xz, uX.zw))) break;
-        l += st; st *= 1.32;
-      }
-      float d = vT - vP.y, tr = exp(-l * dot(uK, vec3(.12, .5, .38)));
-      vec3 li = sunC.rgb * (.22 + .35 * max(dot(vN, sun.xyz), 0.)) + skyC.rgb;
-      vec3 c = mix(SEAS * 1.15, SEAD, 1. - exp(-d * 2.0)) * li * exp(-d * .35);
-      float F = .04 + .96 * pow(1. - clamp(dot(v, vN), 0., 1.), 5.);
-      vec3 rf = reflect(-v, vN);
-      vec3 rgb = c * (1. - tr) + mix(skyC.rgb * .35, sky(rf), smoothstep(-.1, .4, rf.y)) * F;
-      float al = 1. - tr * (1. - F);
-      // Kante oben: heller Meniskus
-      float e = smoothstep(.030, .0, d);
-      rgb += (SEAS * 1.6 + .12) * li * e * .55;
-      al = mix(al, 1., e * .6);
-      al *= smoothstep(.0, .01, vT - vP.y + .012) * (1. - smoothstep(.1, 1.4, uO.y)); // liegt See davor, sieht man die Wand nicht
-      vec2 p = clamp(vP.xz, uX.xy + .5, uX.zw - .5);
-      o = vec4(haze(fow(rgb / max(al, .001), p), vP) * al, al);
-    }`;
-
-  // Pflanzen, Steine, Kleinzeug: wie die Modelle in gl.js, aber mit eigenem Laub. Kronen sind unten dunkler, leuchten
-  // gegen die Sonne und unterscheiden sich von Baum zu Baum.
-  const FLORA_VS = `
-    layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aN; layout(location = 2) in vec4 aC;
-    layout(location = 3) in vec4 iA; layout(location = 4) in vec4 iB; layout(location = 5) in vec4 iC;
-    layout(location = 6) in vec4 iT; layout(location = 7) in vec4 iF;
-    out vec3 vP, vN; out vec4 vC; out float vH; flat out vec4 vT; flat out int vM; flat out float vF;
-    void main() {
-      int m = int(aC.a * 255. + .5);
-      vec4 p = vec4(aP, 1.);
-      vec3 o = vec3(iA.w, iB.w, iC.w);
-      vP = vec3(dot(iA, p), dot(iB, p), dot(iC, p));
-      vH = aP.y / max(iF.w, .02);
-      vF = mix(1.9, 1., smoothstep(.15, .5, iF.w)); // Kräuter und Schilf heller als Kronen
-      if (m == 7) {
-        float h = max(0., vP.y - o.y), k = eye.w * 1.7 + o.x * .9 + o.z * 1.3;
-        vP.xz += wind.xy * h * h * (.10 + .07 * sin(k) + .04 * sin(k * 2.7 + p.x * 3.));
-      }
-      vN = normalize(vec3(dot(iA.xyz, aN.xyz), dot(iB.xyz, aN.xyz), dot(iC.xyz, aN.xyz)));
-      vC = vec4(aC.rgb, aN.w); vT = iT; vM = m;
-      gl_Position = VP * vec4(vP, 1.);
-    }`;
-  const FLORA_FS = `
-    uniform vec4 uL; // Laub: Farbton rgb, Sättigung
-    in vec3 vP, vN; in vec4 vC; in float vH; flat in vec4 vT; flat in int vM; flat in float vF; out vec4 o;
-    void main() {
-      vec3 n = normalize(gl_FrontFacing ? vN : -vN), c = vC.rgb * vC.rgb, e = vec3(0.);
-      float ro = .88, me = 0., ao = clamp(vC.a, 0., 1.), up = smoothstep(.45, .85, n.y);
-      if (vM == 2) { ro = .4; me = .7; }
-      else if (vM == 4) { ro = .12; me = .25; }
-      else if (vM == 5) e = c * 5. * smoothstep(.25, .8, sunC.w);
-      else if (vM == 6) e = c * 3.;
-      else if (vM == 9) { c = mix(c, vec3(.75), .25); ro = .22; }
-      else if (vM == 7) {
-        float l = dot(c, vec3(.3, .55, .15));
-        c = mix(vec3(l), c, uL.w) * uL.rgb * vT.rgb;
-        c *= .80 + .40 * nz(vP.xz * .16 + .4).r;
-        ao *= mix(.55, 1.08, smoothstep(.12, .85, vH));
-        c *= mix(.86, 1.12, smoothstep(.4, 1., vH)) * vF;
-        e = c * sunC.rgb * pow(max(0., dot(-n, sun.xyz) * .5 + .3), 2.) * .22 * shadow(vP, -n);
-      }
-      if (vM < 5 || vM == 7) {
-        c *= 1. - .28 * gndC.w; ro = mix(ro, ro * .45, gndC.w * up);
-        c = mix(c, vec3(.86, .90, .95), wea.x * up * smoothstep(.25, .6, nz(vP.xz * .4).g + up * .35));
-        c = mix(c, vec3(.55, .40, .24), wea.y * .45 * up);
-        // Was im Wasser gestanden hat, ist noch dunkel und nass
-        float wet = smoothstep(.02, -.01, vP.y - skyC.w) * step(vP.y, .2);
-        c *= 1. - .35 * wet;
-      }
-      vec3 l = lit(c, n, vP, ro, me, ao) + e;
-      o = vec4(haze(fow(l, vP.xz), vP), 1.);
-    }`;
-
   // ---------- Ausstattung: Modelle ----------
   const IS = 20, // Werte je Exemplar in GL.batch
     SIDE = [[0.36, 0.34, 0.29], [0.06, 0.27, 0.58], [0.62, 0.085, 0.045]],
@@ -1824,10 +1168,7 @@ const Terrain = (() => {
   /** Eigene Kleinteile: Pricken am Dammweg, Brückendeck, Schwimmponton, Möwe in fünf Flügelstellungen. */
   const OWN = {
     prick(s) {
-      s.col("#4a3a2a").cyl(0, -0.1, 0, 0.011, 0.5, 5, { r2: 0.007 });
-      s.jitter(0.15).col("#5d4a33");
-      for (let i = 0; i < 5; i++) s.at([0, 0.3 + (i % 3) * 0.02, 0], () => s.turn("z", 0.5).cyl(0, 0, 0, 0.007, 0.13, 3), i * 1.257);
-      s.jitter(0);
+      s.col("#4a3a2a").cyl(0, -0.1, 0, 0.011, 0.5, 5, { r2: 0.007 }); // nur der Umriss, gezeichnet wird die Rute aus nature.js
     },
     deck(s) {
       s.jitter(0.12);
@@ -1881,12 +1222,21 @@ const Terrain = (() => {
         s.team(0.8).box(0, 0, -0.42, 0.7, 0.4, 0.4, { bev: 0.03 });
         m = { parts: [{ mesh: s.done() }] };
       }
-    k = { name, m, n: 0, parts: m.parts.map((p) => ({ ...p, B: GL.batch(GL.mesh(p.mesh), { two: p.two, max: live ? 8 : 64 }) })) };
+    k = { name, m, n: 0, plant: live ? null : Flora.plant(name, R.biome), parts: m.parts.map((p) => ({ ...p, B: GL.batch(GL.mesh(p.mesh), { two: p.two, max: live ? 8 : 64 }) })) };
     // Größe über Grund für die Auswahl nach Entfernung
-    k.h = Math.max(...m.parts.map((p) => p.mesh.box[1][1] + (p.at && p.at[1] ? p.at[1] : 0)));
+    k.h = k.plant ? k.plant.h : Math.max(...m.parts.map((p) => p.mesh.box[1][1] + (p.at && p.at[1] ? p.at[1] : 0)));
     kits.set(key, k);
     return k;
   }
+  // Schnee, der im Land immer liegt, und Moos auf Steinen (uL in flora.js)
+  const MOSS = { temperate: [0, 0.85, 0, 0], tropic: [0, 1, 0, 0], desert: [0, 0, 0, 0], arctic: [1, 0, 0, 0], volcanic: [0, 0.25, 0, 0] };
+  // Was im Wald am Boden wächst; fehlt eine Landschaft, dasselbe wie draußen
+  const FLOOR = {
+    temperate: ["bush", "fern", "fern", "grass", "shrooms", "fern", "stump"],
+    tropic: ["taro", "fern", "hibiscus", "fern", "taro", "bamboo"],
+    arctic: ["berries", "heath", "drift", "berries"],
+    volcanic: ["redfern", "moss", "redfern", "ash"],
+  };
   const strewn = (name) => {
     try {
       const m = Props.get(name, R.biome);
@@ -1907,14 +1257,17 @@ const Terrain = (() => {
     NAT = null;
   function nature() {
     const S = typeof Props != "undefined" ? Props.set(R.biome) : { trees: ["tree"], rocks: ["rock"], plants: ["bush"], shore: [], extras: [] },
-      f = (l, r, no) => l.filter((n) => r.test(n) != !!no);
+      f = (l, r, no) => l.filter((n) => r.test(n) != !!no),
+      open = f(S.plants, /temperate_fern|shroom|stump/, 1); // die übrigen gibt es nur im Wald
     return {
       trees: S.trees,
+      yard: S.yard || S.trees,
       crags: f(S.rocks, /crag|hoodoo|basalt/),
       stones: f(S.rocks, /crag|hoodoo|basalt/, 1),
-      reeds: f(S.plants, /reed|sedge|bamboo|taro/),
-      herbs: f(S.plants, /reed|sedge|bamboo|taro|bush|opuntia|agave/, 1),
-      shrubs: f(S.plants, /bush|opuntia|agave|fern|heath/),
+      reeds: f(open, /reed|sedge|bamboo|taro/),
+      herbs: f(open, /reed|sedge|bamboo|taro|bush|opuntia|agave/, 1),
+      floor: FLOOR[R.biome] ? FLOOR[R.biome].map((n) => R.biome + "_" + n) : open,
+      shrubs: f(open, /bush|opuntia|agave|fern|heath|hibiscus/),
       boats: f(S.shore, /boat|canoe|dhow|umiak/),
       piles: f(S.shore, /pile/),
       floes: f(S.shore, /floe|seal/),
@@ -1950,7 +1303,18 @@ const Terrain = (() => {
       B = R.box,
       N = NAT,
       det = GL.q ? GL.q.detail ?? 1 : 1;
-    const put = (n, x, z, s, a, l = 0, small = 0, dy = 0) => n && o.push({ n, x, y: height(R, x, z) + dy, z, a: a ?? rnd() * 6.283, l, s, k: small });
+    const put = (n, x, z, s, a, l = 0, small = 0, dy = 0) => {
+      if (!n) return;
+      a ??= rnd() * 6.283;
+      o.push({ n, x, y: height(R, x, z) + dy, z, a, l, s, k: small });
+      // Was in dem Modell wächst, steht als echte Pflanze daneben
+      if (N.extras.includes(n))
+        for (const [m, px, py, pz, ps, pa] of Props.get(n, R.biome).plants || []) {
+          const [c, d] = [Math.cos(a) * s, Math.sin(a) * s],
+            [u, v] = [x + px * c - pz * d, z + px * d + pz * c];
+          o.push({ n: m, x: u, y: height(R, u, v) + py * s, z: v, a: a + pa, l: 0, s: ps * s, k: 0 });
+        }
+    };
     const ok = (x, z, m = 0.14) => x > B[0] + m && x < B[2] - m && z > B[1] + m && z < B[3] - m;
     // Punkte eines verzitterten Rasters der Weite g, die zu diesem Feld gehören
     const scan = (g, salt, f) => {
@@ -1974,9 +1338,16 @@ const Terrain = (() => {
           if (y < 0.24 || R.free[q] > 40 || road(q) < 0.24 || steep(q) > 1.1) return;
           // Wuchsgruppen: benachbarte Bäume sind meist von einer Art
           const g = gn(x * 0.33 + R.seed, z * 0.33 + 4) * 0.9 + 0.5 + (a - 0.5) * 0.55,
-            n = pick(N.trees, clamp(g, 0, 0.999)),
-            front = uz > 0.45 && uz < 0.86 ? 0.66 : 1;
-          put(n, x, z, (0.8 + 0.42 * b) * front, null, (a - 0.5) * 0.1, 0, -0.015);
+            n = pick(N.trees, clamp(g, 0, 0.999));
+          // Rund um jede Lichtung bleibt der Wald niedrig, am meisten südlich davon: Dort stünde er vor der Einheit
+          let s = (0.8 + 0.42 * b) * (uz > 0.45 && uz < 0.86 ? 0.66 : 1);
+          for (let j = 0; j < 8; j++)
+            for (let l = 0.1; l < 0.45; l += 0.1)
+              if (R.free[texel(x + Math.cos(j * 0.785) * l, z + Math.sin(j * 0.785) * l)] > 40) {
+                s = Math.min(s, (j > 4 ? 0.5 : 0.7) + l * 0.9);
+                break;
+              }
+          put(n, x, z, s, null, (a - 0.5) * 0.1, 0, -0.015);
         });
       // Unterholz auf der Lichtung, auf Wiesen Grasbüschel und Blumen in Gruppen
       if (det > 0.4)
@@ -1985,8 +1356,8 @@ const Terrain = (() => {
             free = R.free[q] > 60;
           if (y < 0.27 || road(q) < 0.15 || steep(q) > 0.8 || R.mat[q * 4 + 3] > 120) return;
           const m = gn(x * 0.9 + 3, z * 0.9 + R.seed);
-          if (a > (wood ? 0.3 : (R.biome == "arctic" ? -0.06 : 0.12) + 0.75 * m) * det) return;
-          put(pick(N.herbs, clamp(0.5 + gn(x * 0.5, z * 0.5 + R.seed) * 0.8 + (b - 0.5) * 0.7, 0, 0.999)), x, z, free ? 0.42 + 0.16 * b : 0.6 + 0.4 * b, null, 0, 1, -0.008);
+          if (a > (wood ? (R.biome == "tropic" ? 0.62 : 0.4) : (R.biome == "arctic" ? -0.06 : 0.12) + 0.75 * m) * det) return;
+          put(pick(wood ? N.floor : N.herbs, clamp(0.5 + gn(x * 0.5, z * 0.5 + R.seed) * 0.8 + (b - 0.5) * 0.7, 0, 0.999)), x, z, free ? 0.42 + 0.16 * b : 0.6 + 0.4 * b, null, 0, 1, -0.008);
         });
       if (k == LAND && !wood) {
         // Büsche, einzelne Bäume, Steine an den Feldrändern
@@ -2029,7 +1400,7 @@ const Terrain = (() => {
         const ux = Math.abs(x - cx);
         if (R.free[q] > 30 || road(q) < 0.24 || ux < 0.72 || z - cz < -0.4 || R.h[q] < 0.3 || steep(q) > 0.5) return;
         if (t.t == "c" && Math.hypot(ux - 0.74, z - cz - 0.44) < 0.22) return; // dort stehen Randstücke der Stadt (props.js)
-        if (a < 0.4) put(pick(N.trees, b), x, z, 0.42 + 0.2 * b, null, 0, 0, -0.01);
+        if (a < 0.4) put(pick(N.yard, hash(x * 9, z * 9, 61)), x, z, 0.5 + 0.2 * b, null, 0, 0, -0.01);
         else if (a < 0.7) put(pick(N.shrubs, b), x, z, 0.6 + 0.3 * b);
       });
     }
@@ -2082,11 +1453,23 @@ const Terrain = (() => {
             if (n % 6 < 2) o.push({ n: "pile", x, y: 0.4, z, a, l: 0, s: 1, k: 0 });
           } else if (run > 0.26 && Math.hypot(x - cx, z - cz) > 0.5) {
             run = 0;
-            for (const e of [1, -1]) put("prick", x - (dz / l) * 0.2 * e, z + (dx / l) * 0.2 * e, 0.8 + 0.3 * rnd(), null, (rnd() - 0.5) * 0.16);
+            // Pricken: von Hand gesteckt, also schief, verschieden hoch, und manche fehlt
+            for (const e of [1, -1]) {
+              const w = 0.19 + 0.05 * rnd(),
+                q = (rnd() - 0.5) * 0.12;
+              if (rnd() < 0.78) put("prick", x - (dz / l) * w * e + (dx / l) * q, z + (dx / l) * w * e + (dz / l) * q, 0.62 + 0.55 * rnd(), null, (rnd() - 0.5) * 0.5);
+            }
           }
         }
       }
     return o;
+  }
+  /** Sagt der Wiese, wo überhaupt etwas wachsen kann: grob, die Halme prüfen selbst noch einmal. */
+  function sow() {
+    Meadow.plan(R.biome, [R.ww, R.wh], R.box, (x, z) => {
+      const q = texel(x, z);
+      return R.h[q] > 0.1 && R.mat[q * 4 + 1] < 170 && R.skin[q * 4 + 3] > 0.12;
+    });
   }
   /** Baut die Blöcke, in denen Felder aus der Menge set liegen (ohne Angabe: alle). hide: diese Felder bleiben leer. */
   function strew(set, hide) {
@@ -2117,6 +1500,16 @@ const Terrain = (() => {
             for (let u = 0; u < 3; u++) for (let v = 0; v < 4; v++) A[q + u * 4 + v] = M[v * 4 + u];
             A[q + 12] = A[q + 13] = A[q + 14] = 0.4;
             A[q + 17] = 1;
+            if (K.plant) {
+              // Farbton: benachbarte Bäume ähneln sich, jeder ist trotzdem ein wenig anders. Dazu Größe und Gestalt
+              const v = 0.86 + 0.28 * hash(p.x * 97, p.z * 89, 3),
+                w = gn(p.x * 0.3 + 11, p.z * 0.3 + R.seed) * 0.6 + (hash(p.x * 83, p.z * 79, 4) - 0.6) * 0.6;
+              A[q + 12] = v * (1 + 0.24 * w);
+              A[q + 13] = v * (1 + 0.05 * w);
+              A[q + 14] = v * (1 - 0.3 * w);
+              A[q + 15] = p.s;
+              A[q + 16] = Math.floor(hash(p.x * 71, p.z * 67, 5) * 64);
+            }
             A[q + 18] = p.x * 0.37 + p.z;
             A[q + 19] = K.h;
           });
@@ -2127,20 +1520,33 @@ const Terrain = (() => {
       }
     shown = "";
   }
-  /** Stellt die Stapel neu zusammen, sobald andere Blöcke ins Blickfeld kommen. */
+  /** Stellt die Stapel neu zusammen, sobald andere Blöcke ins Blickfeld kommen; Pflanzen auch, wenn die Kamera sich bewegt hat. */
   function gather(cam) {
     let sig = "";
     const near = (GL.q.detail ?? 1) * 24;
     for (const b of blocks) {
-      let v = !cam || seen(cam.vp, b.x0 - 0.8, -0.4, b.z0 - 0.8, b.x1 + 0.8, 1.9, b.z1 + 0.8) ? 1 : 0;
+      // Der Rand ist breit, weil auch Bäume außerhalb des Bilds Schatten hineinwerfen
+      let v = !cam || seen(cam.vp, b.x0 - 1.8, -0.4, b.z0 - 1.8, b.x1 + 1.8, 1.9, b.z1 + 1.8) ? 1 : 0;
       if (v && (!cam || Math.hypot(clamp(cam.eye[0], b.x0, b.x1) - cam.eye[0], cam.eye[1], clamp(cam.eye[2], b.z0, b.z1) - cam.eye[2]) < near)) v = 2;
       b.v = v;
       sig += v;
     }
-    if (sig == shown) return;
+    const same = sig == shown;
+    if (cam && (!same || Flora.moved(cam))) {
+      Flora.begin(R.biome, cam);
+      for (const b of blocks)
+        if (b.v)
+          for (const { k, A, small } of b.items)
+            if (k.plant && (!small || b.v == 2))
+              for (let q = 0; q < A.length; q += IS) {
+                const s = A[q + 15];
+                Flora.put(k.plant, A[q + 16], A[q + 3], A[q + 7], A[q + 11], s, A[q] / s, A[q + 8] / s, A[q + 9] / s, A[q + 18], A[q + 12], A[q + 13], A[q + 14]);
+              }
+    }
+    if (same) return;
     shown = sig;
     for (const k of kits.values()) if (!k.live) k.n = 0;
-    for (const b of blocks) if (b.v) for (const t of b.items) if (!t.small || b.v == 2) t.k.n += t.A.length;
+    for (const b of blocks) if (b.v) for (const t of b.items) if (!t.k.plant && (!t.small || b.v == 2)) t.k.n += t.A.length;
     for (const k of kits.values()) {
       if (k.live) continue;
       const B = k.parts[0].B;
@@ -2151,7 +1557,7 @@ const Terrain = (() => {
     for (const b of blocks)
       if (b.v)
         for (const t of b.items)
-          if (!t.small || b.v == 2) {
+          if (!t.k.plant && (!t.small || b.v == 2)) {
             const B = t.k.parts[0].B;
             B.a.set(t.A, B.n * IS);
             B.n += t.A.length / IS;
@@ -2265,8 +1671,7 @@ const Terrain = (() => {
     const { M4 } = GL,
       t = GL.time + dt,
       wind = env.wind || [0.4, 0.2],
-      sea = Math.hypot(wind[0], wind[1]),
-      wa = Math.atan2(-wind[1], wind[0]);
+      sea = Math.hypot(wind[0], wind[1]);
     for (const k of kits.values()) if (k.live) for (const p of k.parts) p.B.clear();
     for (const a of actors) {
       if (a.t < 1) {
@@ -2292,13 +1697,16 @@ const Terrain = (() => {
       }
       a.on = !cam || seen(cam.vp, a.x - 1.2, y - 0.3, a.z - 1.2, a.x + 1.2, y + 1.7, a.z + 1.2);
       if (!a.on) continue;
-      const M = M4.pose(a.x, y, a.z, a.a, pi, ro, a.s);
+      const M = M4.pose(a.x, y, a.z, a.a, pi, ro, a.s),
+        // Welche Fassung gilt, sagen die Bildpunkte je Längeneinheit am Ort des Baus
+        px = cam ? GL.h / (2 * Math.tan(cam.fov / 2) * Math.hypot(cam.eye[0] - a.x, cam.eye[1] - y, cam.eye[2] - a.z)) : 100,
+        lod = px > 165 ? 1 : px > 60 ? 2 : 4;
       for (const p of a.k.parts) {
-        if (p.on != null && p.on != on) continue;
+        if ((p.on != null && p.on != on) || (p.lod && !(p.lod & lod))) continue;
         let Q = M;
         if (p.at && !p.at[0].length) Q = M4.mul(Q, M4.move(...p.at));
         if (p.mv == "spin") Q = M4.mul(Q, M4.axis(p.ax || [0, 1, 0], t * (p.sp || 1) * (a.deco ? 0.4 + sea : 1) + a.ph));
-        else if (p.mv == "sway") Q = M4.mul(Q, M4.axis(p.ax || [0, 0, 1], Math.sin(t * 1.4 + a.ph) * (p.sp || 0.1)));
+        else if (p.mv == "sway") Q = M4.mul(Q, M4.axis(p.ax || [0, 0, 1], Math.sin(t * (p.hz || 1.4) + a.ph) * (p.sp || 0.1)));
         if (p.at && p.at[0].length) for (const q of p.at) p.B.put(M4.mul(Q, M4.move(...q)), a.col, { ph: a.ph });
         else p.B.put(Q, a.col, { ph: a.ph });
       }
@@ -2333,18 +1741,19 @@ const Terrain = (() => {
     const L = [],
       lo = [9, 9, 9],
       hi = [-9, -9, -9];
-    for (const { mesh: m, mv, at = [0, 0, 0], ax, on } of k.m.parts) {
-      if (on != null || (mv && mv != "spin")) continue;
-      const f = new Float32Array(m.data);
+    for (const { mesh: m, mv, at = [0, 0, 0], ax, on, lod } of k.m.parts) {
+      if (on != null || (lod && !(lod & 2)) || (mv && mv != "spin")) continue;
+      const f = new Float32Array(m.data),
+        B = Shape.SIZE / 4;
       if (!mv) {
-        for (let v = 0; v < m.n; v++) for (let a = 0; a < 3; a++) L.push(f[v * 5 + a] + at[a]);
+        for (let v = 0; v < m.n; v++) for (let a = 0; a < 3; a++) L.push(f[v * B + a] + at[a]);
         continue;
       }
       let r = 0,
         l = 9,
         h = -9;
       for (let v = 0; v < m.n; v++) {
-        const p = [f[v * 5], f[v * 5 + 1], f[v * 5 + 2]],
+        const p = [f[v * B], f[v * B + 1], f[v * B + 2]],
           t = p[0] * ax[0] + p[1] * ax[1] + p[2] * ax[2];
         l = Math.min(l, t);
         h = Math.max(h, t);
@@ -2480,7 +1889,7 @@ const Terrain = (() => {
     for (const a of actors) {
       if (!a.on) continue;
       const d = cam ? Math.hypot(a.x - cam.at[0], a.z - cam.at[2]) : 0;
-      for (const l of a.k.m.lights || []) if (l[7] == null || (l[7] ? a.lit > 0 : !a.lit)) L.push([d - 2, a.x + l[0], a.y + l[1], a.z + l[2], l[3], l[4] * n, l[5] * n, l[6] * n]);
+      for (const l of a.k.m.lights || []) if (l[7] == null || (l[7] ? a.lit > 0 : !a.lit)) L.push([d - 2, a.x + l[0], (a.y || 0) + l[1], a.z + l[2], l[3], l[4] * n, l[5] * n, l[6] * n]);
       // Wohin das Leuchtfeuer gerade zeigt, wandert ein heller Fleck über Land und Wasser
       if (a.k.m.ray && a.lit > 0 && a.dir)
         for (const g of [-1, 1]) {
@@ -2548,65 +1957,7 @@ const Terrain = (() => {
     return "#" + c.map((v) => clamp(Math.round(v * 1.22 + 6), 0, 255).toString(16).padStart(2, "0")).join("");
   }
 
-  // ---------- Kartentisch ----------
-  const TABLE = BASE - 0.42;
-  const TABLE_VS = `
-    layout(location = 0) in vec3 aP;
-    out vec3 vP;
-    void main() { vP = aP; gl_Position = VP * vec4(aP, 1.); }`;
-  const TABLE_FS = `
-    uniform sampler2D tChart;
-    uniform vec4 uX, uP; // Block x0 z0 x1 z1 · Karte: Mitte, halbe Größe
-    uniform vec4 uO;     // offene See, siehe SKY_FS
-    uniform vec2 uR;     // Drehung der Karte
-    in vec3 vP; out vec4 o;
-    float box(vec2 p, vec2 a, vec2 b, float w) {
-      vec2 l = smoothstep(a - w, a + w, p) * (1. - smoothstep(b - w, b + w, p));
-      return l.x * l.y;
-    }
-    void main() {
-      vec2 p = vP.xz;
-      // Holz: Dielen längs, Maserung stark gestreckt
-      float k = floor(p.y / 4.6), y = fract(p.y / 4.6);
-      vec4 a = nz(vec2(p.x * .011 + k * .37, p.y * .09)), b = nz(vec2(p.x * .045 + k * .61, p.y * .75 + a.r * .22));
-      vec3 al = mix(vec3(.030, .017, .010), vec3(.095, .052, .026), smoothstep(.25, .8, a.r * .5 + b.g * .5));
-      al *= .85 + .3 * h11(k + 3.);
-      al *= mix(.35, 1., smoothstep(.0, .012, min(y, 1. - y)));
-      float ro = .42;
-      // Karte
-      vec2 u = p - uP.xy; u = vec2(u.x * uR.x + u.y * uR.y, u.y * uR.x - u.x * uR.y);
-      vec2 e = uP.zw - abs(u);
-      float ed = min(e.x, e.y) + (nz(u * .13).g - .5) * .10, pa = smoothstep(-.015, .03, ed);
-      vec2 us = u + vec2(-.10, -.14); // Schatten unter dem Papierrand
-      vec2 es = uP.zw - abs(us);
-      al *= 1. - .55 * smoothstep(-.35, .12, min(es.x, es.y)) * (1. - pa);
-      vec3 ch = texture(tChart, u / uP.zw * .5 + .5, .6).rgb;
-      ch *= ch;
-      ch *= (.86 + .2 * nz(u * .035).r) * (.90 + .12 * nz(u * .6).g) * mix(.72, 1., smoothstep(.0, 1.1, ed));
-      al = mix(al, ch * .34, pa);
-      ro = mix(ro, .95, pa);
-      // Der Block wirft einen weichen Schatten
-      float sh = 0.;
-      vec2 s = sun.xz / max(sun.y, .2);
-      for (int i = 0; i < 6; i++) { float h = (float(i) + .4) * .46; sh = max(sh, box(p + s * h, uX.xy, uX.zw, .10 + .30 * h)); }
-      vec2 c = max(max(uX.xy - p, p - uX.zw), 0.);
-      float ao = 1. - .72 * exp(-length(c) * .95);
-      vec3 v = normalize(eye.xyz - vP), n = vec3(0., 1., 0.);
-      vec3 li = sunC.rgb * max(sun.y, 0.) * (1. - sh * .85) * .42 + skyC.rgb * ao * .8;
-      // Lampe des Kartenzimmers: nachts eine warme Insel
-      vec2 lc = p - vec2(uX.z + 5., uX.y + 2.);
-      li += vec3(1., .56, .24) * (.10 + .55 * sunC.w) * exp(-dot(lc, lc) * .006) * ao * (1. - sh * .5);
-      vec3 h = normalize(v + sun.xyz);
-      vec3 col = al * li + sunC.rgb * pow(max(h.y, 0.), 90.) * .05 * (1. - pa) * (1. - sh);
-      col += sky(reflect(-v, n)) * .02 * (1. - pa) * ao;
-      // zum Rand hin ins Dunkel
-      vec2 m = (p - (uX.xy + uX.zw) * .5) / (uX.zw - uX.xy);
-      col *= mix(1., .22, smoothstep(.55, 1.7, length(m)));
-      // Zieht sich die See vom Horizont zurück, stünde dort sonst ein schwarzer Strich
-      col = mix(col, fogC.rgb * mix(.88, .68, sunC.w), smoothstep(.5, .95, uO.x) * smoothstep(40., 110., length(eye.xyz - vP)));
-      o = vec4(col, 1.);
-    }`;
-
+  // ---------- Seekarte unter dem Block, siehe table.js ----------
   /** Zeichnet die Seekarte, auf der das Modell steht. Küsten und Tiefenlinien setzen die Ränder des Blocks fort. */
   function chart(R, name, P) {
     const cw = 2048,
@@ -2614,7 +1965,6 @@ const Terrain = (() => {
       cv = document.createElement("canvas"),
       g = cv.getContext("2d"),
       k = cw / P.w,
-      px = (x) => (x + P.w / 2) * k,
       gw = 192,
       gh = Math.round((gw * P.h) / P.w),
       F = new Float32Array((gw + 1) * (gh + 1)),
@@ -2782,8 +2132,29 @@ const Terrain = (() => {
       }
       g.restore();
     };
-    rose(px(P.w / 2 - 5.2), ch - 4.9 * k, 3.1 * k);
-    rose(4.6 * k, 4.4 * k, 2.4 * k);
+    rose(cw - 3 * k, ch - 3 * k, 2.1 * k);
+    rose(3 * k, 3 * k, 2.1 * k);
+    // Mit Bleistift: ein Kurs mit zwei Standorten, daneben Kaffeeringe
+    g.strokeStyle = g.fillStyle = "rgba(48,46,50,.62)";
+    g.lineWidth = 1.6;
+    g.font = `italic ${Math.round(0.36 * k)}px Georgia, serif`;
+    const fix = [[0.19, 1.5], [0.42, 2.9], [0.66, 2.2]].map(([x, y]) => [x * cw, y * k]);
+    g.beginPath();
+    fix.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p)));
+    g.stroke();
+    fix.forEach(([x, y], i) => {
+      g.beginPath();
+      g.arc(x, y, 0.16 * k, 0, 7);
+      g.stroke();
+      g.fillText(["0415", "0530", "0720"][i], x + 0.7 * k, y - 0.4 * k);
+    });
+    for (const [x, y, a, b, w] of [[2.4, 0.42, 0.3, 5.9, 0.13], [2.4, 0.42, 3.2, 4.6, 0.2], [2.9, 0.53, 2.2, 7.4, 0.09]]) {
+      g.strokeStyle = "rgba(92,56,24,.24)";
+      g.lineWidth = w * k;
+      g.beginPath();
+      g.arc(cw - x * k, y * ch, 1.16 * k, a, b);
+      g.stroke();
+    }
     // Kartenrand: Gradleiter in Schwarz und Weiß
     const m = 0.62 * k,
       l = 0.22 * k;
@@ -2803,8 +2174,8 @@ const Terrain = (() => {
     for (let y = m, i = 0; y < ch - m; y += st / 6, i++)
       if (i % 2) for (const x of [m - l, cw - m]) g.fillRect(x, y, l, Math.min(st / 6, ch - m - y));
     // Titel
-    const tx = px(-P.w / 2 + 8.4),
-      ty = ch - 3.5 * k;
+    const tx = 6.9 * k,
+      ty = ch - 2.85 * k;
     g.fillStyle = "#e9dec2";
     g.fillRect(tx - 5.6 * k, ty - 1.75 * k, 11.2 * k, 3.7 * k);
     g.lineWidth = 2;
@@ -2833,7 +2204,6 @@ const Terrain = (() => {
     tiles = [], // Kacheln des Bodens
     skirt = [], // Kacheln der Küste davor, nur bei offener See gezeichnet
     T = {}, // Texturen
-    cutN = 0,
     level = 0,
     flow = { a: 0, b: 0, t: 1, T: 1 }, // Pegelwechsel: von, nach, Zeit, Dauer
     wetTop = -9,
@@ -2842,18 +2212,16 @@ const Terrain = (() => {
     fresh = true;
   const CELL = 16;
   if (typeof GL != "undefined") {
-    const cast = CAST_FS;
+    // solid: zeichnet auch in die Tiefe, bevor die Farbe kommt (siehe GL.prog)
     P = {
-      ground: GL.prog("ground", GROUND_VS, GROUND_FS),
-      groundLow: GL.prog("ground-low", GROUND_VS, GROUND_FS, { LOW: 1 }),
-      groundCast: GL.prog("ground-cast", GROUND_VS, cast),
-      cut: GL.prog("cut", CUT_VS, CUT_FS),
-      sea: GL.prog("sea", SEA_VS, SEA_FS),
-      wide: GL.prog("sea-open", WIDE_VS, SEA_FS, { OPEN: 1 }),
-      sky: GL.prog("sky", SKY_VS, SKY_FS),
-      flora: GL.prog("flora", FLORA_VS, FLORA_FS),
-      side: GL.prog("sea-side", SIDE_VS, SIDE_FS),
-      table: GL.prog("table", TABLE_VS, TABLE_FS),
+      ground: GL.prog("ground", Ground.VS, Ground.FS, {}, { solid: 1 }),
+      groundCast: GL.prog("ground-cast", Ground.VS, Ground.CAST_FS),
+      cut: GL.prog("cut", Ground.CUT_VS, Ground.CUT_FS, {}, { solid: 1 }),
+      sea: GL.prog("sea", Sea.VS, Sea.FS),
+      wide: GL.prog("sea-open", Sea.WIDE_VS, Sea.FS, { OPEN: 1 }),
+      sky: GL.prog("sky", Sky.VS, Sky.FS),
+      flora: GL.prog("flora", Flora.VS, Flora.FS, {}, { solid: 1 }),
+      side: GL.prog("sea-side", Sea.SIDE_VS, Sea.SIDE_FS),
     };
   }
 
@@ -2926,6 +2294,26 @@ const Terrain = (() => {
       k.e = s(i - 1, x > 0) | (s(i + 1, x < cw - 1) << 2) | (s(i - cw, i >= cw) << 4) | (s(i + cw, i + cw < n) << 6);
     }
   }
+  /** Schrittweiten des Wassers: nah am Auge fein genug für die Form der Wellen; am Rand des Blocks immer RIPPLE, dort hängen
+      die offene See und die Schnittkante an. */
+  function choppy(L, eye) {
+    const n = L.length,
+      cw = L.cw,
+      fine = eye && GL.q.scene;
+    for (let i = 0; i < n; i++) {
+      const k = L[i],
+        x = i % cw,
+        rim = !x || x == cw - 1 || i < cw || i + cw >= n,
+        d = fine ? Math.hypot(Math.max(k.x0 - eye[0], 0, eye[0] - k.x1), eye[1] - level, Math.max(k.z0 - eye[2], 0, eye[2] - k.z1)) : 99;
+      k.wl = d < 5 ? 0 : d < 11 || rim ? 1 : 2;
+    }
+    for (let i = 0; i < n; i++) {
+      const k = L[i],
+        x = i % cw,
+        s = (o, ok) => (ok ? Math.max(L[o].wl, k.wl) : 1);
+      k.we = s(i - 1, x > 0) | (s(i + 1, x < cw - 1) << 2) | (s(i - cw, i >= cw) << 4) | (s(i + cw, i + cw < n) << 6);
+    }
+  }
   function pavement(R) {
     const L = [];
     L.cw = Math.ceil((R.i1 - R.i0) / CELL);
@@ -2989,11 +2377,12 @@ const Terrain = (() => {
       lost() {
         for (const s in L) L[s].vao = null;
       },
-      fill(list, step) {
+      /** wet: mit den Schrittweiten des Wassers statt denen des Bodens. */
+      fill(list, wet) {
         for (const s in L) L[s].n = 0;
         this.tris = 0;
         for (const k of list) {
-          const s = step || 1 << k.l,
+          const s = 1 << (wet ? k.wl : k.l),
             l = (L[s] = L[s] || { a: new Float32Array(1024), n: 0, vao: null });
           if (l.n * 4 + 4 > l.a.length) {
             const a = new Float32Array(l.a.length * 2);
@@ -3003,7 +2392,7 @@ const Terrain = (() => {
           l.a[l.n * 4] = k.i;
           l.a[l.n * 4 + 1] = k.j;
           l.a[l.n * 4 + 2] = s;
-          l.a[l.n * 4 + 3] = step ? { 1: 0, 2: 85, 4: 170, 8: 255 }[step] : k.e;
+          l.a[l.n * 4 + 3] = wet ? k.we : k.e;
           l.n++;
           l.dirty = true;
           this.tris += 2 * (CELL / s) ** 2;
@@ -3041,7 +2430,7 @@ const Terrain = (() => {
       },
     };
   }
-  const RIPPLE = 4; // Schrittweite der Wasserfläche in Gitterpunkten
+  const RIPPLE = 2; // Schrittweite der Wasserfläche am Rand des Blocks in Gitterpunkten
   const land = stack(),
     shore = stack(),
     shade = stack(),
@@ -3079,42 +2468,44 @@ const Terrain = (() => {
   }
   const cuts = strip(4),
     sides = strip(4),
-    desk = strip(3),
     ocean = strip(3);
   let open = 0, // 0 Modell auf dem Kartentisch … 1 offene See bis zum Horizont
     lens = null; // Kamera dieses Bilds
   /** Ringe um den Block, außen immer weiter: das Netz der offenen See. Am Rand des Blocks sitzen ihre Ecken genau auf
-      denen seines Wassers, sonst klafft bei Wellengang eine Fuge. */
+      denen seines Wassers, sonst klafft bei Wellengang eine Fuge. Weit draußen, wo sie flach liegt, genügen wenige Ecken. */
   function rings(R) {
     const [x0, z0, x1, z1] = R.box,
       cx = (x0 + x1) / 2,
       cz = (z0 + z1) / 2,
-      side = (a, e, f) => Array.from({ length: Math.ceil((e - a) / RIPPLE) + 1 }, (_, k) => f(Math.min(a + k * RIPPLE, e))),
-      X = side(R.i0, R.i1, (i) => R.x0 + i * R.sx),
-      Z = side(R.j0, R.j1, (j) => R.z0 + j * R.sz),
-      L = [
-        ...X.slice(0, -1).map((x) => [x, z0]),
-        ...Z.slice(0, -1).map((z) => [x1, z]),
-        ...X.slice(1).reverse().map((x) => [x, z1]),
-        ...Z.slice(1).reverse().map((z) => [x0, z]),
-      ];
-    const T = [-1.3, -0.65, -0.25, -0.06, 0, 0.35, 0.75, 1.25, 1.9, 2.7, 3.7, 5, 6.6, 8.6, 11, 14, 18, 24, 32, 44, 60, 85, 120, 170, 240],
       at = ([x, z], t) => {
         const l = Math.hypot(x - cx, z - cz);
         return [x + ((x - cx) / l) * t, 0, z + ((z - cz) / l) * t];
       },
       o = [];
-    for (let i = 0; i < L.length; i++) {
-      const p = L[i],
-        q = L[(i + 1) % L.length];
-      for (let k = 1; k < T.length; k++) {
-        const a = at(p, T[k - 1]),
-          b = at(q, T[k - 1]),
-          c = at(p, T[k]),
-          d = at(q, T[k]);
-        o.push(...a, ...b, ...c, ...c, ...b, ...d);
+    const belt = (step, T) => {
+      const side = (a, e, f) => Array.from({ length: Math.ceil((e - a) / step) + 1 }, (_, k) => f(Math.min(a + k * step, e))),
+        X = side(R.i0, R.i1, (i) => R.x0 + i * R.sx),
+        Z = side(R.j0, R.j1, (j) => R.z0 + j * R.sz),
+        L = [
+          ...X.slice(0, -1).map((x) => [x, z0]),
+          ...Z.slice(0, -1).map((z) => [x1, z]),
+          ...X.slice(1).reverse().map((x) => [x, z1]),
+          ...Z.slice(1).reverse().map((z) => [x0, z]),
+        ];
+      for (let i = 0; i < L.length; i++) {
+        const p = L[i],
+          q = L[(i + 1) % L.length];
+        for (let k = 1; k < T.length; k++) {
+          const a = at(p, T[k - 1]),
+            b = at(q, T[k - 1]),
+            c = at(p, T[k]),
+            d = at(q, T[k]);
+          o.push(...a, ...b, ...c, ...c, ...b, ...d);
+        }
       }
-    }
+    };
+    belt(RIPPLE, [-1.3, -0.65, -0.25, -0.06, 0, 0.2, 0.45, 0.75, 1.1, 1.5, 2, 2.7, 3.5, 4.6, 6, 8]);
+    belt(CELL, [8, 11, 14, 18, 24, 32, 44, 60, 85, 120, 170, 240]);
     return new Float32Array(o);
   }
 
@@ -3187,7 +2578,7 @@ const Terrain = (() => {
     G.forEach((d, i) => gl.texSubImage3D(A, 0, 0, 0, i, 256, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, d));
     gl.texParameteri(A, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.generateMipmap(A);
-    if (x) gl.texParameterf(A, x.TEXTURE_MAX_ANISOTROPY_EXT, GL.level == "low" ? 2 : 8);
+    if (x) gl.texParameterf(A, x.TEXTURE_MAX_ANISOTROPY_EXT, GL.q.tier ? 8 : 2);
     gl.bindTexture(A, null);
     return { t };
   }
@@ -3209,13 +2600,11 @@ const Terrain = (() => {
     gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
     gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
   }
-  let paper = null;
   function textures() {
     drop();
     T.h = image("f1", R.h);
     T.skin = image("f4", R.skin);
-    T.kind = layers([R.mat, R.sea, R.rim]);
-    T.chart = { t: GL.tex({ src: paper, mip: 1 }) };
+    T.kind = layers([R.mat, R.sea, R.rim, R.way]);
     T.grain = relievo();
   }
   function drop() {
@@ -3240,24 +2629,22 @@ const Terrain = (() => {
     fresh = true;
     return R;
   }
-  function load(S) {
+  /** Baut die Karte von S auf. Zwischen den Schritten darf der Browser Luft holen, siehe ahead(). */
+  function* build(S) {
     model(S);
+    yield;
     look = LOOK[R.biome] || LOOK.temperate;
     const bx = (R.box = [R.x0 + R.i0 * R.sx, R.z0 + R.j0 * R.sz, R.x0 + R.i1 * R.sx, R.z0 + R.j1 * R.sz]);
     tiles = pavement(R);
     skirt = fringe(tiles);
     cuts.set(walls(R, 1));
-    sides.set(walls(R, 4));
+    sides.set(walls(R, RIPPLE));
     // Karte: etwas größer als der Block und leicht verdreht
-    const w = bx[2] - bx[0] + 17,
-      h = bx[3] - bx[1] + 13,
-      a = 0.045;
-    R.paper = { w, h, c: Math.cos(a), s: Math.sin(a) };
-    paper = chart(R, S.n || "Uncharted", R.paper);
-    const q = 260;
-    desk.set(new Float32Array([-q, TABLE, -q, -q, TABLE, q, q, TABLE, -q, q, TABLE, -q, -q, TABLE, q, q, TABLE, q]));
+    const a = 0.045,
+      paper = { w: bx[2] - bx[0] + 11, h: bx[3] - bx[1] + 10, c: Math.cos(a), s: Math.sin(a) };
+    Table.load({ box: bx, paper, img: chart(R, S.n || "Uncharted", paper), seed: 1 + ((R.seed * 1e4) | 0) });
     ocean.set(rings(R));
-    R.col = lin3([...look.grass, look.floor, ...look.rock, look.sand, look.mud, ...look.bed, look.road, look.town, ...look.crop, look.cap, ...look.water, look.alga, look.lawn]);
+    R.col = lin3([...look.grass, look.floor, ...look.rock, look.sand, look.mud, ...look.bed, look.road, look.town, look.cap, ...look.water, look.alga, look.lawn, ...look.crop]);
     R.cut = lin3(look.cut);
     if (!hooked) {
       hooked = true;
@@ -3265,15 +2652,32 @@ const Terrain = (() => {
         IDX = {};
         T = {};
         [land, shore, shade, wave].forEach((s) => s.lost());
-        [cuts, sides, desk, ocean].forEach((m) => (m.vao = null));
+        [cuts, sides, ocean].forEach((m) => (m.vao = null));
         if (R) textures();
       });
     } else textures();
+    yield;
     NAT = nature();
     blocks = [];
     actors = [];
+    sow();
     strew();
+    for (const t of V.G) if (house(t)) yield void kit(house(t), 1);
     settle();
+  }
+  let early = null; // Stand, dessen Karte schon steht
+  /** Dieselben Schritte zum Durchlaufen, solange noch nichts gezeichnet wird. Ein load() mit gleichem Stand ist danach umsonst. */
+  function* ahead(S) {
+    early = null;
+    yield* build(S);
+    early = S;
+  }
+  function load(S) {
+    const e = early,
+      key = (S) => [S.W, S.H, S.n, S.seed, S.biome, Rules.lvl(S), ...S.G.map((t) => sign(t) + t.o)].join();
+    early = null;
+    if (e && key(e) == key(S)) V = S;
+    else for (const _ of build(S));
   }
   /** Harter Schnitt: Wasserstand, Farben und Leuchtfeuer sind im nächsten Bild schon dort, wo sie hinwollen. */
   function cut() {
@@ -3350,7 +2754,7 @@ const Terrain = (() => {
           morph.ride.push([A, d]);
         }
   }
-  const PLANES = [["h", 1], ["skin", 4], ["mat", 4], ["sea", 4], ["rim", 4]];
+  const PLANES = [["h", 1], ["skin", 4], ["mat", 4], ["sea", 4], ["rim", 4], ["way", 4]];
   /** Kopie aller Ebenen im Ausschnitt. */
   const grab = ([a0, a1, b0, b1]) =>
     PLANES.map(([k, n]) => {
@@ -3370,7 +2774,7 @@ const Terrain = (() => {
     });
     patch(T.h, R.h, ...morph.w);
     patch(T.skin, R.skin, ...morph.w);
-    [R.mat, R.sea, R.rim].forEach((d, i) => patch(T.kind, d, ...morph.w, i));
+    [R.mat, R.sea, R.rim, R.way].forEach((d, i) => patch(T.kind, d, ...morph.w, i));
     // Bauten, Bäume und Steine heben und senken sich mit dem Boden
     for (const a of actors) if (a.site || a.deco) a.y = a.k.name == "rig" ? 0 : height(R, a.x, a.site ? a.z - 0.4 : a.z) - (a.deco ? 0.01 : 0);
     for (const [A, d] of morph.ride) for (let n = 0; n < d.length; n++) A[n * IS + 7] = height(R, A[n * IS + 3], A[n * IS + 11]) + d[n];
@@ -3390,6 +2794,7 @@ const Terrain = (() => {
       if (x > R.x0 + a0 * R.sx - 1 && x < R.x0 + a1 * R.sx + 1 && z > R.z0 + b0 * R.sz - 1 && z < R.z0 + b1 * R.sz + 1) all.add(i);
     });
     strew(all);
+    sow();
     settle();
   }
 
@@ -3446,8 +2851,13 @@ const Terrain = (() => {
       follow(skirt, tiles);
       shore.fill(skirt.filter((f) => f.k.hi > -0.3 && see(f.k, 1.7, -0.5)));
     }
-    wave.fill(tiles.filter((k) => k.lo < 0.3 && see(k, 0, level)), RIPPLE);
+    choppy(tiles, cam && cam.eye);
+    wave.fill(tiles.filter((k) => k.lo < 0.3 && see(k, 0, level)), true);
+    Sea.frame(dt, env);
+    Table.frame();
     gather(cam);
+    Meadow.frame(cam);
+    Meadow.tread(dt, typeof Render != "undefined" ? Render.units : null, open);
     act(dt, env, cam);
   }
   function bindAll() {
@@ -3458,6 +2868,7 @@ const Terrain = (() => {
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, T.kind.t);
     gl.activeTexture(gl.TEXTURE14);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, T.grain.t);
+    Sea.bind();
   }
   const common = () => ({
     tSkin: 12,
@@ -3468,10 +2879,14 @@ const Terrain = (() => {
     uC: R.col,
     uE: R.cut,
     uF: look.form,
-    uS: [wetTop, pool, rush, GL.level == "low" ? 0 : 1],
+    uS: [wetTop, pool, rush, GL.q.tier ? 1 : 0],
     uX: R.box,
     uK: look.soak,
+    uN: [3, 9, 0, 0],
     uO: [open, open > 0.999 ? 1e3 : Math.pow(180, open) - 1, DUSK[0], 0],
+    uW: Sea.look,
+    uD: Sea.disc,
+    tSea: 22,
   });
   const api = {
     LOOK,
@@ -3480,6 +2895,7 @@ const Terrain = (() => {
     model,
     recast,
     load,
+    ahead,
     sync,
     cut,
     frame,
@@ -3492,31 +2908,32 @@ const Terrain = (() => {
       P.groundCast.use().set(common());
       shade.draw();
       drawKits();
+      Flora.draw();
     },
     solid() {
       if (!R) return;
       bindAll();
-      (GL.level == "low" ? P.groundLow : P.ground).use().set(common());
+      P.ground.use().set(common());
       land.draw();
       if (open > 0.002) shore.draw();
       if (open < 0.999) {
         P.cut.use().set(common());
         cuts.draw();
       }
-      if (open > 0.002) {
-        P.wide.use().set(common());
+      if (open > 0.002 && GL.pass != "depth") {
         GL.gl.disable(GL.gl.CULL_FACE);
-        ocean.draw();
-        P.sky.use().set({ uI: lens.ivp, uO: common().uO });
+        if (!GL.q.scene) P.wide.use().set(common()), ocean.draw(); // sonst in water(): Dort sieht sie den Grund
+        Sky.bind(P.sky.use()).set({ uI: lens.ivp, uO: common().uO });
         GL.gl.bindVertexArray(null);
         GL.gl.drawArrays(GL.gl.TRIANGLES, 0, 3);
         GL.gl.enable(GL.gl.CULL_FACE);
       }
-      GL.bind(12, T.chart.t);
-      if (open < 0.999) P.table.use().set({ tChart: 12, uX: R.box, uP: [(R.box[0] + R.box[2]) / 2, (R.box[1] + R.box[3]) / 2, R.paper.w / 2, R.paper.h / 2], uR: [R.paper.c, R.paper.s], uO: common().uO });
-      if (open < 0.999) desk.draw();
+      Table.solid(common().uO);
       P.flora.use().set({ uL: look.leaf });
       drawKits(P.flora);
+      Flora.draw({ uL: MOSS[R.biome] || MOSS.desert });
+      GL.bind(12, T.skin.t);
+      Meadow.draw(common());
     },
     water() {
       if (!R) return;
@@ -3526,12 +2943,24 @@ const Terrain = (() => {
       gl.polygonOffset(-0.5, -2);
       P.sea.use().set(common());
       wave.draw();
+      if (open > 0.002 && GL.q.scene) {
+        gl.disable(gl.CULL_FACE);
+        P.wide.use().set(common());
+        ocean.draw();
+        gl.enable(gl.CULL_FACE);
+      }
       gl.disable(gl.POLYGON_OFFSET_FILL);
       if (open > 0.5) return;
       P.side.use().set(common());
       sides.draw();
     },
     h: (x, z) => (R ? height(R, x, z) : 0),
+    /** Schlag am Ort oder null, siehe oben: für stehendes Getreide. */
+    plot: (x, z) => (R ? plot(R, x, z) : null),
+    /** So hoch heben die Wellen das Wasser hier gerade über den Pegel. */
+    swell: (x, z) => (R ? Sea.swell(x, z, level - height(R, x, z)) : 0),
+    /** So hoch schlagen die Wellen hier höchstens. */
+    crest: (x, z) => (R ? Sea.crest(level - height(R, x, z)) : 0),
     sight,
     get level() {
       return level;
@@ -3550,7 +2979,7 @@ const Terrain = (() => {
       return skirt;
     },
     get stats() {
-      return { tiles: tiles.length, land: land.tris, shade: shade.tris, wave: wave.tris, grid: [R.nx, R.ny], cuts: cuts.n / 3, props: [...kits.values()].reduce((n, k) => n + k.parts.reduce((m, p) => m + (p.B.n * p.B.m.n) / 3, 0), 0) | 0, items: [...kits.values()].reduce((n, k) => n + k.parts[0].B.n, 0) };
+      return { tiles: tiles.length, land: land.tris, shade: shade.tris, wave: wave.tris, grid: [R.nx, R.ny], cuts: cuts.n / 3, props: [...kits.values()].reduce((n, k) => n + k.parts.reduce((m, p) => m + (p.B.n * p.B.m.n) / 3, 0), 0) | 0, plants: Flora.count(), items: [...kits.values()].reduce((n, k) => n + k.parts[0].B.n, 0) };
     },
     /** Gibt Texturen und Stapel frei; load() baut alles neu. */
     free() {

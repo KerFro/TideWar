@@ -284,8 +284,11 @@ describe("Menüs", { concurrency: 2 }, () => {
         assert.equal(S.lvl, 1);
       });
       await t.test("Pause: Handbuch und Einstellungen führen zurück, Escape führt ins Spiel", async () => {
-        await P.waitFor("Game.phase == 'plan'", 8000);
+        await P.waitFor("Game.phase == 'plan' && Cinema.opening", 8000);
         await P.eval("document.getElementById('c').focus(); 0");
+        await P.key("Escape"); // die erste überspringt nur den Auftakt
+        await P.waitFor("!Cinema.opening", 3000);
+        assert.equal(await P.eval("Menu.page"), "");
         await P.key("Escape");
         await at("pause");
         const aim = () => P.eval(`document.querySelector("${LIVE}.m-aim").textContent`);
@@ -941,7 +944,7 @@ describe("Menüs", { concurrency: 2 }, () => {
                 v.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: B.y + 40 }));
                 // Mit „Less motion“ steht alles erst nach zwei, drei Bildern an seinem Platz
                 const off = () => { const c = v.querySelector(".cross .c1").getBoundingClientRect(); return Math.abs(c.x + c.width / 2 - x) > 1.5; };
-                for (let i = 0; i < 8 && (i < 3 || off()); i++) await new Promise((r) => requestAnimationFrame(r));
+                for (let i = 0; i < 90 && (i < 3 || off()); i++) await new Promise((r) => requestAnimationFrame(r));
                 const tip = document.querySelector("${LIVE}.m-tip"), r = tip.getBoundingClientRect();
                 if (tip.querySelector("b").textContent != (e.textContent == "Start" ? "At the start" : "Round " + e.textContent)) bad.push("Runde " + e.textContent + " liest " + tip.querySelector("b").textContent);
                 if (off()) bad.push("Fadenkreuz neben Runde " + e.textContent);

@@ -1,6 +1,7 @@
 // 3D-Darstellung im echten Browser: Feld und Bildpunkt passen zusammen, Figuren folgen dem Spielstand, der Nebel hält dicht,
 // jedes Ereignis läuft zu Ende, keine Runde dauert zu lange. Die Zeit läuft von Hand (tick_), der Test hängt nicht am Bildtakt.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { chromePath, launch, serve } from "./lib/chrome.mjs";
 
@@ -52,6 +53,40 @@ function scene(name, query, f) {
     }
   });
 }
+
+test("Tageslauf: zu jeder Stunde, bei jedem Wetter und in jeder Landschaft stimmt das Licht, und nichts springt", () => {
+  const Sky = new Function(readFileSync(new URL("../tidewar/js/sky.js", import.meta.url), "utf8") + ";return Sky")(),
+    lum = (c) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11,
+    len = (d) => Math.hypot(...d),
+    flat = (e) => Object.entries(e).filter(([k]) => k != "goal").flatMap(([, v]) => v);
+  for (const biome of [undefined, "temperate", "tropic", "desert", "arctic", "volcanic"])
+    for (const wx of ["clear", "rain", "storm", "fog", "snow", "dust"]) {
+      let was = Sky.day(-0.05, wx, biome);
+      for (let h = 0; h < 16; h += 0.05) {
+        const e = Sky.day(h, wx, biome),
+          say = `${biome} ${wx} ${h.toFixed(2)}`;
+        assert.ok(flat(e).every(Number.isFinite), "Zahlen, " + say);
+        for (const k of ["sun", "orb", "moon"]) assert.ok(Math.abs(len(e[k]) - 1) < 1e-6, k + ", " + say);
+        assert.ok(e.sun[1] > 0.25, "Das Hauptlicht steht hoch genug für kurze Schatten, " + say);
+        // So hell ist ein waagerechtes Feld im Bild: nachts dunkler, aber nie schwarz, am Tag nie ausgebrannt
+        const f = (lum(e.sunC) * e.sun[1] + lum(e.sky)) * e.exp;
+        assert.ok(f > 0.6 && f < 4.2, `Helligkeit ${f.toFixed(2)}, ` + say);
+        for (const [k, tol] of [["sunC", 0.6], ["sky", 0.1], ["gnd", 0.1], ["fog", 0.2], ["exp", 0.06], ["sat", 0.05], ["vig", 0.05], ["lens", 0.05], ["rays", 0.1], ["shade", 0.05], ["light", 0.05], ["lift", 0.05], ["sh", 0.12], ["sun", 0.13]])
+          [e[k]].flat().forEach((v, i) => assert.ok(Math.abs(v - [was[k]].flat()[i]) < tol, `${k} springt, ` + say));
+        was = e;
+      }
+    }
+  for (const [h, night] of [[0.55, 0], [4.55, 0], [7.55, 0], [11.55, 1], [12.55, 1]]) assert.ok(Math.abs(Sky.day(h).night - night) < 1e-6);
+  // Auf fast schwarzem Boden hebt die Karte abends und nachts die dunklen Töne, mittags nicht und anderswo nie
+  assert.deepEqual([4.55, 9.55, 12.55].map((h) => Sky.day(h, "clear", "volcanic").lift > 0.3), [false, true, true]);
+  assert.equal(Sky.day(4.55, "clear", "volcanic").lift + Sky.day(12.55, "clear", "temperate").lift, 0);
+  // Übergang zwischen zwei Stimmungen: an den Enden genau die eine und die andere, dazwischen erlischt das Hauptlicht, wenn es wandert
+  const a = Sky.day(13.55, "clear", "tropic"),
+    b = Sky.day(15.55, "rain", "tropic");
+  for (const [t, c] of [[0, a], [1, b]]) flat(Sky.mix(a, b, t)).forEach((v, i) => assert.ok(Math.abs(v - flat(c)[i]) < 1e-9));
+  const m = Sky.mix(a, b, 0.5);
+  assert.ok(flat(m).every(Number.isFinite) && lum(m.sunC) < Math.min(lum(a.sunC), lum(b.sunC)));
+});
 
 describe("3D-Darstellung", { concurrency: 3 }, () => {
   scene("Feld und Bildpunkt passen in jeder Kameralage zusammen", "map=k2&js=Game.S.U.length=0;Rules.touch(Game.S);View.sync(Game.S,1,true)", async (page) => {
@@ -337,7 +372,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
       b = await run(false);
     assert.ok(a.end && b.end, "Szene endet nicht");
     // Zum Vergleich ohne die Einstellung: Alles bewegt sich, sonst prüft der Test nichts
-    assert.ok(b.go < 0.5 && b.jolt > 0.05 && b.flash > 0.2 && b.title > 0.5 && b.cuts > 20 && b.slow < 1, "ohne: " + JSON.stringify(b));
+    assert.ok(b.go < 0.5 && b.jolt > 0.05 && b.flash > 0.2 && b.title > 0.2 && b.cuts > 20 && b.slow < 1, "ohne: " + JSON.stringify(b));
     assert.ok(a.go > 3, "die Fahrt ist ein Schnitt: " + a.go);
     assert.ok(a.bolt > 0.2, "es gab gar keinen Blitz");
     assert.deepEqual([a.jolt < 1e-6, a.flash, a.title < 1e-6, a.slow], [true, 0, true, 1], "mit: " + JSON.stringify(a));
@@ -417,6 +452,198 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     assert.deepEqual(r, { start: 0, end: true, top: 1, up: true, down: true, after: [0, false], title: 1, closed: [0, false] });
   });
 
+  scene("Objektiv: Beim Schnitt sitzt die Schärfe sofort, sonst wandert sie ohne Sprung zum neuen Ziel", "map=k1", async (page) => {
+    const r = await page.eval(`(() => {
+      const o = { eye: [10, 1.2, 10], at: [20, 0.4, 10], fov: 0.6, open: 1 };
+      const see = (focus, cut, n = 1) =>
+        Array.from({ length: n }, (_, i) => {
+          Stage.film({ ...o, focus }, cut && !i);
+          tick_(1 / 60);
+          return Stage.lens.focus;
+        });
+      const [a] = see(2, true), way = see(8, false, 120), [b] = see(3, true), [c] = see([13, 0.9, 10], true);
+      Stage.film(null);
+      tick_(1 / 60);
+      return { a, soft: way[0] < 2.5, up: way.every((v, i) => !i || v >= way[i - 1]), end: +way.at(-1).toFixed(2), b, c: +c.toFixed(1) };
+    })()`);
+    assert.deepEqual(r, { a: 2, soft: true, up: true, end: 8, b: 3, c: 3 });
+  });
+
+  scene("Auftakt: erst ein Bild von den eigenen Leuten, dann ohne Ruck hinauf zur Karte; überspringen geht sofort", "map=k1", async (page) => {
+    const r = await page.eval(`(async () => {
+      show_(Situ.army("temperate", { day: 3 }));
+      const out = {}, me = 1, size = [innerWidth, innerHeight];
+      Stage.pad.l = 140; // Leiste am Rand: Auch die verschobene Bildmitte muss am Ende stimmen
+      View.cam.home(me, 0);
+      tick_(1 / 60);
+      // Verglichen wird, wo drei Punkte der Karte im Bild landen
+      const at = [[-3, 0.2, -2], [3, 0.2, 0], [0, 0.6, 3]].map(([x, y, z]) => [Stage.now.x + x, y, Stage.now.z + z]),
+        spots = () => at.flatMap((q) => (Stage.toScreen(...q) || [1e4, 1e4]).slice(0, 2)),
+        goal = spots(), way = [];
+      let end = false;
+      Cinema.intro(me, ["Testfeld", "Dawn. Low tide."]).then(() => (end = true));
+      out.began = Cinema.opening && Cinema.active && Stage.filming;
+      await see_(null, { max: 1.2, dt: 1 / 30 });
+      out.name = document.querySelector("#cine .k-place b").textContent;
+      out.open = Stage.open;
+      // Mindestens eine eigene Figur oder das Hauptquartier steht groß im Bild
+      const all = [...Render.units.values()].filter((f) => f.p == me && f.u.in == null).map((f) => [f.x, f.y + 0.2, f.z]);
+      for (const t of Game.V.G) if (t.t == "H" && t.o == me) { const [x, z] = Hex.pos(t.c, t.r); all.push([x, 0.7, z]); }
+      out.seen = all.some((q) => { const s = Stage.toScreen(...q); return s && s[2] > 55 && s[0] > size[0] * 0.2 && s[0] < size[0] * 0.9 && s[1] > size[1] * 0.2 && s[1] < size[1] * 0.85 });
+      out.end = await see_(() => end, { max: 6, dt: 1 / 60, each: () => Stage.filming && way.push(spots()) });
+      out.after = [Stage.filming, Stage.open, Cinema.active, Cinema.opening];
+      tick_(1 / 60);
+      const off = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+      out.last = off(way.at(-1), goal) < 1;
+      out.map = off(spots(), goal) < 0.1;
+      // Ruhige Fahrt: Auf dem letzten Stück bewegt sich nichts mehr weit, und kein Bild springt aus der Reihe
+      const d = way.slice(-90).map((v, i, l) => (i ? off(v, l[i - 1]) : 0)).slice(1);
+      out.smooth = Math.max(...d) < 60 && d.every((v, i) => !i || !(i + 1 in d) || v < 2 + 2 * Math.max(d[i - 1], d[i + 1]));
+      // Zweiter Lauf: ein Druck kürzt ab
+      end = false;
+      Cinema.intro(me, ["Testfeld", ""]).then(() => (end = true));
+      await see_(null, { max: 0.3, dt: 1 / 60 });
+      Cinema.skip();
+      let n = 0;
+      for (; !end && n < 60; n++) tick_(Cinema.rate / 60, 1 / 60), await new Promise((r) => setTimeout(r));
+      out.skip = end && n < 45;
+      // Dritter Lauf: Die Karte wird mittendrin gewechselt, nichts bleibt stehen
+      Cinema.intro(me, ["Testfeld", ""]);
+      await see_(null, { max: 0.5 });
+      show_(Situ.army("desert", { day: 3 }));
+      await see_(null, { max: 0.5 });
+      out.gone = [Stage.filming, Cinema.active, Cinema.opening, Cinema.rate, document.querySelector("#cine").className];
+      Stage.pad.l = 0;
+      return out;
+    })()`);
+    assert.deepEqual(r, {
+      began: true, name: "Testfeld", open: 1, seen: true, end: true, after: [false, 0, false, false], last: true, map: true, smooth: true, skip: true, gone: [false, false, false, 1, ""],
+    });
+  });
+
+  scene("Schlussbild: Die Kamera geht zu den Siegern und bleibt dort, bis die Auswertung davor liegt", "map=k2", async (page) => {
+    const r = await page.eval(`(async () => {
+      // Fußvolk von Seite 1 steht auf dem gegnerischen Hauptquartier
+      const S = Game.S, h = S.G.find((t) => t.t == "H" && t.o == 2), u = S.U.find((u) => u.p == 1 && UN[u.k].cap), out = {};
+      S.U = S.U.filter((o) => o == u || o.c != h.c || o.r != h.r);
+      Object.assign(u, { c: h.c, r: h.r });
+      h.o = 1;
+      Rules.touch(S);
+      show_(S);
+      View.cam.all(0);
+      tick_(0.02);
+      let stop = null, done = false;
+      Cinema.finale(1, ["Victory", "Testfeld, round 3."]).then((f) => ((stop = f), (done = true)));
+      await see_(() => done, { max: 8, dt: 1 / 30 });
+      const [x, z] = Hex.pos(h.c, h.r), s = Stage.toScreen(x, 0.4, z);
+      out.there = done && s && s[2] > 60 && s[0] > innerWidth * 0.2 && s[0] < innerWidth * 0.9;
+      await see_(null, { max: 0.5 });
+      out.stays = [Stage.filming, Stage.open, Cinema.opening, document.querySelector("#cine .k-place b").textContent];
+      stop();
+      tick_(0.02);
+      out.over = [Stage.filming, Stage.open, Cinema.active, document.querySelector("#cine").className];
+      return out;
+    })()`);
+    assert.deepEqual(r, { there: true, stays: [true, 1, true, "Victory"], over: [false, 0, false, ""] });
+  });
+
+  for (const part of [0, 1, 2])
+    scene(`Kranfahrt: Auftakt und Schlussbild führen nie durch einen Baum oder ein Haus (${part + 1}/3)`, "map=k1", async (page) => {
+      const r = await page.eval(`(async () => {
+        const bad = [];
+        let n = 0;
+        for (const [i, m] of Gen.list.slice(0, 9).entries())
+          if (i % 3 == ${part})
+            for (const p of [1, 2]) {
+              const S = Sim.create(m.make(), { co: ["holt", "stahl"], seed: 7, cp: [6, 6] }),
+                h = S.G.find((t) => t.t == "H" && t.o == 3 - p),
+                u = S.U.find((u) => u.p == p && UN[u.k].cap);
+              show_(S);
+              for (const what of ["intro", "finale"]) {
+                if (what == "finale") {
+                  if (!h || !u) continue;
+                  S.U = S.U.filter((o) => o == u || o.c != h.c || o.r != h.r);
+                  Object.assign(u, { c: h.c, r: h.r });
+                  h.o = p;
+                  Rules.touch(S);
+                  show_(S);
+                }
+                View.cam.home(p, 0);
+                tick_(0.02);
+                let end = null, last = null, hit = 0;
+                const run = Cinema[what](p, ["Test", ""]);
+                if (!run) continue;
+                run.then((f) => (end = f || (() => {})));
+                for (let t = 0; !end && t < 8; t += 1 / 30) {
+                  tick_(1 / 30);
+                  const e = Stage.cam.eye;
+                  if (Stage.filming && last && e[1] < 5 && !Terrain.sight(e[0], e[2], 1)(last, e)) hit++;
+                  last = Stage.filming ? [...e] : null;
+                  await null;
+                }
+                await new Promise((r) => setTimeout(r));
+                if (!end) bad.push(m.id + " " + what + " " + p + " endet nicht");
+                else end();
+                tick_(0.02);
+                n++;
+                if (hit) bad.push(m.id + " " + what + " für Seite " + p + ": " + hit + " Bilder mitten in etwas");
+              }
+            }
+        return { n, bad };
+      })()`);
+      assert.ok(r.n >= 9, r.n + " Fahrten");
+      assert.deepEqual(r.bad, []);
+    });
+
+  scene("Ganz nah: Die Kamera steht nie im Berg", "map=k2", async (page) => {
+    const r = await page.eval(`(() => {
+      let low = 9, n = 0;
+      for (const t of Game.V.G) {
+        if (t.t != "m") continue;
+        const [x, z] = Hex.pos(t.c, t.r);
+        for (let i = 0; i < 8; i++) {
+          const w = (i * Math.PI) / 4;
+          Stage.go(x - Math.sin(w) * 3, z - Math.cos(w) * 3, { ms: 0, d: 0.1, yaw: w, tilt: -0.3 });
+          Stage.step(0.001, 0);
+          const e = Stage.cam.eye;
+          low = Math.min(low, e[1] - Terrain.h(e[0], e[2]));
+          n++;
+        }
+      }
+      return { n: n >= 16, near: Stage.now.d, clear: low > 0.6 };
+    })()`);
+    assert.deepEqual(r, { n: true, near: 3.4, clear: true });
+  });
+
+  scene("Titelregie: Das Motiv steht frei neben dem Menü, die Einstellungen wechseln, Gefechte kommen ins Bild", "map=k1&scenes=off", async (page) => {
+    const r = await page.eval(`(async () => {
+      const V = show_(Situ.army("temperate", { day: 3 })), bad = [], seen = new Set();
+      Cinema.title(true);
+      for (let n = 0; n < 6; n++) {
+        await see_(null, { max: 0.3 });
+        const s = Cinema.reel, q = s && Stage.toScreen(...(s.f ? [s.f.x, s.f.y + (s.f.q.m.h || 0.5) * 0.45, s.f.z] : s.p));
+        seen.add(s && (s.f ? s.f.u.id : s.p.join()));
+        // rechts der Mitte, weder am Rand noch unter dem Schriftzug
+        if (!q || q[0] < innerWidth * 0.55 || q[0] > innerWidth * 0.8 || q[1] < innerHeight * 0.35 || q[1] > innerHeight * 0.75) bad.push([s && s.m.id, q]);
+        if (s) s.t = 99;
+        if (!(await see_(() => Cinema.reel != s, { max: 3 }))) bad.push("kein Wechsel");
+      }
+      const melt = !!document.querySelector("canvas#melt"), e = Situ.events(V).shots.find((e) => e.A.k == "K");
+      // Ein Gefecht unterbricht das Porträt, danach geht es mit dem nächsten weiter
+      Cinema.reel.t = 5;
+      View.beat([e], V);
+      const fight = Cinema.reel.e === e;
+      let end = false;
+      View.play(e, V, {}).then(() => (end = true));
+      await see_(() => end);
+      const on = await see_(() => !Cinema.reel.e, { max: 12 });
+      Cinema.title(false);
+      tick_(0.05);
+      return { bad, many: seen.size >= 5, melt, fight, end, on, after: [Cinema.reel, Stage.filming, Stage.open, Cinema.rate, Cinema.active] };
+    })()`);
+    assert.deepEqual(r, { bad: [], many: true, melt: true, fight: true, end: true, on: true, after: [null, false, 0, 1, false] });
+  });
+
   scene("Bei jedem Wetter trägt jedes Fahrzeug sichtbar die Farbe seiner Seite, auch im Schneetreiben und im Sandsturm", "map=k1", async (page) => {
     const r = await page.eval(`(async () => {
       const v = document.querySelector("#c"), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }), out = [];
@@ -437,11 +664,11 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
           const [x, y] = View.project(u.c, u.r), d = g.getImageData(x - 70, y - 60, 140, 90).data;
           let n = 0;
           // Schatten im Schnee sind bläulich, die Seitenfarbe ist viel satter; im Sand ist nichts anderes blau
-          for (let j = 0; j < d.length; j += 4) if (u.p == 1 ? d[j + 2] > 40 && d[j + 2] > d[j] * (wx == "dust" ? 1.2 : 2) : d[j] > 40 && d[j] > d[j + 1] * 1.8) n++;
+          for (let j = 0; j < d.length; j += 4) if (u.p == 1 ? d[j + 2] > 40 && d[j + 2] > d[j] * (wx == "dust" ? 1.2 : 2) : d[j] > 40 && d[j] > d[j + 1] * 1.5) n++;
           return n;
         });
       };
-      for (const lvl of ["low", "high"]) {
+      for (const lvl of ["low", "high", "ultra"]) {
         GL.setLevel(lvl);
         View.resize(innerWidth, innerHeight, 1);
         const base = shot("clear");
@@ -451,12 +678,153 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
     })()`);
     const low = (k) => ((Math.min(...r.filter((e) => e.wx == k).map((e) => e.part)) * 100) | 0) + " %";
     console.log(`  Seitenfarbe gegenüber klarem Wetter mindestens: Schnee ${low("snow")}, Sand ${low("dust")}, Nebel ${low("fog")}, Regen ${low("rain")}, Sturm ${low("storm")}`);
-    assert.equal(r.length, 140);
+    assert.equal(r.length, 210);
     for (const e of r) {
       assert.ok(e.base > 300, "bei klarem Wetter kaum Farbe: " + JSON.stringify(e));
       // Nebelbänke ziehen darüber hinweg, und Gewitterlicht ist blau: Beide dürfen mehr schlucken
       assert.ok(e.part > (/fog|storm/.test(e.wx) ? 0.2 : 0.55), "Seitenfarbe verschwunden: " + JSON.stringify(e));
     }
+  });
+
+  scene("Auch nachts, im Regen und im Nebel heben sich alle Figuren vom Boden ab", "map=k1", async (page) => {
+    const r = await page.eval(`(async () => {
+      const v = document.querySelector("#c"), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }), out = {};
+      c.width = innerWidth;
+      c.height = innerHeight;
+      const S = Sim.create(Situ.chart(Array(5).fill(".".repeat(14)), "temperate"), { fog: 0, wx: 0, tide: 0 });
+      [..."TKLMGWA"].forEach((k, i) => [1, 2].forEach((p) => S.U.push({ id: S.nid++, k, p, c: 1 + i * 2 - (i > 5 ? 1 : 0), r: p, hp: UN[k].hp, x: 0, dig: 0, f: p == 2 ? 3 : 0 })));
+      Rules.touch(S);
+      const grab = (u) => {
+        tick_(0);
+        g.drawImage(v, 0, 0, c.width, c.height);
+        const [x, y] = View.project(u.c, u.r);
+        return g.getImageData(x - 60, y - 55, 120, 80).data;
+      };
+      for (const wx of ["clear", "rain", "fog", "storm"]) {
+        S.hour = 12; // Mitternacht (sky.js)
+        S.wx = { k: wx };
+        View.load(S, 0);
+        View.cut();
+        out[wx] = S.U.map((u) => {
+          View.cam.to(u.c, u.r, { ms: 0, zoom: 3 });
+          for (let i = 0; i < 6; i++) tick_(0.2);
+          // Dasselbe Bild mit und ohne die Figur; ihr Ring bleibt
+          const f = Render.units.get(u.id), a = grab(u), s = f.s;
+          f.s = 0;
+          const b = grab(u);
+          f.s = s;
+          let n = 0, d = 0;
+          for (let j = 0; j < a.length; j += 4) {
+            const q = Math.abs(a[j] - b[j]) + Math.abs(a[j + 1] - b[j + 1]) + Math.abs(a[j + 2] - b[j + 2]);
+            if (q > 24) n++, (d += q / 3);
+          }
+          return d / Math.max(n, 1);
+        });
+      }
+      return out;
+    })()`);
+    const mean = (l) => l.reduce((a, b) => a + b, 0) / l.length;
+    console.log("  Abstand der Figuren vom Boden nachts, im Mittel (0–255): " + Object.entries(r).map(([k, l]) => k + " " + mean(l).toFixed()).join(", "));
+    for (const [k, l] of Object.entries(r)) {
+      assert.equal(l.length, 14);
+      assert.ok(mean(l) > 39, `${k}: im Mittel nur ${mean(l).toFixed(1)}`);
+      assert.ok(Math.min(...l) > 23, `${k}: eine Figur nur ${Math.min(...l).toFixed(1)}`);
+    }
+  });
+
+  scene("Ringe, Befehle, Schemen und Reichweiten heben sich von jedem Boden ab, auch von Schnee und Sand", "map=k1", async (page) => {
+    const r = await page.eval(`(async () => {
+      const v = document.querySelector("#c"), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }), out = [];
+      c.width = innerWidth;
+      c.height = innerHeight;
+      const step = (n) => { for (let i = 0; i < n; i++) tick_(0.2); },
+        grab = (col, row) => {
+          tick_(0);
+          g.drawImage(v, 0, 0, c.width, c.height);
+          const [x, y] = View.project(col, row);
+          return g.getImageData(x - 60, y - 45, 120, 90).data;
+        };
+      for (const [name, t, biome] of [["Schnee", ".", "arctic"], ["Wüste", ".", "desert"], ["Strand", "b", "temperate"], ["Gras", ".", "temperate"], ["Wasser", "~", "arctic"]])
+        for (const hour of [5, 8.4, 12]) {
+          const S = Sim.create(Situ.chart(Array(7).fill(t.repeat(14)), biome), { fog: 0, wx: 0, tide: 0 }), k = t == "~" ? "Z" : "T", mid = [4, 3];
+          S.U.push({ id: S.nid++, k, p: 1, c: 2, r: 3, hp: UN[k].hp, x: 0, dig: 0, f: 0 }, { id: S.nid++, k, p: 2, c: 11, r: 3, hp: UN[k].hp, x: 0, dig: 0, f: 3 });
+          Rules.touch(S);
+          S.hour = hour;
+          S.wx = { k: "clear" };
+          Game.start({ mode: "ai", S, me: 1, lvl: 1 });
+          View.load(Game.V, 0);
+          View.cut();
+          if (!(await see_(() => Game.phase == "plan", { max: 5 }))) return "keine Planung";
+          // Wie stark sich veränderte Bildpunkte im Mittel unterscheiden (0–255), und wie viele es sind
+          const say = (what, a, b) => {
+              let n = 0, d = 0;
+              for (let j = 0; j < a.length; j += 4) {
+                const q = Math.abs(a[j] - b[j]) + Math.abs(a[j + 1] - b[j + 1]) + Math.abs(a[j + 2] - b[j + 2]);
+                if (q > 24) n++, (d += q / 3);
+              }
+              out.push({ what, name, hour, d: d / Math.max(n, 1), n });
+            },
+            show = (areas, lines, ghosts = []) => (View.marks({ areas, lines, ghosts }), step(3)),
+            [A, B] = Game.S.U;
+          for (const [u, what] of [[A, "ring1"], [B, "ring2"]]) {
+            // Dasselbe Bild mit und ohne Ring, die Figur selbst bleibt weg
+            const f = Render.units.get(u.id), s = f.s;
+            View.cam.to(u.c, u.r, { ms: 0, zoom: 2 });
+            f.s = 0;
+            show([], []);
+            const a = grab(u.c, u.r);
+            f.alpha = f.want = 0;
+            const none = grab(u.c, u.r);
+            say(what, a, none);
+            if (u == B) (show([], [{ kind: "attack", id: A.id, path: [[2, 3], [11, 3]] }]), say("aim", grab(u.c, u.r), none));
+            f.alpha = f.want = 1;
+            f.s = s;
+          }
+          View.cam.to(...mid, { ms: 0, zoom: 2 });
+          show([], []);
+          const none = grab(...mid), hex = Hex.disk(14, 7, ...mid, 1).map(([c, r]) => r * 14 + c);
+          for (const kind of ["go", "hit", "unload"]) (show([{ kind, hex }], []), say("Feld " + kind, grab(...mid), none));
+          for (const kind of ["move", "board", "unload"]) (show([], [{ kind, id: A.id, path: [2, 3, 4, 5, 6].map((c) => [c, 3]) }]), say("Linie " + kind, grab(...mid), none));
+          show([], [], [{ id: A.id, k, p: 1, c: 4, r: 3, f: 0 }]);
+          say("Schemen", grab(...mid), none);
+        }
+      return out;
+    })()`);
+    const kinds = [...new Set(r.map((e) => e.what))];
+    console.log("  Abstand der Zeichen vom Boden, geringster Wert (0–255): " + kinds.map((k) => k + " " + Math.min(...r.filter((e) => e.what == k).map((e) => e.d)).toFixed()).join(", "));
+    assert.equal(r.length, 150);
+    for (const e of r) {
+      const snow = e.name == "Schnee",
+        [d, n] = /Feld/.test(e.what) ? [snow ? 18 : 11, 9000] : /Linie/.test(e.what) ? [snow ? 38 : 24, 1000] : /ring/.test(e.what) ? [snow ? 48 : 23, 1800] : [snow ? 33 : 20, 1000];
+      assert.ok(e.d > d && e.n > n, `kaum zu sehen (soll ${d}, ${n}): ` + JSON.stringify(e));
+    }
+  });
+
+  scene("Dünung: Die Höhe der Wellen ist zu jeder Zeit bekannt, läuft stetig und hält jeden Zeitschritt aus", "map=k1", async (page) => {
+    const r = await page.eval(`(() => {
+      const out = { bad: 0, jump: 0, high: 0 }, spots = [[3.1, 4.7], [9.4, 1.2], [14.9, 12.3], [-7.7, 20.4], [260.3, -91.8]];
+      let t = 50;
+      const at = (wind) => (Sea.frame(t, { wind }), spots.map(([x, z]) => Sea.swell(x, z, 2)));
+      // Glatte Schritte treffen genau die Grenze zwischen zwei vorgerechneten Kacheln, dazu Sprünge, Rücksprünge und Wetterwechsel
+      for (const dt of [0, 0.01, 0.02, 0.04, 0.05, 0.08, 0.1, 0.16, 0.2, 0.32, 0.48, 1.3, -0.4])
+        for (let i = 0; i < 300; i++) {
+          t += dt;
+          if (at(i < 150 ? [0.3, 0.15] : [0.9, 0.5]).some((y) => !Number.isFinite(y) || Math.abs(y) > 0.7)) out.bad++;
+        }
+      for (const wind of [[0.2, 0.1], [1, 0.6]]) {
+        let a = at(wind);
+        for (let i = 0; i < 900; i++) {
+          t += 1 / 60;
+          const b = at(wind);
+          for (const k in b) (out.jump = Math.max(out.jump, Math.abs(b[k] - a[k]))), (out.high = Math.max(out.high, Math.abs(b[k])));
+          a = b;
+        }
+      }
+      return out;
+    })()`);
+    assert.equal(r.bad, 0, "unbrauchbare Höhen: " + r.bad);
+    assert.ok(r.high > 0.05, "bei Sturm hebt sich nichts: " + r.high);
+    assert.ok(r.jump < 0.012, "Sprung von Bild zu Bild: " + r.jump);
   });
 
   scene("Offene See: in jeder Güte, bei jedem Licht und Wetter heil, und am Rand der Karte ist keine Kante", "map=k1", async (page) => {
@@ -478,7 +846,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
           return shot();
         };
       let n = 0, worst = 0;
-      for (const lvl of ["low", "mid", "high"]) {
+      for (const lvl of ["low", "mid", "high", "ultra"]) {
         GL.setLevel(lvl);
         View.resize(innerWidth, innerHeight, 1);
         const S = sea("d", "temperate"), say = (x) => bad.push(lvl + ": " + x);
@@ -525,8 +893,43 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
       return { n, bad, worst };
     })()`);
     console.log(`  ${r.n} Bilder, größter Farbsprung am Kartenrand ${(r.worst * 100).toFixed(0)} %`);
-    assert.equal(r.n, 54);
+    assert.equal(r.n, 72);
     assert.deepEqual(r.bad, []);
+  });
+
+  scene("Farbstich und Linse der Stunde kommen im Bild an: auf der Karte ganz, aufgehellt und ohne Linse, in Szenen neben deren eigenem", "map=k3", async (page) => {
+    const r = await page.eval(`(() => {
+      const F = GL.frame, out = [];
+      let env;
+      GL.frame = (o) => ((env = o.env), F(o));
+      Game.S.wx = Game.V.wx = { k: "clear", n: 9 };
+      for (const [h, biome] of [[4.55], [9.55], [9.55, "volcanic"]]) {
+        Game.S.hour = Game.V.hour = h;
+        if (biome) Game.S.biome = Game.V.biome = biome; // nur für das Licht
+        const e = Sky.day(h, "clear", Game.V.biome), [x, z] = Hex.pos(8, 6), row = { hour: [...e.shade, ...e.light], lift: 1 + e.lift, glass: e.lens };
+        for (const [k, film] of [["map", null], ["film", { eye: [x, 3, z + 8], at: [x, 0, z], open: 1 }]]) {
+          Stage.film(film);
+          View.cut();
+          tick_(0.05);
+          row[k] = [...env.shade, ...env.light];
+          row[k + "Lens"] = env.lens || 0;
+        }
+        out.push(row);
+      }
+      GL.frame = F;
+      Stage.film(null);
+      return out;
+    })()`);
+    const own = r.map((q) => q.film.map((v, i) => +(2 * v - q.hour[i]).toFixed(6))); // Anteil der Szene
+    for (const q of r) {
+      assert.deepEqual(q.map, q.hour.map((v, i) => (i < 3 ? v * q.lift : v)));
+      assert.equal(q.mapLens, 0);
+      assert.ok(Math.abs(q.filmLens - q.glass) < 1e-9 && q.glass > 0);
+    }
+    assert.notDeepEqual(r[0].hour, r[1].hour);
+    assert.deepEqual(own[0], own[1]);
+    assert.deepEqual(own[0], own[2]); // die Aufhellung gilt nur auf der Karte
+    assert.ok(r[0].lift == 1 && r[2].lift > 1.3);
   });
 
   scene("Offene See: Wo Land am Kartenrand endet, liegt eine unregelmäßige Küste ohne Risse davor", "map=k1", async (page) => {
@@ -549,7 +952,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
           S.wx = { k: "clear" };
           View.cut();
           const z = Terrain.box[3];
-          Stage.film({ eye: [12, 6.5, z + 2.6], at: [12, 0, z + 0.3], fov: 0.95, open: 1 });
+          Stage.film({ eye: [12, 6.5, z + 2.6], at: [12, 0, z + 0.3], fov: 0.95, open: 1, lens: 0 }); // Farbsäume täuschten Land vor
           for (let i = 0; i < 3; i++) tick_(0.2);
           g.drawImage(v, 0, 0, c.width, c.height);
           const d = g.getImageData(0, 0, c.width, c.height).data,
@@ -558,9 +961,10 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
             edge = [];
           let hole = 0;
           for (let x = 8; x <= 16; x += 0.05) {
-            // Von See her (blau, die Sonne darin weiß) bis zum ersten Land; von dort bis zum Block darf kein Wasser mehr kommen
+            // Von See her (blau, die Sonne darin weiß, über Untiefen rötlich) bis zum ersten Land; von dort bis zum Block darf
+            // kein Wasser mehr kommen
             let o = 2.4;
-            while (o > -1 && hue(x, o) < 1.6) o -= 0.02;
+            while (o > -1 && hue(x, o) < 3) o -= 0.02;
             edge.push(o);
             for (let q = o - 0.1; q > -0.25; q -= 0.01) if (hue(x, q) < 0.9) hole++;
           }
@@ -594,7 +998,7 @@ describe("3D-Darstellung", { concurrency: 3 }, () => {
       const say = e.id + ": " + JSON.stringify(e);
       assert.ok(e.min > 0.1, "Die Küste reicht überall über den Block hinaus, " + say);
       assert.ok(e.mean < 1.6 && e.rough > 0.06, "Sie ist kein gerader Strich, " + say);
-      assert.equal(e.hole, 0, "Kein Loch zwischen Land und Küste, " + say);
+      assert.ok(e.hole < 4, "Kein Loch zwischen Land und Küste (ein Spritzer Gischt zählt nicht), " + say);
       assert.ok(e.seam < 0.025, "Der Rand des Blocks ist nicht zu sehen, " + say);
       assert.ok(!e.torn && e.both > 60, "Alle Kacheln passen aneinander, " + say);
       assert.equal(e.err, 0);

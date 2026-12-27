@@ -69,6 +69,16 @@ canvas.map {
 #tags {
   pointer-events: none;
 }
+/* Weicher Wechsel (Cinema.melt): Das vorige Bild vergeht über dem neuen */
+#melt {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1s linear;
+}
+#melt.on {
+  opacity: 1;
+  transition: none;
+}
 #hud,
 #menu {
   position: absolute;
@@ -331,12 +341,51 @@ html.calm *::after {
   border-width: 0 1px 1px;
   background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 10%) 0 100% / 100% 4px no-repeat;
 }
+/* Nur transform: Das bewegt der Browser auch weiter, während das Spiel rechnet */
 #boot .track i {
   display: block;
   height: 3px;
-  width: 0;
+  overflow: hidden;
   background: var(--brass);
-  transition: width 0.2s;
+  transform: scaleX(0);
+  transform-origin: 0 0;
+  transition: transform 0.6s cubic-bezier(0.2, 0.6, 0.3, 1);
+  will-change: transform;
+}
+#boot .track i::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #fff9, transparent);
+  animation: glint 1.6s linear infinite;
+}
+@keyframes glint {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+#boot.off .track i::after {
+  animation: none;
+}
+/* Bildrate (Einstellung „Frame rate“), siehe Auto in main.js */
+#rate {
+  position: absolute;
+  left: var(--sl);
+  bottom: 0; /* im Spiel über der Leiste am unteren Rand, siehe main.js */
+  z-index: 40;
+  padding: 0 0.6em;
+  background: var(--slate);
+  color: var(--dim);
+  font-size: calc(12px * var(--u));
+  line-height: 1.35;
+  pointer-events: none;
+}
+#rate:empty {
+  display: none;
 }
 
 /* ---- Kampfszene (cinema.js) ---- */
@@ -434,6 +483,51 @@ html.calm *::after {
 }
 html.calm .k-bar {
   transition: none;
+}
+/* Auftakt einer Partie: Die Balken gehen wie eine Blende auf, links unten stehen Ort und Stunde */
+#cine.shut .k-bar {
+  height: 50.5vh;
+  transform: none;
+  transition: none;
+}
+#cine.iris .k-bar {
+  transition: height 1.15s cubic-bezier(0.3, 0, 0.1, 1), transform 0.42s var(--ease);
+}
+.k-place {
+  position: absolute;
+  left: max(6vw, var(--sl));
+  bottom: calc(max(11vh, 74px * var(--u)) + 5vh + var(--sb));
+  max-width: min(64vw, 900px);
+  text-wrap: balance;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+#cine.told .k-place {
+  opacity: 1;
+  transition: opacity 0.9s 0.5s;
+}
+.k-place::before {
+  content: "";
+  position: absolute;
+  inset: -90% -40% -70%;
+  z-index: -1;
+  background: radial-gradient(closest-side, rgb(3 7 11 / 0.6), rgb(3 7 11 / 0.3) 55%, transparent);
+}
+.k-place b {
+  display: block;
+  font-size: clamp(34px, 3vw + 2.4vh, 88px);
+  font-weight: 600;
+  line-height: 1;
+}
+.k-place p {
+  margin: 0.7em 0 0;
+  font-size: clamp(16px, 0.8vw + 1vh, 26px);
+  font-weight: 300;
+}
+@media (max-aspect-ratio: 1/1) {
+  .k-place {
+    max-width: 86vw;
+  }
 }
 
 /* ---- Vorspann (film.js) ---- */

@@ -177,7 +177,8 @@ if (typeof Art == "undefined")
   })();
 
 (() => {
-  const q = new URLSearchParams(location.search),
+  // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+  const q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
     root = document.documentElement,
     co = (q.get("co") || "holt,stahl").split(",").map((k) => (k == "-" ? null : k)),
     has = (n) => {

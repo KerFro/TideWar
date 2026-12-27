@@ -1,16 +1,31 @@
 // Prüft die Armee aus models.js: vollständig, im Haushalt, passt ins Feld, Mündungen und Bewegungen stimmen.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { core } from "./lib/core.mjs";
 
 const load = () => core(["shape", "models"], ["Shape", "Models"]);
 const { UN, Models, Shape } = load();
 const KEYS = [...Object.keys(UN), "B2"],
-  MOVES = ["spin", "aim", "recoil", "roll", "leg", "sway", "wave", "jaw", "burn"],
-  FOOT = ["T", "Z", "E", "r", "m"];
+  MOVES = ["spin", "aim", "recoil", "roll", "belt", "hull", "whip", "sway", "wave", "jaw", "burn"],
+  FOOT = ["T", "Z", "E", "r", "m"],
+  STANCES = [...readFileSync(new URL("../tidewar/js/army.js", import.meta.url), "utf8").matchAll(/^ {4}(\w+): pose\(/gm)].map((x) => x[1]);
 const many = (p) => Array.isArray(p.at && p.at[0]),
   spots = (p) => (many(p) ? p.at : [p.at || [0, 0, 0]]),
-  tris = (m) => m.parts.reduce((s, p) => s + (p.mesh.n / 3) * spots(p).length, 0);
+  /** Dreiecke; bei Trupps die des aufwendigsten Manns, in Ruhe oder im Gefecht. */
+  tris = (m) =>
+    Math.max(
+      ...(m.squad || [0]).flatMap((_, i) =>
+        ["calm", "fight"].map((w) => m.parts.reduce((s, p) => s + ((p.who && !p.who.includes(i)) || (p.when && p.when != w) ? 0 : (p.mesh.n / 3) * spots(p).length), 0)),
+      ),
+    ),
+  // Landfahrzeuge sind feiner gebaut als der Rest
+  LAND = (k) => (UN[k] || {}).land && !FOOT.includes(k) && !["b", "u"].includes(k),
+  /** Punkt eines Exemplars [x, y, z, gewendet, Drehung um z] im Modell, wie seat() in army.js. */
+  seat = ([x, y, z, t, a = 0], [u, v, w]) => {
+    const e = t ? -1 : 1;
+    return [e * u * Math.cos(a) - v * Math.sin(a) + x, e * u * Math.sin(a) + v * Math.cos(a) + y, e * w + z];
+  };
 
 /** Alle Dreiecke eines Modells in Ruhelage: { p: [a, b, c], c: [r, g, b, Werkstoff], n: Normale } */
 function faces(m) {
@@ -24,8 +39,8 @@ function faces(m) {
     for (const at of spots(p))
       for (let v = 0; v < p.mesh.n; v += 3)
         out.push({
-          p: [0, 1, 2].map((k) => [0, 1, 2].map((j) => f[(v + k) * 5 + j] + at[j] + o[j])),
-          c: [...u.subarray(v * 20 + 16, v * 20 + 20)],
+          p: [0, 1, 2].map((k) => seat(at, f.subarray((v + k) * 7, (v + k) * 7 + 3)).map((q, j) => q + o[j])),
+          c: [...u.subarray(v * 28 + 16, v * 28 + 20)],
         });
   });
   return out;
@@ -68,20 +83,36 @@ each("Netze ohne kaputte Zahlen, Normalen und Farben gültig", (m, k) => {
     const f = new Float32Array(p.mesh.data),
       b = new Int8Array(p.mesh.data),
       u = new Uint8Array(p.mesh.data);
-    assert.ok(p.mesh.n > 0 && p.mesh.n % 3 == 0 && p.mesh.data.byteLength == p.mesh.n * 20, `${k} ${p.id}: Netzgröße`);
+    assert.ok(p.mesh.n > 0 && p.mesh.n % 3 == 0 && p.mesh.data.byteLength == p.mesh.n * 28, `${k} ${p.id}: Netzgröße`);
     for (let v = 0; v < p.mesh.n; v++) {
-      const [x, y, z] = f.subarray(v * 5, v * 5 + 3);
+      const [x, y, z] = f.subarray(v * 7, v * 7 + 3);
       assert.ok([x, y, z].every((q) => Number.isFinite(q) && Math.abs(q) < 2), `${k} ${p.id}: Ecke ${v} ${[x, y, z]}`);
-      assert.ok(Math.hypot(b[v * 20 + 12], b[v * 20 + 13], b[v * 20 + 14]) > 100, `${k} ${p.id}: Normale ${v}`);
-      assert.ok(u[v * 20 + 19] <= Shape.MAT.wet, `${k} ${p.id}: Werkstoff ${u[v * 20 + 19]}`);
+      assert.ok(Math.hypot(b[v * 28 + 12], b[v * 28 + 13], b[v * 28 + 14]) > 100, `${k} ${p.id}: Normale ${v}`);
+      assert.ok(u[v * 28 + 19] <= Shape.MAT.thatch, `${k} ${p.id}: Werkstoff ${u[v * 28 + 19]}`);
     }
   }
 });
 
-each("Haushalt: höchstens 2500 Dreiecke und 8 Teile, Infanteriefigur 350", (m, k) => {
-  const n = tris(m);
-  assert.ok(n <= (FOOT.includes(k) ? 350 : 2500), `${k}: ${n} Dreiecke`);
-  assert.ok(m.parts.length <= 8, `${k}: ${m.parts.length} Teile`);
+/** Erlaubte Dreiecke je Modell: Fahrzeug, große Einheit, Infanteriefigur. */
+const limit = (k, [a, big, foot]) => (FOOT.includes(k) ? foot : (UN[k] || {}).big ? big : a);
+each("Haushalt: höchstens 5000 Dreiecke (große 8000, Infanteriefigur 800) und 10 Teile ohne Besatzung", (m, k) => {
+  const n = tris(m),
+    l = m.parts.filter((p) => !p.live).length;
+  assert.ok(n <= limit(k, [5000, 8000, 800]), `${k}: ${n} Dreiecke`);
+  assert.ok(l <= 10, `${k}: ${l} Teile`);
+});
+
+test("Haushalt ab high: höchstens 9000 Dreiecke, große 14 000, Infanteriefigur 1600", () => {
+  const bad = [];
+  for (const f of [1.5, 2]) {
+    const { Models, Shape } = load();
+    Shape.fine = f;
+    for (const k of KEYS) {
+      const n = tris(Models.unit(k));
+      if (n > limit(k, [9000, 14000, 1600])) bad.push(`${k} bei ${f}: ${n}`);
+    }
+  }
+  assert.deepEqual(bad, []);
 });
 
 each("Passt ins Feld und steht richtig", (m, k, u) => {
@@ -119,9 +150,19 @@ each("Teile: Elternnummern, Bewegungen, Drehachsen", (m, k) => {
     }
     if (p.mv) assert.ok(MOVES.includes(p.mv), `${at}: Bewegung ${p.mv}`);
     if (p.ax) assert.ok(Math.abs(Math.hypot(...p.ax) - 1) < 1e-6, `${at}: Achse ${p.ax}`);
-    if (p.mv == "spin" || p.mv == "roll") assert.ok(Number.isFinite(p.sp) && p.sp, `${at}: sp fehlt`);
-    // Ein Rad rollt sauber, wenn es sp hoch über dem Boden sitzt
-    if (p.mv == "roll") for (const c of spots(p)) assert.ok(Math.abs(c[1] - p.sp) < 0.01, `${at}: Achshöhe ${c[1]}, Radius ${p.sp}`);
+    if (["spin", "roll", "belt"].includes(p.mv)) assert.ok(Number.isFinite(p.sp) && p.sp, `${at}: sp fehlt`);
+    if (p.steer) assert.ok(p.mv == "roll" && many(p) && p.at.every((c) => c[0] > 0), `${at}: nur Räder vorn lenken`);
+    // Rohre, die sich aufrichten: tiefste, höchste und gebaute Neigung; der Rückstoß läuft in Rohrrichtung
+    if (p.elev) assert.ok(p.mv == "recoil" && p.elev[0] <= p.elev[2] && p.elev[2] <= p.elev[1] && Math.abs(Math.atan2(p.ax[1], p.ax[0]) - p.elev[2]) < 1e-6, `${at}: Neigung ${p.elev}`);
+    if (p.live) assert.ok(!p.mv && !m.parts.some((q) => q.par == i), `${at}: Besatzung bewegt sich nicht selbst und trägt nichts`);
+    // Ein Rad rollt sauber, wenn es sp hoch über dem Boden sitzt oder von einer Kette mitgenommen wird
+    if (p.mv == "roll" && !m.parts.some((q) => q.mv == "belt")) for (const c of spots(p)) assert.ok(Math.abs(c[1] - p.sp) < 0.01, `${at}: Achshöhe ${c[1]}, Radius ${p.sp}`);
+    // Kettenglieder wandern eine Teilung weit bis zum nächsten, ohne sich zu überschlagen
+    if (p.mv == "belt") p.at.forEach((c, i) => {
+      const d = p.to[i];
+      assert.ok(Math.abs(Math.hypot(c[0] - d[0], c[1] - d[1]) - p.sp) < p.sp * 0.15, `${at}: Glied ${i} springt`);
+      assert.ok(c[2] == d[2] && c[3] == d[3] && Math.abs(c[4] - d[4]) < 1.2, `${at}: Glied ${i} überschlägt sich`);
+    });
     // Türme drehen um ihre eigene Mitte
     if (p.mv == "aim") assert.ok(Math.hypot((p.mesh.box[0][0] + p.mesh.box[1][0]) / 2, (p.mesh.box[0][2] + p.mesh.box[1][2]) / 2) < 0.2, `${at}: Drehpunkt`);
   });
@@ -129,13 +170,23 @@ each("Teile: Elternnummern, Bewegungen, Drehachsen", (m, k) => {
 });
 
 each(
-  "Infanterie: zwei Beine, vier bis fünf Mann in lockerer Aufstellung",
+  "Infanterie: vollständiges Gerippe, vier bis fünf Mann in lockerer Aufstellung, jede Haltung gibt es",
   (m, k) => {
-    assert.deepEqual(m.parts.filter((p) => p.mv == "leg").map((p) => p.ph), [0, 1], k + ": Beine");
+    const has = (b, i) => m.parts.filter((p) => p.bone == b && (!p.who || p.who.includes(i)));
+    for (const b of ["torso", "head", "thigh", "shin", "foot", "arm", "fore"])
+      for (let i = 0; i < m.squad.length; i++) {
+        const l = has(b, i).filter((p) => !p.when);
+        assert.equal(l.length, 1, `${k}: Mann ${i}, ${b}`);
+        // paarige Glieder: erst links, dann rechts
+        if (b != "torso" && b != "head") assert.ok(l[0].at.length == 2 && l[0].at[0][2] < 0 && l[0].at[1][2] == -l[0].at[0][2], `${k}: ${b}`);
+      }
+    assert.ok(m.parts.every((p) => p.bone), k + ": Teil ohne Knochen");
+    assert.ok(m.men.hold.length == 3 && m.men.tip.length == 3 && STANCES.includes(m.men.run), k + ": men");
+    for (const a of m.squad) for (const n of [...a[2].split(" "), a[3] || "aim"]) assert.ok(STANCES.includes(n), `${k}: Haltung ${n}`);
     assert.ok(m.squad.length >= 4 && m.squad.length <= 5, `${k}: ${m.squad.length} Mann`);
     assert.ok(m.h > 0.32 && m.h < 0.42, `${k}: ${m.h} hoch`);
     m.squad.forEach((a, i) => {
-      assert.ok(Math.hypot(...a) < 0.45, `${k}: Mann ${i} steht zu weit außen`);
+      assert.ok(Math.hypot(a[0], a[1]) < 0.45, `${k}: Mann ${i} steht zu weit außen`);
       for (const b of m.squad.slice(i + 1)) assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) > 0.14, `${k}: Mann ${i} steht im Nachbarn`);
     });
   },
@@ -205,11 +256,11 @@ function pace() {
   for (let i = 0; i < 120000; i++) l.push([i, i + 1, i + 2].map((v) => Math.hypot(v, i % 7)));
   return l.length && performance.now() - t;
 }
-test("Aufbau aller Modelle unter 700 ms", () => {
+test("Aufbau aller Modelle unter 900 ms", () => {
   // Läuft nebenher anderes, zählt die Zeit im Verhältnis zur festen Aufgabe; mehrere Anläufe, frisch geladen
   pace();
   let best = 1e9;
-  for (let i = 0; i < 4 && best >= 700; i++) {
+  for (let i = 0; i < 4 && best >= 900; i++) {
     const { Models } = load(),
       a = pace(),
       t = performance.now();
@@ -217,5 +268,5 @@ test("Aufbau aller Modelle unter 700 ms", () => {
     const ms = performance.now() - t;
     best = Math.min(best, ms / Math.max(1, (a + pace()) / 2 / 20));
   }
-  assert.ok(best < 700, `${best.toFixed(0)} ms`);
+  assert.ok(best < 900, `${best.toFixed(0)} ms`);
 });

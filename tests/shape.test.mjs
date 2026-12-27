@@ -13,7 +13,7 @@ export function check(m) {
   let vol = 0,
     bad = 0,
     flip = 0;
-  const P = (i) => [f[i * 5], f[i * 5 + 1], f[i * 5 + 2]],
+  const P = (i) => [f[i * 7], f[i * 7 + 1], f[i * 7 + 2]],
     k = (p) => p.map((x) => Math.round(x * 5000)).join();
   for (let i = 0; i < m.n; i += 3) {
     const [a, c, d] = [P(i), P(i + 1), P(i + 2)];
@@ -34,7 +34,7 @@ export function check(m) {
       w = [d[0] - a[0], d[1] - a[1], d[2] - a[2]],
       n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
     for (let j = 0; j < 3; j++) {
-      const q = (i + j) * 20 + 12,
+      const q = (i + j) * 28 + 12,
         s = n[0] * b[q] + n[1] * b[q + 1] + n[2] * b[q + 2];
       if (!(s > 0)) flip++;
       if (!P(i + j).every(Number.isFinite)) bad++;
@@ -108,9 +108,9 @@ test("Verschattung: innen dunkler als außen", () => {
   let foot = [],
     top = [];
   for (let i = 0; i < m.n; i++) {
-    const y = f[i * 5 + 1],
-      a = b[i * 20 + 15] / 127;
-    if (Math.abs(y - 0.1) < 1e-4 && Math.abs(f[i * 5]) < 0.21 && Math.abs(f[i * 5 + 2]) < 0.21) foot.push(a);
+    const y = f[i * 7 + 1],
+      a = b[i * 28 + 15] / 127;
+    if (Math.abs(y - 0.1) < 1e-4 && Math.abs(f[i * 7]) < 0.21 && Math.abs(f[i * 7 + 2]) < 0.21) foot.push(a);
     if (y > 1.09) top.push(a);
   }
   const avg = (l) => l.reduce((x, y) => x + y, 0) / l.length;

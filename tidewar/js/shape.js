@@ -10,7 +10,7 @@
 // Vorne ist +x, oben +y, rechts +z. Ein Hexfeld ist 1,73 breit; Landeinheiten sind etwa 0,9–1,2 lang.
 // Alle Funktionen geben s zurück (verkettbar). move/turn/size wirken bis zum passenden pop().
 const Shape = (() => {
-  // Werkstoffe, siehe Shader "mesh" in gl.js
+  // Werkstoffe; wie sie aussehen, steht in skin.js. Neue nur hinten anhängen: Die Nummern stecken in den Shadern
   const MAT = {
     matte: 0,
     team: 1, // Spielerfarbe, Rot-Anteil = Helligkeit
@@ -22,6 +22,22 @@ const Shape = (() => {
     leaf: 7, // wiegt sich im Wind
     flag: 8, // weht, Spielerfarbe
     wet: 9, // Haut, nasser Stein: glänzt
+    canvas: 10, // Tuch, Plane
+    wood: 11, // Bretter
+    brick: 12, // Ziegelmauer
+    roof: 13, // Dachziegel
+    plaster: 14, // Putz
+    concrete: 15,
+    stone: 16, // Mauer aus Quadern
+    rust: 17,
+    tin: 18, // Wellblech
+    bark: 19, // Rinde
+    chrome: 20, // blankes Metall: Messing, Kupfer, polierter Stahl
+    thatch: 21, // Stroh
+    tiles: 22, // Dachziegel in Spielerfarbe
+    cloth: 23, // Tuch in Spielerfarbe, hängt still: Markise, Banner
+    pane: 24, // Fensterscheibe: bei Tag Glas, nachts brennt in manchen Licht. Rot Helligkeit, Grün Anteil, Blau Zufall je Scheibe
+    cobble: 25, // Pflaster
   };
   const rgb = (c) => {
     if (Array.isArray(c)) return c;
@@ -50,9 +66,7 @@ const Shape = (() => {
       m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
       m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
       m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
-    ],
-    det = (m) =>
-      m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    ];
   /** Zerlegt ein einfaches Vieleck [[a, b], …] in Dreiecke (Ohren abschneiden). */
   function ears(q) {
     const area = q.reduce((s, p, i) => {
@@ -83,6 +97,9 @@ const Shape = (() => {
     if (ix.length == 3) out.push([...ix]);
     return out;
   }
+
+  let fine = 1; // Rundungen: so viel mal mehr Ecken, je nach Güte
+  const segs = (n) => (n < 8 || fine == 1 ? n : Math.min(56, 2 * Math.round((n * fine) / 2)));
 
   function make(seed = 1) {
     const F = []; // Dreiecke: { p: [a, b, c], c: [r, g, b, m], g: Glättungsgruppe }
@@ -246,6 +263,7 @@ const Shape = (() => {
        * o: { r2: Radius am Ende, bev: Fase am Ende, cap: false = offen, from/to: Winkelbereich }
        */
       cyl(x, y, z, r, h, n = 12, o = {}) {
+        n = segs(n);
         const r2 = o.r2 ?? r,
           ax = o.ax || "y",
           b = Math.min(o.bev || 0, r2, Math.abs(h)) * (Math.sign(h) || 1),
@@ -278,6 +296,7 @@ const Shape = (() => {
       },
       /** Kugel um (x, y, z). o: { sy, sx, sz: Streckung, half: nur obere Hälfte, rough: Unregelmäßigkeit } */
       ball(x, y, z, r, n = 12, o = {}) {
+        if (!o.rough) n = segs(n);
         const g = ++grp,
           m = Math.max(3, n >> 1),
           V = [],
@@ -309,6 +328,7 @@ const Shape = (() => {
       },
       /** Rohr entlang der Punkte. r: Radius oder Funktion t => Radius. */
       tube(l, r, n = 6, o = {}) {
+        n = segs(n);
         const g = ++grp,
           R = l.map((p, i) => {
             const d = norm(sub(l[Math.min(l.length - 1, i + 1)], l[Math.max(0, i - 1)])),
@@ -418,7 +438,7 @@ const Shape = (() => {
         return F;
       },
       rnd,
-      /** Fertig: { data: ArrayBuffer (20 Byte je Ecke), n, box }. o: { smooth: Winkel in Grad, ao: Stärke 0..1, ground } */
+      /** Fertig: { data: ArrayBuffer (28 Byte je Ecke), n, box }. o: { smooth: Winkel in Grad, ao: Stärke 0..1, ground } */
       done: (o) => finish(F, o),
     };
     function prism(poly, t0, t1, o, P, dir) {
@@ -477,126 +497,262 @@ const Shape = (() => {
   }
 
   // ---------- Normalen, Verschattung, Ausgabe ----------
+  // Hier vergeht beim Start und beim Laden einer Karte die meiste Rechenzeit. Deshalb laufen die Schleifen über Zahlenfelder
+  // und eigene Streutabellen statt über kleine Listen und Maps; an den Rechnungen selbst ändert das nichts.
+  /** Streutabelle für n Einträge: at(a, b, c) liefert die Nummer des Tripels, in der Reihenfolge des ersten Auftretens. */
+  function table(n) {
+    let size = 16;
+    while (size < n * 2) size *= 2;
+    const T = new Int32Array(size).fill(-1),
+      K = new Int32Array(n * 3);
+    let m = 0;
+    return (a, b, c) => {
+      let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791);
+      for (h = (h ^ (h >>> 15)) & (size - 1); T[h] >= 0; h = (h + 1) & (size - 1)) {
+        const k = T[h] * 3;
+        if (K[k] == a && K[k + 1] == b && K[k + 2] == c) return T[h];
+      }
+      K[m * 3] = a;
+      K[m * 3 + 1] = b;
+      K[m * 3 + 2] = c;
+      return (T[h] = m++);
+    };
+  }
+  /** Ketten: put(i, e) hängt den Eintrag e an die Kette i an; head[i], next[e] führen in dieser Reihenfolge hindurch. */
+  function chains(n) {
+    const head = new Int32Array(n).fill(-1),
+      tail = new Int32Array(n),
+      next = new Int32Array(n).fill(-1);
+    return { head, next, put: (i, e) => ((head[i] < 0 ? (head[i] = e) : (next[tail[i]] = e)), (tail[i] = e)) };
+  }
+  const len = (x, y, z) => Math.sqrt(x * x + y * y + z * z); // Math.hypot ist ein Vielfaches langsamer
   function finish(F, o = {}) {
     const lim = Math.cos(((o.smooth ?? 38) * Math.PI) / 180),
       N = F.length,
-      fn = new Array(N),
-      at = new Map(),
-      key = (p) => ((Math.round(p[0] * 2000) + 65536) * 131072 + Math.round(p[1] * 2000) + 65536) * 131072 + Math.round(p[2] * 2000),
+      X = new Float64Array(N * 4), // Normale und doppelte Fläche je Dreieck
+      G = new Float64Array(N), // Glättungsgruppe
+      P = new Float64Array(N * 9), // Ecken
+      cor = new Int32Array(N * 3), // Nummer des Orts je Ecke, Orte auf 1/2000 genau
+      keep = [],
+      veil = [], // Flächen mit x: 1 zeichnet niemand, sie werfen nur Verschattung auf die übrigen
+      id = table(N * 3),
+      at = chains(N * 3),
       lo = [1e9, 1e9, 1e9],
       hi = [-1e9, -1e9, -1e9];
-    const keep = [];
     for (let i = 0; i < N; i++) {
+      for (let k = 0; k < 9; k++) P[i * 9 + k] = F[i].p[(k / 3) | 0][k % 3];
+      if (F[i].x) {
+        veil.push(i);
+        continue;
+      }
       const [a, b, c] = F[i].p,
         n = cross(sub(b, a), sub(c, a)),
-        l = Math.hypot(...n);
+        l = Math.hypot(n[0], n[1], n[2]); // auf das letzte Bit wie eh und je: Sechsecke liegen genau auf der Glättungsgrenze
       if (l < 1e-9) continue; // entartet
-      fn[i] = [n[0] / l, n[1] / l, n[2] / l, l];
-      keep.push(i);
-      for (const p of F[i].p) {
-        const k = key(p);
-        if (!at.has(k)) at.set(k, []);
-        at.get(k).push(i);
+      for (let x = 0; x < 3; x++) X[i * 4 + x] = n[x] / l;
+      X[i * 4 + 3] = l;
+      G[i] = F[i].g || 0;
+      for (let y = 0; y < 3; y++) {
+        const p = F[i].p[y],
+          e = i * 3 + y;
+        cor[e] = id(Math.round(p[0] * 2000), Math.round(p[1] * 2000), Math.round(p[2] * 2000));
+        at.put(cor[e], e);
         for (let x = 0; x < 3; x++) {
-          lo[x] = Math.min(lo[x], p[x]);
-          hi[x] = Math.max(hi[x], p[x]);
+          if (p[x] < lo[x]) lo[x] = p[x];
+          if (p[x] > hi[x]) hi[x] = p[x];
         }
       }
+      keep.push(i);
     }
-    const nrm = (i, p) => {
-      const n = fn[i],
-        g = F[i].g,
-        r = [0, 0, 0];
-      for (const j of at.get(key(p))) {
-        const m = fn[j],
-          c = n[0] * m[0] + n[1] * m[1] + n[2] * m[2];
-        // Gleiche Glättungsgruppe (runde Körper) großzügiger als fremde Flächen
-        if (j == i || c > (g && F[j].g == g ? Math.min(lim, 0.5) : lim)) for (let x = 0; x < 3; x++) r[x] += m[x] * m[3];
+    /** Gehören die Dreiecke i und j an ihrer Naht glatt zusammen? Innerhalb eines runden Körpers großzügiger als zwischen Fremden. */
+    const wide = Math.min(lim, 0.5),
+      lap = (i, j) => X[i * 4] * X[j * 4] + X[i * 4 + 1] * X[j * 4 + 1] + X[i * 4 + 2] * X[j * 4 + 2],
+      soft = (i, j, c) => c > (G[i] && G[j] == G[i] ? wide : lim);
+    const m = [0, 0, 0]; // Normale der Ecke e
+    const nrm = (i, e) => {
+      let a = 0,
+        b = 0,
+        c = 0;
+      for (let k = at.head[cor[e]]; k >= 0; k = at.next[k]) {
+        const j = (k / 3) | 0;
+        if (j != i && !soft(i, j, lap(i, j))) continue;
+        const w = X[j * 4 + 3];
+        a += X[j * 4] * w;
+        b += X[j * 4 + 1] * w;
+        c += X[j * 4 + 2] * w;
       }
-      return norm(r);
+      const l = len(a, b, c) || 1;
+      m[0] = a / l;
+      m[1] = b / l;
+      m[2] = c / l;
     };
-    const ao = o.ao === 0 ? null : voxelAO(F, keep, lo, hi, o),
+    // Kanten: Welche Dreiecke teilen sich welche Kante? Eine Kante heißt nach der Ecke, der sie gegenüberliegt
+    const eid = table(N * 3),
+      edge = new Int32Array(N * 3),
+      at2 = chains(N * 3);
+    for (const i of keep)
+      for (let x = 0; x < 3; x++) {
+        const a = cor[i * 3 + ((x + 1) % 3)],
+          b = cor[i * 3 + ((x + 2) % 3)],
+          e = i * 3 + x;
+        edge[e] = eid(a < b ? a : b, a < b ? b : a, 0);
+        at2.put(edge[e], e);
+      }
+    /** Knick des Dreiecks i an der Kante gegenüber der Ecke x: Sinus des halben Winkels, außen positiv, in Kehlen negativ. */
+    const fold = (i, x) => {
+      const a = cor[i * 3 + ((x + 1) % 3)],
+        b = cor[i * 3 + ((x + 2) % 3)],
+        e = (i * 3 + ((x + 1) % 3)) * 3;
+      let t = 0;
+      for (let k = at2.head[edge[i * 3 + x]]; k >= 0; k = at2.next[k]) {
+        const j = (k / 3) | 0;
+        if (j == i) continue;
+        const c = lap(i, j);
+        if (soft(i, j, c) || c < -0.98) continue; // weich, oder Rückseite derselben Fläche
+        let q = j * 3;
+        for (let y = 0; y < 3; y++)
+          if (cor[j * 3 + y] != a && cor[j * 3 + y] != b) {
+            q += y;
+            break;
+          }
+        q *= 3;
+        const d = X[i * 4] * (P[q] - P[e]) + X[i * 4 + 1] * (P[q + 1] - P[e + 1]) + X[i * 4 + 2] * (P[q + 2] - P[e + 2]),
+          v = Math.sqrt((1 - c) / 2) * (d < 0 ? 1 : -1);
+        if (Math.abs(v) > Math.abs(t)) t = v;
+      }
+      return t;
+    };
+    const ao = o.ao === 0 ? null : voxelAO(P, veil.length ? keep.concat(veil) : keep, lo, hi, o),
       n = keep.length * 3,
-      buf = new ArrayBuffer(n * 20),
+      buf = new ArrayBuffer(n * SIZE),
       f = new Float32Array(buf),
       i8 = new Int8Array(buf),
-      u8 = new Uint8Array(buf);
+      u8 = new Uint8Array(buf),
+      w = SIZE / 4,
+      t = [0, 0, 0];
     let v = 0;
-    for (const i of keep)
-      for (const p of F[i].p) {
-        const m = nrm(i, p),
-          k = v * 20;
-        f[v * 5] = p[0];
-        f[v * 5 + 1] = p[1];
-        f[v * 5 + 2] = p[2];
-        for (let x = 0; x < 3; x++) i8[k + 12 + x] = Math.round(m[x] * 127);
-        i8[k + 15] = Math.round((ao ? ao(p, m) : 1) * 127);
-        for (let x = 0; x < 4; x++) u8[k + 16 + x] = F[i].c[x];
+    for (const i of keep) {
+      const c = F[i].c;
+      for (let x = 0; x < 3; x++) t[x] = Math.round(fold(i, x) * 127);
+      for (let y = 0; y < 3; y++) {
+        const e = i * 3 + y,
+          p = e * 3,
+          a = (i * 3 + ((y + 1) % 3)) * 3,
+          b = (i * 3 + ((y + 2) % 3)) * 3,
+          k = v * SIZE;
+        nrm(i, e);
+        for (let x = 0; x < 3; x++) {
+          f[v * w + x] = P[p + x];
+          i8[k + 12 + x] = Math.round(m[x] * 127);
+          i8[k + 20 + x] = t[x];
+        }
+        i8[k + 15] = Math.round((ao ? ao(P[p], P[p + 1], P[p + 2], m) : 1) * 127);
+        for (let x = 0; x < 4; x++) u8[k + 16 + x] = c[x];
+        i8[k + 23] = F[i].w || 0;
+        f[v * w + 6] = X[i * 4 + 3] / (len(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) || 1); // doppelte Fläche durch Grundseite
         v++;
       }
+    }
     return { data: buf, n, box: [lo, hi] };
   }
-  /** Verschattung über ein grobes Raster: schnell genug, um alle Modelle beim Start zu backen. */
-  function voxelAO(F, keep, lo, hi, o) {
+  /** Byte je Ecke: Ort 3f, Normale 3b, Verschattung b, Farbe 3ub, Werkstoff ub, Knick an drei Kanten 3b, Laufrichtung b, Höhe f. */
+  const SIZE = 28;
+  // Feste, gleichmäßig verteilte Richtungen
+  const RAYS = 40,
+    DX = new Float64Array(RAYS),
+    DY = new Float64Array(RAYS),
+    DZ = new Float64Array(RAYS);
+  for (let i = 0; i < RAYS; i++) {
+    const y = 1 - (2 * (i + 0.5)) / RAYS,
+      r = Math.sqrt(1 - y * y),
+      a = i * 2.399963;
+    DX[i] = Math.cos(a) * r;
+    DY[i] = y;
+    DZ[i] = Math.sin(a) * r;
+  }
+  /** Verschattung über ein grobes Raster: schnell genug, um alle Modelle beim Start zu backen. P: Ecken, je Dreieck neun Zahlen. */
+  function voxelAO(P, keep, lo, hi, o) {
     const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 0.05),
       R = 30,
       c = span / R,
-      D = [0, 1, 2].map((x) => Math.ceil((hi[x] - lo[x]) / c) + 4),
-      V = new Uint8Array(D[0] * D[1] * D[2]),
-      ix = (p, x) => Math.floor((p[x] - lo[x]) / c) + 2;
+      [D0, D1, D2] = [0, 1, 2].map((x) => Math.ceil((hi[x] - lo[x]) / c) + 4),
+      [l0, l1, l2] = lo,
+      V = new Uint8Array(D0 * D1 * D2);
     for (const i of keep) {
-      const [a, b, d] = F[i].p,
-        n = Math.ceil(Math.max(Math.hypot(...sub(b, a)), Math.hypot(...sub(d, a)), Math.hypot(...sub(d, b))) / c) + 1;
+      const k = i * 9,
+        a0 = P[k],
+        a1 = P[k + 1],
+        a2 = P[k + 2],
+        b0 = P[k + 3] - a0,
+        b1 = P[k + 4] - a1,
+        b2 = P[k + 5] - a2,
+        d0 = P[k + 6] - a0,
+        d1 = P[k + 7] - a1,
+        d2 = P[k + 8] - a2,
+        n = Math.ceil(Math.max(len(b0, b1, b2), len(d0, d1, d2), len(d0 - b0, d1 - b1, d2 - b2)) / c) + 1;
       for (let u = 0; u <= n; u++)
         for (let v = 0; v <= n - u; v++) {
           const s = u / n,
             t = v / n,
-            at = (x) => Math.floor((a[x] + (b[x] - a[x]) * s + (d[x] - a[x]) * t - lo[x]) / c) + 2;
-          V[(at(2) * D[1] + at(1)) * D[0] + at(0)] = 1;
+            x = Math.floor((a0 + b0 * s + d0 * t - l0) / c) + 2,
+            y = Math.floor((a1 + b1 * s + d1 * t - l1) / c) + 2,
+            z = Math.floor((a2 + b2 * s + d2 * t - l2) / c) + 2;
+          if (x >= 0 && y >= 0 && x < D0 && y < D1) V[(z * D1 + y) * D0 + x] = 1; // draußen liegen nur Schattenkörper
         }
     }
-    // feste, gleichmäßig verteilte Richtungen
-    const dirs = [];
-    for (let i = 0; i < 40; i++) {
-      const y = 1 - (2 * (i + 0.5)) / 40,
-        r = Math.sqrt(1 - y * y),
-        a = i * 2.399963;
-      dirs.push([Math.cos(a) * r, y, Math.sin(a) * r]);
-    }
-    const gy = o.ground === false ? -1e9 : (o.ground ?? lo[1]),
+    const low = o.ground === false ? -1e9 : ((o.ground ?? l1) - l1) / c + 2, // Boden
       str = o.ao ?? 0.85,
-      memo = new Map();
-    return (p, n) => {
-      const k =
-        (((Math.round(p[0] * 400) + 8192) * 16384 + Math.round(p[1] * 400) + 8192) * 16384 + Math.round(p[2] * 400) + 8192) * 729 +
-        ((Math.round(n[0] * 4) + 4) * 9 + Math.round(n[1] * 4) + 4) * 9 + Math.round(n[2] * 4) + 4;
-      if (memo.has(k)) return memo.get(k);
+      id = table(keep.length * 3),
+      memo = new Float64Array(keep.length * 3);
+    return (px, py, pz, [n0, n1, n2]) => {
+      const k = id(
+        Math.round(px * 400),
+        Math.round(py * 400),
+        Math.round(pz * 400) * 729 + ((Math.round(n0 * 4) + 4) * 9 + Math.round(n1 * 4) + 4) * 9 + Math.round(n2 * 4) + 4,
+      );
+      if (memo[k]) return memo[k];
+      // Ab hier in Rasterschritten
+      const x0 = (px - l0) / c + n0 * 0.8 + 2,
+        y0 = (py - l1) / c + n1 * 0.8 + 2,
+        z0 = (pz - l2) / c + n2 * 0.8 + 2;
       let s = 0,
         w = 0;
-      for (const d of dirs) {
-        const m = dot(d, n);
+      for (let i = 0; i < RAYS; i++) {
+        const dx = DX[i],
+          dy = DY[i],
+          dz = DZ[i],
+          m = dx * n0 + dy * n1 + dz * n2;
         if (m < 0.12) continue;
         w += m;
         for (let t = 1.7; t < 9; t += 0.9) {
-          const qy = p[1] + (n[1] * 0.8 + d[1] * t) * c,
-            x = Math.floor((p[0] + (n[0] * 0.8 + d[0] * t) * c - lo[0]) / c) + 2,
-            y = Math.floor((qy - lo[1]) / c) + 2,
-            z = Math.floor((p[2] + (n[2] * 0.8 + d[2] * t) * c - lo[2]) / c) + 2;
-          if (qy < gy) {
+          const y = y0 + dy * t;
+          if (y < low) {
             s += m * 0.55 * (1 - t / 9);
             break;
           }
-          if (x < 0 || y < 0 || z < 0 || x >= D[0] || y >= D[1] || z >= D[2]) break;
-          if (V[(z * D[1] + y) * D[0] + x]) {
+          const x = x0 + dx * t,
+            z = z0 + dz * t;
+          if (x < 0 || y < 0 || z < 0 || x >= D0 || y >= D1 || z >= D2) break;
+          if (V[((z | 0) * D1 + (y | 0)) * D0 + (x | 0)]) {
             s += m * (1 - t / 11);
             break;
           }
         }
       }
-      const v = Math.max(0.12, 1 - (s / (w || 1)) * str);
-      memo.set(k, v);
-      return v;
+      return (memo[k] = Math.max(0.12, 1 - (s / (w || 1)) * str));
     };
   }
-  return { MAT, make, ears };
+  return {
+    MAT,
+    SIZE,
+    make,
+    ears,
+    /** Feinheit der Rundungen (1 = wie angegeben): gilt für Körper, die danach entstehen. gl.js setzt sie je Güte. */
+    get fine() {
+      return fine;
+    },
+    set fine(v) {
+      fine = v || 1;
+    },
+  };
 })();

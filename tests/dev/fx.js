@@ -1,6 +1,7 @@
 // Betrachter für Effekte: kleine Küste (Westen Land, Osten Wasser) mit eigener Höhenkarte. Schalter in fx.html.
 (async () => {
-  const q = new URLSearchParams(location.search),
+  // Diese Seite liegt mit dem Repository im Netz; dort zählt die Adresse nicht, sonst liefe Code aus fremden Links
+  const q = new URLSearchParams(/^(localhost|127\.0\.0\.1)?$/.test(location.hostname) ? location.search : ""),
     num = (k, d) => (q.has(k) ? +q.get(k) : d),
     load = (f) =>
       new Promise((ok, no) => {
@@ -37,6 +38,12 @@
   // Nur ein Stellvertreter, damit Fx Bodenhöhe und Wasserstand kennt
   window.Terrain = { h: height, level: num("water", 0) };
 
+  if (q.has("nofloat")) {
+    const f = WebGL2RenderingContext.prototype.getExtension;
+    WebGL2RenderingContext.prototype.getExtension = function (n) {
+      return /color_buffer/.test(n) ? null : f.call(this, n);
+    };
+  }
   if (!GL.init(cv, q.get("q") || "high")) return document.body.append("kein WebGL2");
   const gl = GL.gl,
     pLand = GL.prog(
@@ -258,39 +265,65 @@
       solid: () => (drawLand(), items.forEach((b) => b.draw()), Fx.solid()),
       water: drawSea,
       blend: () => Fx.blend(),
+      dense: () => Fx.dense(),
     });
   GL.size(tw, th, 1);
   sheet.width = cols * tw;
   sheet.height = lines * th;
   sheet.style.width = innerWidth + "px";
+  // bk={"ball":{"up":3}} ändert Folgen vor dem Backen
+  for (const [k, v] of Object.entries(JSON.parse(q.get("bk") || "{}"))) Object.assign(Fx.books[k], v);
   const t0 = performance.now();
   Fx.init();
   const t1 = performance.now();
   await GL.warm();
-  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-  console.log(`Aufbau ${(performance.now() - t0).toFixed(0)} ms, davon Fx.init ${(t1 - t0).toFixed(0)} ms, auf ${GL.card}`);
+  const t2 = performance.now(),
+    wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  wait();
+  const t3 = performance.now();
+  Fx.work(1e9);
+  const t4 = performance.now();
+  wait();
+  console.log(`Fx.init ${(t1 - t0).toFixed(0)} ms, Shader ${(t2 - t1).toFixed(0)} ms, Backen ${(performance.now() - t3).toFixed(0)} ms (davon JS ${(t4 - t3).toFixed(0)}), auf ${GL.card}`);
   if (q.has("wx")) Fx.weather(q.get("wx"), num("wk", 1));
 
-  if (q.has("atlas")) {
-    // atlas=0: Licht von +Seiten, 1: Deckkraft, 2: Licht von −Seiten, 3: Glut, 4: beleuchtet wie im Spiel
+  if (q.has("book")) {
+    // Folge aus dem Bildstapel: m=0 beleuchtet, 1 Deckkraft, 2 Richtung des Lichts, 3 Licht im Mittel, 4 Hitze, 5 Bewegung
     const pView = GL.prog(
-      "atlas",
-      `out vec2 uv; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`,
-      `in vec2 uv; out vec4 o; uniform highp sampler2DArray tA; uniform float m;
+      "stapel",
+      GL.FULL,
+      `in vec2 uv; out vec4 o; uniform highp sampler2DArray tA, tB; uniform vec4 v; uniform vec4 w; uniform vec3 hue;
+      vec3 glut(float t) { t = clamp(t, 0., 1.15); float q = t * t; return vec3(15. * pow(t, 2.1), 9.2 * pow(t, 2.95), 4.2 * q * q * q * t) * smoothstep(.06, .36, t); }
       void main() {
-        vec2 g = vec2(uv.x * 16., (1. - uv.y) * 4.), f = vec2(fract(g.x), 1. - fract(g.y)); float l = floor(g.x) + floor(g.y) * 16.;
-        vec4 a = texture(tA, vec3(f, l)), b = texture(tA, vec3(f, l + 64.));
-        vec3 bg = vec3(.25, .32, .22), c = m < .5 ? a.rgb : m < 1.5 ? a.aaa : m < 2.5 ? b.rgb : m < 3.5 ? b.aaa : vec3(0.);
-        if (m > 3.5) c = mix(bg, .75 * (a.r * .55 * vec3(1., .95, .85) + a.g * .75 * vec3(1., .96, .9) + a.b * .35 + b.r * .05 + b.g * .12 * vec3(.7, .6, .5)), a.a);
-        o = vec4(sqrt(c), 1.);
+        vec2 g = vec2(uv.x * v.x, (1. - uv.y) * v.y), f = vec2(fract(g.x), 1. - fract(g.y)); float l = floor(g.x) + floor(g.y) * v.x + w.x;
+        vec3 bg = vec3(.16, .21, .12), c;
+        if (l >= w.y) { o = vec4(.1, .1, .1, 1.); return; }
+        vec4 a = texture(tA, vec3(f, v.z + l)), b = texture(tB, vec3(f, v.z + l));
+        vec3 d = (a.rgb - .5) * 2., s = normalize(vec3(.6, .7, .35)), e = hue;
+        c = e * (vec3(3.4, 3., 2.5) * max(0., 1. + dot(d, s)) * b.r + mix(vec3(.3, .27, .22), vec3(.46, .58, .78), .5 + .5 * d.y) * b.r) + glut(b.g * 1.15);
+        c = mix(bg, c, a.a);
+        c = c / (1. + max(c.r, max(c.g, c.b)) * .35);
+        c = pow(c, vec3(1. / 2.2));
+        int m = int(v.w + .5);
+        if (m == 1) c = a.aaa; else if (m == 2) c = a.rgb; else if (m == 3) c = b.rrr; else if (m == 4) c = b.ggg; else if (m == 5) c = vec3(b.ba, .5);
+        o = vec4(c, 1.);
       }`,
     );
+    const S = Fx.stack,
+      [first, cnt] = S.at[q.get("book")],
+      i = Fx.books[q.get("book")].big ? 0 : 1,
+      c = num("cols", 8),
+      l = num("rows", Math.ceil(cnt / c));
+    GL.size(innerWidth, innerHeight, 1);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, tw, th);
-    gl.activeTexture(gl.TEXTURE13);
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, Fx.atlas);
-    pView.use().set({ tA: 13, m: +q.get("atlas") });
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.viewport(0, 0, innerWidth, innerHeight);
+    gl.disable(gl.DEPTH_TEST);
+    GL.bind(13, S.a[i], "array");
+    GL.bind(14, S.b[i], "array");
+    pView.use().set({ tA: 13, tB: 14, v: [c, l, first, num("m", 0)], w: [num("from", 0), cnt, 0, 0], hue: JSON.parse(q.get("hue") || "[0.13,0.12,0.11]") });
+    GL.quad();
+    sheet.width = innerWidth;
+    sheet.height = innerHeight;
     X.drawImage(cv, 0, 0);
     cv.style.display = "none";
     window.frames_ = 99;

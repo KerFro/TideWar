@@ -478,17 +478,22 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
         put(640,96,[["Supply drop in 2",0,0],["+200",1,80],["Storm",0,160]]);
         put(60,40,[["-6",1,0],["Aground",0,90]]);
         const r=[".h-duel",".h-tide",".h-purse"].map((s)=>document.querySelector(s).getBoundingClientRect());
-        for(const t0=performance.now();performance.now()-t0<1500;){
+        // Ein neuer Text schiebt die älteren erst beiseite: Es zählt, wer eine Weile steht. Stockt der Rechner, steht auch die Zeit
+        const age={};
+        for(let t0=performance.now(),last=t0,l=[];performance.now()-t0<600||(l.length&&performance.now()-t0<9000);){
           await new Promise(requestAnimationFrame);
-          const l=Tags.shown();
-          if(performance.now()-t0<450)continue;
+          const now=performance.now(),dt=Math.min(100,now-last);
+          last=now;
+          l=Tags.shown();
+          for(const [t] of l)age[t]=(age[t]??-dt)+dt;
           l.forEach(([t,x,y,w,h],i)=>{
-            for(const [u,a,b,c,d] of l.slice(i+1))if(Math.abs(x-a)<w+c-3&&Math.abs(y-b)<h+d-3)o.push(t+" auf "+u);
+            if(age[t]<200)return;
+            for(const [u,a,b,c,d] of l.slice(i+1))if(age[u]>=200&&Math.abs(x-a)<w+c-3&&Math.abs(y-b)<h+d-3)o.push(t+" auf "+u);
             for(const b of r)if(x+w>b.left&&x-w<b.right&&y+h>b.top&&y-h<b.bottom-1)o.push(t+" unter dem Instrument");
             if(x-w<0||x+w>innerWidth)o.push(t+" ragt hinaus");
           });
         }
-        return[...new Set(o)];
+        return[...new Set(Object.keys(age).length==11?o:["nur "+Object.keys(age)])];
       })()`);
       assert.deepEqual(o, []);
     });

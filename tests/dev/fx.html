@@ -8,7 +8,10 @@
        h wx q  Tagesrunde 0..16, Wetter, Qualität · unit=1 stellt Panzer und Schiff auf (mod=K: echtes Modell)
        cols  Spalten (Vorgabe: Zahl der Zeitpunkte) · seed  Zufall · len  Schussweite · go  Fahrt der Quelle
        opt   JSON für die Optionen des Aufrufs · fow=1  Nebel des Krieges über der Osthälfte
-       live=1  läuft in Echtzeit und wiederholt · bench=1  misst die Rechenzeit · atlas=1  zeigt den Atlas -->
+       live=1  läuft in Echtzeit und wiederholt · bench=1  misst die Rechenzeit
+       book=ball  zeigt eine Folge aus dem Bildstapel (ball puff flame gush crown dirt), m=0 beleuchtet, 1 Deckkraft,
+             2 Richtung des Lichts, 3 Licht im Mittel, 4 Hitze, 5 Bewegung · bk={"ball":{"up":3}}  ändert sie vor dem Backen
+       nofloat=1  ohne Gleitkommaziele, wie auf schwachen Karten -->
   <meta charset="utf-8" />
   <title>TideWar Effekte</title>
   <style>
@@ -37,7 +40,12 @@
   <canvas id="s"></canvas>
   <script src="../../tidewar/js/data.js"></script>
   <script src="../../tidewar/js/hex.js"></script>
+  <script src="../../tidewar/js/glsl.js"></script>
+  <script src="../../tidewar/js/sky.js"></script>
+  <script src="../../tidewar/js/skin.js"></script>
   <script src="../../tidewar/js/gl.js"></script>
+  <script src="../../tidewar/js/mats.js"></script>
+  <script src="../../tidewar/js/post.js"></script>
   <script src="../../tidewar/js/shape.js"></script>
   <script src="../../tidewar/js/fx.js"></script>
   <script src="fx.js"></script>

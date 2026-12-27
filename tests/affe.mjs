@@ -83,7 +83,7 @@ async function player(srv, [query, w, h, mobile], seed) {
       },
     ],
     [0.6, "fenster", () => P.c.send("Emulation.setDeviceMetricsOverride", { width: 320 + int(1500), height: 320 + int(800), deviceScaleFactor: 1, mobile: !!mobile })],
-    [0.6, "güte", () => P.eval(`Save.set("gfx", "${pick(["low", "mid", "high", "auto"])}"); 0`)],
+    [0.6, "güte", () => P.eval(`Save.set("gfx", "${pick(["low", "mid", "high", "ultra", "auto"])}"); 0`)],
     [
       0.5,
       "ansicht",

@@ -28,14 +28,6 @@ const Render = (() => {
     hexOf = (f) => Hex.from(f.x, f.z);
 
   // ---------- Licht, Wetter, Tageszeit ----------
-  // Landschaften färben das Licht leicht
-  const AIR = {
-    temperate: {},
-    tropic: { sunC: [1.04, 1, 0.94], sky: [0.96, 1.04, 1.04], fog: [0.96, 1.03, 1.02] },
-    desert: { sunC: [1.08, 1, 0.88], sky: [1.04, 0.98, 0.9], gnd: [1.25, 1.08, 0.85], fog: [1.12, 1, 0.84] },
-    arctic: { sunC: [0.96, 0.99, 1.06], sky: [0.96, 1.02, 1.12], gnd: [1.2, 1.3, 1.45], fog: [1.02, 1.06, 1.12] },
-    volcanic: { sunC: [1.05, 0.93, 0.84], sky: [0.95, 0.88, 0.9], gnd: [1.1, 0.8, 0.7], fog: [1.02, 0.82, 0.74] },
-  };
   const light = { from: null, to: null, now: null, t: 1, ms: 1, wx: "", key: "" };
   function mood(ms) {
     const wx = (V.wx && V.wx.k) || "clear",
@@ -43,9 +35,7 @@ const Render = (() => {
       key = h + wx + V.biome;
     if (key == light.key) return;
     light.key = key;
-    const e = GL.day(h, wx),
-      a = AIR[V.biome] || {};
-    for (const k in a) e[k] = e[k].map((x, i) => x * a[k][i]);
+    const e = GL.day(h, wx, V.biome);
     if (!light.now || !ms) Object.assign(light, { now: e, to: e, t: 1 });
     else Object.assign(light, { from: light.now, to: e, t: 0, ms });
     if (wx != light.wx) {
@@ -159,6 +149,7 @@ const Render = (() => {
     falling = [];
     crates = new Map();
     mk = null;
+    Army.renew();
     light.key = light.wx = "";
     light.now = null;
     halt(again);
@@ -185,6 +176,17 @@ const Render = (() => {
 
   // ---------- Markierungen ----------
   const LINE = {};
+  const dry = (x, z) => min(1, max(0, (Terrain.h(x, z) - Terrain.level) * 10)),
+    /** Liegt hier Schnee? 1 am Boden der Arktis, 0 über Wasser und in jeder anderen Landschaft. */
+    white = (x, z) => (V.biome == "arctic" ? dry(x, z) : 0);
+  /** Wie hell ist der Boden unter einer Figur? 1 Schnee, 0.5 Sand, 0 Gras und Wasser. Unterwegs geht es weich über. */
+  function pale(f, dt) {
+    const { c, r } = hexOf(f),
+      t = Rules.tile(V, c, r),
+      k = V.biome == "arctic" ? 1 : V.biome == "desert" || (t && "bs".includes(Rules.eff(V, t))) ? 0.5 : 0,
+      to = k && k * dry(f.x, f.z);
+    return (f.pale = f.pale == null ? to : f.pale + (to - f.pale) * min(1, dt * 6));
+  }
   /** Punkte einer Befehlslinie über dem Boden. */
   function trail(path, k) {
     const P = path.map(([c, r]) => {
@@ -197,7 +199,7 @@ const Render = (() => {
     for (let i = 0; i <= n; i++) {
       const s = (i / n) * C.len,
         [x, z] = C.at(s);
-      L.push([x, max(top(x, z), Terrain.h(x + 0.1, z), Terrain.h(x, z + 0.1)) + crest(x, z) + 0.05, z, s]);
+      L.push([x, max(top(x, z), Terrain.h(x + 0.1, z), Terrain.h(x, z + 0.1)) + crest(x, z) + 0.05, z, s, white(x, z)]);
     }
     return L;
   }
@@ -233,20 +235,20 @@ const Render = (() => {
         const i = ix(c1, r1);
         if (!hit.has(i)) {
           hit.add(i);
-          sheetL.disc(x, z, 0.74, h, c, l.sel ? 1 : 0.8, K.aim, 6);
+          sheetL.disc(x, z, 0.74, h, c, l.sel ? 1 : 0.8, K.aim, 6, white(x, z));
         }
       } else {
         const f = units.get(l.id),
           L = trail(l.path, f ? f.k : null);
         if (L.length > 1) sheetL.band(L, 0.105, c, a, K.way);
         const e = L[L.length - 1];
-        if (l.kind != "board") sheetL.disc(e[0], e[2], 0.3, h, c, a, K.goal);
+        if (l.kind != "board") sheetL.disc(e[0], e[2], 0.3, h, c, a, K.goal, 4, e[4]);
       }
     }
     o.figs = o.ghosts.map((g) => {
       const u = { ...g },
         q = place(u, g.k),
-        f = Army.figure(g.k, g.p, q.x, q.z, g.f >= 0 && u.c2 == null ? (g.f * PI) / 3 : q.yaw, { base: q.y, alpha: g.build ? 0.8 : 0.9 });
+        f = Army.figure(g.k, g.p, q.x, q.z, g.f >= 0 && u.c2 == null ? (g.f * PI) / 3 : q.yaw, { base: q.y, alpha: g.build ? 0.8 : 0.9, glow: white(q.x, q.z) });
       return f;
     });
     idle = new Set(Game.idle().map((u) => u.id));
@@ -259,25 +261,12 @@ const Render = (() => {
   // ---------- Ein Bild ----------
   const env = { hov: [-9, -9, 0, 0], sel: [-9, -9, 0, 0] };
   /** So hoch schlagen die Wellen hier höchstens; feste Linien liegen darüber. */
-  const crest = (x, z) => (env.wind && Terrain.h(x, z) < Terrain.level - 0.06 ? 0.01 + 0.04 * (env.wind[0] ** 2 + env.wind[1] ** 2) : 0);
-  /** Dünung am Ort (x, z), genau wie SWELL im Wasser-Shader (terrain.js): Schiffe und Ringe liegen auf den Wellen. */
-  function swell(x, z) {
-    const d = Terrain.level - Terrain.h(x, z);
-    if (!env.wind || d < 0.06) return 0;
-    const [p, q] = env.wind,
-      s = hypot(p + 1e-4, q),
-      a = 0.005 + 0.02 * (p * p + q * q),
-      u = (p + 1e-4) / s,
-      v = q / s,
-      t = GL.time,
-      k = min(1, (d - 0.05) / 0.75),
-      y =
-        sin((x * u + z * v) * 1.9 - t * 1.5) +
-        0.7 * sin((x * (u * 0.5 - v) + z * (v * 0.5 + u)) * 2.7 - t * 1.9 + 1.3) +
-        0.5 * sin((x * (u * 0.8 + v * 0.6) + z * (v * 0.8 - u * 0.6)) * 3.9 - t * 2.4 + 4.1);
-    return y * a * k * k * (3 - 2 * k);
-  }
+  const crest = (x, z) => Terrain.crest(x, z);
+  /** Dünung am Ort (x, z): Schiffe und Ringe liegen auf den Wellen. */
+  const swell = (x, z) => Terrain.swell(x, z);
   let marked = 1; // Sichtbarkeit der Kartenzeichen auf dem Boden
+  const SCENE = { shade: [0.93, 1, 1.09], light: [1.05, 1, 0.94] }, // Farben der Szenen: kühle Schatten, warme Lichter
+    tone = { shade: [1, 1, 1], light: [1, 1, 1] }; // zur Hälfte davon, zur Hälfte von der Stunde (sky.js)
   function frame(dt, rt = dt) {
     if (!V || !ready || GL.lost) return;
     if (light.t < 1) {
@@ -297,9 +286,23 @@ const Render = (() => {
     marked += ((Stage.filming ? 0 : 1) - marked) * min(1, rt * 7);
     L.grid = (Save.get("grid") ? 0.34 : 0.1) * marked;
     L.over = marked;
+    L.white = V.biome == "arctic" ? 1 : 0;
     L.fogAt = max(9, cam.dist * 1.15);
     // Unschärfe oben und unten nur aus der Nähe: Modellbau-Wirkung, ohne die Übersicht zu stören
     L.tilt = Tween.calm() ? 0 : Stage.filming ? 0.12 : 0.3 * max(0, min(1, (17 - Stage.now.d) / 9));
+    // Szenen haben ein Objektiv: Schärfe, Blende, Verschluss
+    if (Stage.filming) {
+      ({ focus: L.focus, dof: L.dof, blur: L.blur } = Stage.lens);
+      L.lens *= Stage.lens.lens * 2; // die Stunde gibt vor, wie sehr das Glas spiegelt; 0,5 ist die Vorgabe der Szenen
+      for (const k in tone) {
+        for (let i = 0; i < 3; i++) tone[k][i] = (SCENE[k][i] + L[k][i]) / 2;
+        L[k] = tone[k];
+      }
+    } else {
+      L.focus = L.dof = L.blur = L.lens = undefined;
+      for (let i = 0; i < 3; i++) tone.shade[i] = L.shade[i] * (1 + (L.lift || 0));
+      L.shade = tone.shade; // auf fast schwarzem Boden hebt die Karte ihre dunklen Töne, Szenen bleiben düster
+    }
     const hov = mk && mk.hov,
       sel = mk && mk.sel;
     if (hov) L.hov = [hov.c, hov.r, 1, mk.hovKind || 0];
@@ -331,15 +334,20 @@ const Render = (() => {
       const t = Army.team(f.p),
         r = UN[f.u.k].big ? 1.05 : 0.68,
         own = plan && f.p == Game.p,
+        done = own && !idle.has(f.id), // hat seinen Befehl: Der Ring tritt zurück
+        s = pale(f, rt), // auf Schnee und Sand sind die Ringe dunkler, satt und decken: Helle gingen darin unter
         kd = f.p == 1 ? ring.ring1 : f.p == 2 ? ring.ring2 : ring.ring0;
       foot = (f.base ?? 0) - 0.03;
-      sheetR.disc(f.x, f.z, r, h, t.map((x) => x * 1.6 + 0.04), f.alpha * (own && !idle.has(f.id) ? 0.6 : 0.9), kd);
-      if (own && idle.has(f.id)) sheetR.disc(f.x, f.z, r * 1.1, h, [1, 0.72, 0.3], 0.9 * f.alpha, ring.pulse);
+      sheetR.disc(f.x, f.z, r, h, t.map((x) => lerp(x * 1.6 + 0.04, x * x * 1.9, s)), f.alpha * lerp(done ? 0.6 : 0.9, 1, s), kd, 4, s * (done ? 0.3 : 1));
+      if (own && !done) sheetR.disc(f.x, f.z, r * 1.1, h, [1, 0.72, 0.3], 0.9 * f.alpha, ring.pulse, 4, s);
       // Lot: zu welchem Feld gehört, was da fliegt?
       const y = h(f.x, f.z),
         up = f.y - 0.05 - y;
       if (up > 0.5) sheetR.band([0, 0.1, 0.2, 0.5, 0.9, 1].map((k) => [f.x, y + up * k, f.z, up * k]), 0.028, t.map((x) => x * 2 + 0.1), 0.8 * f.alpha, ring.plumb);
     }
+    const men = [];
+    for (const f of units.values()) if (f.alpha > 0.1 && !f.dead && (f.u.in == null || f.busy)) men.push([f.x, f.z, f.alpha]);
+    GL.crowd(men);
     for (const f of falling) {
       Army.step(f, dt);
       Army.put(f);
@@ -361,6 +369,7 @@ const Render = (() => {
       bot: -2.4,
       far: film ? 30 : cam.dist * 2.6 + 12,
       clear: Terrain.dark,
+      cut: Stage.filming && Stage.lens.cut,
       cast: () => {
         Terrain.cast();
         Army.draw();
@@ -380,6 +389,7 @@ const Render = (() => {
         }
         Fx.blend();
       },
+      dense: film && Fx.dense,
     });
     // Schilder
     const l = [];
@@ -428,6 +438,7 @@ const Render = (() => {
   function beat(l, _, O = []) {
     going = null;
     if (!V || Game.rush > 1) return null;
+    Cinema.cover(l, V);
     crowd = [];
     const P = [],
       add = (c, r) => c >= 0 && P.push(Hex.pos(c, r)),
@@ -506,6 +517,7 @@ const Render = (() => {
     a.want = o.hA ? 0 : 1;
     // Gezielt wird schon, während die Kamera noch unterwegs ist
     await Promise.all([arrive(480), o.hA ? null : Army.aim(a, d.x, d.z), e.q ? Army.aim(d, a.x, a.z) : null]);
+    Cinema.strike(e);
     if (!o.hA) Fx.shake < 0.3 && Stage.jolt(min(0.35, SFXW(a) * 0.12));
     await Promise.all([
       volley(a, d, { n: e.n, hp: e.hd, S: e.D, ds: e.ds, hide: o.hA }),
@@ -975,10 +987,9 @@ const Render = (() => {
     /** Startet WebGL2; false, wenn der Browser es nicht kann. Danach await warm(). */
     init(cv) {
       const g = Save.get("gfx");
-      if (!GL.init(cv, g == "auto" ? "auto" : g)) return false;
+      if (!GL.init(cv, g, () => Render.resize(innerWidth, innerHeight, devicePixelRatio || 1))) return false;
       sheetL = Stage.sheet();
       sheetR = Stage.sheet();
-      Fx.init();
       // Donner folgt dem Blitz: nah sofort und hart, fern später und dumpf
       Fx.onbolt = (x, z) => {
         const h = Hex.from(x, z),
@@ -993,21 +1004,34 @@ const Render = (() => {
       };
       return true;
     },
-    /** Shader und Modelle vorbereiten; tick(Anteil 0..1). */
-    async warm(tick = () => {}) {
-      // Während der Treiber die Shader übersetzt, entstehen nebenher schon die Modelle
+    /** Baut die Karte von S schon einmal auf, in Häppchen: Vor dem ersten Bild soll das Menü jeden Druck sofort beantworten.
+        Lädt inzwischen jemand eine andere Karte, bleibt es dabei. */
+    async prep(S) {
+      const it = Terrain.ahead(S);
+      for (let end = false; !end; ) {
+        await new Promise((r) => setTimeout(r));
+        if (V) return;
+        for (const t = performance.now(); !end && performance.now() - t < 12; ) end = it.next().done;
+      }
+    },
+    /** Shader und Modelle vorbereiten; tick(Anteil 0..1). Der Treiber übersetzt länger, als die Modelle brauchen: soon läuft,
+        sobald load() möglich ist, damit in der Wartezeit schon die Karte entsteht. */
+    async warm(tick = () => {}, soon = () => {}) {
       const at = [0, 0],
-        part = (i) => (k) => ((at[i] = k), tick((at[0] + at[1]) / 2));
-      await Promise.all([GL.warm(part(0)), Army.warm(part(1))]);
-      ready = true;
+        part = (i) => (k) => ((at[i] = k), tick((at[0] + at[1]) / 2)),
+        shaders = GL.warm(part(0));
+      await Army.warm(part(1));
+      await GL.oven();
+      Fx.init();
       Army.world.swell = swell;
+      soon();
+      await shaders;
+      ready = true;
     },
     resize(w, h, dpr) {
       W = w;
       H = h;
-      // Bildpunkte je Stufe begrenzen, sonst rechnen sich große Monitore zu Tode
-      const cap = { low: 1.3e6, mid: 2.6e6, high: 5.2e6 }[GL.level] || 5.2e6;
-      GL.size(w, h, max(0.6, min(dpr, GL.level == "low" ? 1 : 2, Math.sqrt(cap / (w * h)))));
+      GL.size(w, h, GL.dots(GL.level, w, h, dpr));
       Stage.size(w, h);
     },
     load,
@@ -1021,9 +1045,9 @@ const Render = (() => {
     play,
     pick,
     project,
-    icon: Army.icon,
+    icon: (...a) => (ready ? Army.icon(...a) : null), // vorher müsste das Menü auf die Shader warten
     ear,
-    rect: Stage.rect,
+    rect: () => (Stage.cam ? Stage.rect() : []),
     cam,
     /** Von der Oberfläche verdeckte Ränder in CSS-Punkten; ohne p nur lesen. */
     pad: (p) => ({ ...Object.assign(Stage.pad, p) }),

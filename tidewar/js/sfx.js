@@ -3025,19 +3025,13 @@ const Sfx = (() => {
       sec = o.sec || K.sec,
       dir = dice() < 0.5 ? -1 : 1,
       N = 24,
-      curve = (f) => Float32Array.from({ length: N }, (_, i) => f(i / (N - 1))),
+      // Der Grundwert des Reglers liegt manchmal schon einen Block weiter in der Zeit und vertrüge sich nicht mit der Kurve
+      ride = (p, f) =>
+        p.cancelScheduledValues(0).setValueCurveAtTime(Float32Array.from({ length: N }, (_, i) => f(i / (N - 1))), t, sec),
       bell = (x) => Math.pow(Math.sin(Math.PI * Math.pow(x, 0.85)), 1.6), // Vorbeiflug
       drive = (x) => Math.min(1, (x * sec) / 0.22, ((1 - x) * sec) / 0.4); // Anfahren und Ausrollen
-    V.head.gain.setValueCurveAtTime(
-      curve((x) => V.v * (K.fly ? bell(x) : Math.sqrt(Math.max(0, drive(x))))),
-      t,
-      sec,
-    );
-    if (K.fly) V.out.pan.setValueCurveAtTime(
-      curve((x) => clamp((o.pan || 0) + (x - 0.5) * 0.9 * dir, -1, 1)),
-      t,
-      sec,
-    );
+    ride(V.head.gain, (x) => V.v * (K.fly ? bell(x) : Math.sqrt(Math.max(0, drive(x)))));
+    if (K.fly) ride(V.out.pan, (x) => clamp((o.pan || 0) + (x - 0.5) * 0.9 * dir, -1, 1));
     for (const l of K.loop) {
       const q = l[1] || {},
         [a, b] = q.rev || [0.8, 1.06],
@@ -3050,10 +3044,10 @@ const Sfx = (() => {
           : q.gear
             ? (x) => (x < 0.42 ? 0.62 + 1.2 * x : 0.78 + 0.5 * Math.min(0.5, x - 0.42)) * (0.75 + 0.25 * pull(x))
             : (x) => a + (b - a) * pull(x);
-      L.s.playbackRate.setValueCurveAtTime(curve((x) => r * rev(x)), t, sec);
+      ride(L.s.playbackRate, (x) => r * rev(x));
       // Beim Schalten nimmt der Fahrer kurz Gas weg
-      if (q.gear) L.g.gain.setValueCurveAtTime(curve((x) => q.g * (Math.abs(x - 0.42) < 0.045 ? 0.35 : 1)), t, sec);
-      if (q.go && !K.fly) L.g.gain.setValueCurveAtTime(curve((x) => (q.g ?? 1) * Math.max(0, drive(x))), t, sec);
+      if (q.gear) ride(L.g.gain, (x) => q.g * (Math.abs(x - 0.42) < 0.045 ? 0.35 : 1));
+      if (q.go && !K.fly) ride(L.g.gain, (x) => (q.g ?? 1) * Math.max(0, drive(x)));
       L.s.start(t, L.at);
       L.s.stop(t + sec + 0.02);
     }

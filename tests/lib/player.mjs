@@ -42,6 +42,8 @@ export function scene(name, o, f) {
 
 /** Die sichtbare Zeichenfläche: #c (3D) oder #c2 (2D) */
 export const CANVAS = `document.querySelector("#c:not([hidden]), #c2:not([hidden])")`;
+/** Das nächste gezeichnete Bild. Das Spiel zeichnet nicht bei jedem Takt des Bildschirms, und dazwischen ist die Leinwand leer. */
+export const DRAWN = `new Promise((ok) => { const n = frames_, f = () => (frames_ != n ? ok() : requestAnimationFrame(f)); requestAnimationFrame(f); })`;
 /** Handgriffe eines Spielers. */
 export function player(page, url) {
   const P = {
@@ -73,7 +75,11 @@ export function player(page, url) {
     },
     text: (sel) => page.eval(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() || ""`),
     menu: () => page.eval("Menu.page || ''"),
-    plan: () => P.until(`(Game.phase == "plan" || Game.phase == "over") && !Menu.page`),
+    /** Wartet, bis geplant werden kann; den Auftakt einer neuen Partie sieht sich der Spieler zu Ende an. */
+    plan: () => P.until(`(Game.phase == "plan" || Game.phase == "over") && !Menu.page && !Cinema.opening`),
+    /** Wartet, bis die Planung der laufenden Runde vorbei ist. Ohne Befehle spielt sich eine Runde so schnell ab, dass man leicht
+        erst die Planung der nächsten sieht. */
+    sent: (rd, ms = 3000) => P.until(`Game.phase != "plan" || Game.S.rd > ${rd}`, ms),
     /** Feld auf dem Bildschirm antippen oder anklicken */
     async hex(c, r, how = "click") {
       const at = `(() => { const p = View.project(${c}, ${r}); return p && p.map(Math.round) })()`;
@@ -83,7 +89,7 @@ export function player(page, url) {
           const q = () => ${at};
           let p = q();
           for (let i = 0, n = 0; i < 400 && n < 3; i++) {
-            await new Promise(requestAnimationFrame);
+            await ${DRAWN};
             const b = q();
             n = String(b) == String(p) ? n + 1 : 0;
             p = b;
@@ -120,7 +126,7 @@ export function player(page, url) {
         const v = ${CANVAS}, c = document.createElement("canvas");
         c.width = 64; c.height = 40;
         const g = c.getContext("2d", { willReadFrequently: true });
-        await new Promise((r) => requestAnimationFrame(r));
+        await ${DRAWN};
         g.drawImage(v, 0, 0, 64, 40);
         const d = g.getImageData(0, 0, 64, 40).data, l = [];
         for (let i = 0; i < d.length; i += 4) l.push((d[i] + d[i + 1] + d[i + 2]) / 3);

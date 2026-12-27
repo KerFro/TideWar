@@ -2204,7 +2204,7 @@ const Menu = (() => {
       `<p class="m-lead">Everything works with the mouse, a finger or the keyboard. A gamepad does too.</p>` +
       `<section class="m-fine" data-group><h2>On the chart</h2>${entries(CHART)}</section>` +
       `<section class="m-fine" data-group><h2>Keys</h2><dl class="m-keys">${l
-        .map(([k, d]) => `<div data-find><dt>${esc(k).replace(/(Ctrl [A-Z]|Shift [A-Z]|Arrow keys|Enter|Space|Tab|Esc|\b[A-Z]\b|\b\d\b|[+−,.](?= and|$)|(?<=and )[+−,.])/g, "<kbd>$1</kbd>")}</dt><dd>${esc(d)}</dd></div>`)
+        .map(([k, d]) => `<div data-find><dt>${esc(k).replace(/(Ctrl [A-Z]|Shift [A-Z]|Arrow keys|Enter|Space|Tab|Esc|\b[A-Z]\b|\b\d\b|[+−,.](?= and|$))/g, "<kbd>$1</kbd>")}</dt><dd>${esc(d)}</dd></div>`)
         .join("")}</dl></section>`
     );
   };
@@ -2310,10 +2310,12 @@ const Menu = (() => {
     [
       "Picture",
       [
-        ["gfx", "Detail", "Automatic keeps it smooth on this device.", [["auto", "Automatic"], ["low", "Low"], ["mid", "Medium"], ["high", "High"]]],
-        ["view", "Map", "The flat chart runs on anything. Automatic takes it when the table is too slow.", [["auto", "Automatic"], ["3d", "Model table"], ["2d", "Flat chart"]]],
+        ["gfx", "Graphics", "Auto finds what runs smoothly on this device.", [["auto", "Auto"], ["low", "Low"], ["mid", "Medium"], ["high", "High"], ["ultra", "Ultra"]]],
+        ["view", "Map", "The flat chart runs on anything. Auto takes it when the table is too slow.", [["auto", "Auto"], ["3d", "Model table"], ["2d", "Flat chart"]]],
         ["scenes", "Battle scenes", "Close-ups when units fight.", [["all", "Every fight"], ["key", "Only the big ones"], ["off", "None"]]],
+        ["lens", "Film effects", "Soft focus, motion blur and a little grain.", "?"],
         ["grid", "Hex lines", "Thin lines between the hexes.", "?"],
+        ["fps", "Frame rate", "Pictures per second, in the corner of the screen.", "?"],
       ],
     ],
     [
@@ -2332,6 +2334,7 @@ const Menu = (() => {
         ["flow", "Skip empty rounds", "Rounds with nothing to order run on by themselves. Any key or touch stops that.", "?"],
         ["hints", "Hints", "Finch explains things as they come up.", "?"],
         ["edge", "Scroll at the edge", "Push the map with the mouse at the screen’s edge.", "?"],
+        ["count", "Anonymous play counter", "Counts starts and battles, nothing about you.", "?"],
       ],
     ],
     [
@@ -2351,7 +2354,12 @@ const Menu = (() => {
       return `<div class="m-opt"><label for="${id}">${n}</label><div class="m-slide"><input type="range" id="${id}" min="0" max="100" step="5" value="${Math.round(v * 100)}" data-opt="${k}" style="--v:${v}"><output class="num" for="${id}">${Math.round(v * 100)}</output></div></div>`;
     if (t == "?")
       return `<div class="m-opt"><span id="${id}">${n}${d ? `<i>${d}</i>` : ""}</span><button class="m-flip" role="switch" aria-checked="${!!v}" aria-labelledby="${id}" data-do="flip" data-v="${k}" data-k="${id}" data-s="tick"><i></i><b>${v ? "On" : "Off"}</b></button></div>`;
-    return `<div class="m-opt"><span>${n}${d ? `<i>${d}</i>` : ""}</span>${radio("opt." + k, t, v, n)}</div>`;
+    return `<div class="m-opt"><span>${n}${d ? `<i>${d}</i>` : ""}${k == "gfx" ? `<i data-now>${tuned()}</i>` : ""}</span>${radio("opt." + k, t, v, n)}</div>`;
+  }
+  /** Womit gerade gezeichnet wird; steht bei der Güte, solange sie auf „Auto“ steht. */
+  function tuned() {
+    const o = Save.get("gfx") == "auto" && lib.app && lib.app.look && lib.app.look();
+    return !o || o.flat ? "" : `Right now: ${o.name}${o.size < 1 ? `, picture at ${Math.round(o.size * 100)} percent` : ""}.`;
   }
   const group = (i) => `<section><h2>${OPTS[i][0]}</h2>${OPTS[i][1].map(opt).join("")}</section>`,
     switches = () => `<div>${group(0)}${group(1)}</div><div>${group(2)}${group(3)}</div>`;
@@ -2366,6 +2374,11 @@ const Menu = (() => {
     html: () =>
       `<div class="m-veil"></div><article class="m-form sheet"><header class="m-bar"><h1>Settings</h1><button class="bt" data-do="back" data-s="" data-first>${ic("check")}Done</button></header>` +
       `<div class="m-opts scroll">${switches()}</div><footer class="m-row">${changed()}</footer></article>`,
+    frame() {
+      const e = $("[data-now]"),
+        t = tuned();
+      if (e && e.textContent != t) e.textContent = t;
+    },
     ready() {
       const el = cur.el,
         held = new Map(), // Regler unter dem Finger → Wert vor der Berührung
@@ -2504,7 +2517,9 @@ const Menu = (() => {
       `<div class="m-desk m-credits"><article class="m-letter sheet"><div class="m-logo" aria-hidden="true">${logo()}</div><h1>Credits</h1>` +
       `<dl><div><dt>The original game</dt><dd>KerFro</dd></div><div><dt>This edition</dt><dd>made with Claude</dd></div></dl>` +
       `<p>Every ship, coastline, portrait, sound and note of music is computed while you play. There is not a single picture or sound file in the box.</p>` +
-      `<p>No sailors were harmed. A number of trucks were.</p><button class="bt main" data-do="back" data-s="" data-first>Back</button></article></div>`,
+      `<p>No sailors were harmed. A number of trucks were.</p>` +
+      `<p><a class="m-link" href="stats.html" target="_blank" rel="noopener">How often it has been played</a></p>` +
+      `<button class="bt main" data-do="back" data-s="" data-first>Back</button></article></div>`,
     on: { back: () => back() },
   };
 

@@ -5,6 +5,7 @@
 //   Army.step(f, dt)                           Uhr der Figur: Zielen, Rückstoß, Schaukeln, Einblenden
 //   Army.clear() · Army.put(f) · Army.draw()   je Bild: leeren, alle Figuren einreihen, in cast und solid zeichnen
 //   Army.turn(f, yaw) drive(f, Punkte) fire(f, g, o) die(f)   Versprechen, laufen über Tween
+//                                              die(f) ist früh fertig; Gefallene und Wrack bleiben, bis f.gone gesetzt ist
 //   Army.icon(k, p, Größe)                     freigestelltes Bild
 //
 // Welt (Bodenhöhe und Wasserstand) steckt in f.w = { h(x, z), level, swell(x, z) }; Vorgabe ist die Landschaft der Karte.
@@ -51,16 +52,34 @@ const Army = (() => {
       many: P.map((p) => !!(p.at && p.at.length && p.at[0].length)),
       up: P.map((_, i) => up(i)),
       turret: P.findIndex((p) => p.mv == "aim"),
+      sprung: P.some((p) => p.mv == "hull"),
+      limbs: P.some((p) => p.bone),
       pivot: [0, 0, 0],
+      raise: P.findIndex((p) => p.elev), // Rohr, das sich aufrichtet
+      hinge: [0, 0, 0],
     };
-    // Drehpunkt des Turms im Modell, für die Lage der Mündungen
-    for (let i = q.turret; i >= 0; i = up(i)) if (P[i].at && !q.many[i]) for (let n = 0; n < 3; n++) q.pivot[n] += P[i].at[n];
+    // Drehpunkte von Turm und Rohr im Modell, für die Lage der Mündungen
+    for (const [k, o] of [[q.turret, q.pivot], [q.raise, q.hinge]])
+      for (let i = k; i >= 0; i = up(i)) if (P[i].at && !q.many[i]) for (let n = 0; n < 3; n++) o[n] += P[i].at[n];
     kinds.set(k, q);
     return q;
+  }
+  let made = 0; // Feinheit, in der die Modelle hier gebaut sind
+  /** Nach einem Wechsel der Güte entstehen die Modelle neu, in deren Feinheit. Nur rufen, wenn keine Figur mehr an den alten hängt. */
+  function renew() {
+    if (made && made != Shape.fine) {
+      const old = new Set();
+      for (const q of kinds.values())
+        for (const b of q.b.concat(q.g || [])) if (b) old.add(b.m), b.free();
+      for (const m of old) m.free(), meshes.delete(m.s);
+      kinds.clear();
+    }
+    made = Shape.fine;
   }
   /** Alle Modelle vorab bauen, damit im Spiel nichts stockt. tick(Anteil), mit Pausen dazwischen. */
   async function warm(tick) {
     const l = [...Object.keys(UN), "B2"];
+    renew();
     let t = performance.now();
     for (let i = 0; i < l.length; i++) {
       kind(l[i]);
@@ -142,21 +161,34 @@ const Army = (() => {
         glow: 0,
         aim: 0, // Turm relativ zum Rumpf
         aimTo: 0,
+        elev: 0, // Rohr über seiner Ruhelage
+        elevTo: 0,
         rec: 0, // Rückstoß
         jaw: 0,
         kick: [0, 0, 0, 0], // Stoß auf den Aufbau: Nick- und Rollwinkel mit Geschwindigkeit
+        push: 0, // Anfahren (+) und Bremsen (−) drücken den gefederten Aufbau
+        steer: 0, // Einschlag der Vorderräder
+        was: [yaw, 0], // Kurs und Weg im Bild davor
+        from: yaw + PI, // Flugrichtung des letzten Treffers: dorthin fällt, wer getroffen ist
         go: 0, // zurückgelegter Weg
         fast: 0, // Fahrt 0..1
         busy: 0, // läuft gerade eine Bewegung?
         dead: 0,
         stun: 0,
+        alert: 0, // so lange bleiben Leute im Anschlag und Rohre gerichtet (s)
+        duck: 0, // Leute zucken zusammen 0..1
         ground: 0, // aufgelaufen
         hp: 1, // Anteil
         men: null,
+        wreck: null, // ausgebrannt, siehe burn()
+        rush: 0, // Gefallene und Wrack schnell wegräumen: Jemand fährt darüber
         ...o,
       };
     if (q.m.squad)
-      f.men = q.m.squad.map(([a, b], i) => ({ x: a, z: b, i, fall: 0, down: 0, yaw: (rnd() - 0.5) * 0.5, ph: rnd() * 6.28 }));
+      f.men = q.m.squad.map(([a, b, idle = "guard", act = "aim"], i) => {
+        const l = idle.split(" ");
+        return { x: a, z: b, i, fall: 0, down: 0, yaw: (rnd() - 0.5) * 0.5, ph: rnd() * 6.28, late: 0, ms: 0.5, lie: 0, sink: 0, dir: 0, limp: 0, y: 0, rec: 0, idle: l, act, P: STANCE[l[0]].slice() };
+      });
     f.y = rest(f);
     return f;
   }
@@ -180,26 +212,43 @@ const Army = (() => {
     dt = max(0, dt);
     f.t += dt * (f.stun || f.dead ? 0.12 : 1);
     f.alpha += clamp(f.want - f.alpha, -dt * 4, dt * 4);
-    f.fl *= exp(-dt * (f.dead ? 22 : 9));
+    f.fl *= exp(-dt * (f.dead ? 110 : 38)); // nach 90 ms ist das Aufleuchten vorbei, auch in der Zeitlupe beim Untergang
     f.rec *= exp(-dt * 6.5);
     f.jaw *= exp(-dt * 4);
     if (!f.busy) f.fast *= exp(-dt * 5);
     const a = ang(f.aimTo - f.aim);
     f.aim += clamp(a, -dt * 4.2, dt * 4.2) * (abs(a) < 0.25 ? 0.6 : 1);
+    f.alert = max(0, f.alert - dt);
+    f.elev += f.alert > 0 ? clamp(f.elevTo - f.elev, -dt * 6, dt * 6) : clamp(-f.elev, -dt * 0.9, dt * 0.9);
     // gedämpfte Feder: Aufbau federt nach Schuss und Treffer nach
-    const K = f.kick;
-    for (const i of [0, 2]) {
+    const K = f.kick,
+      go = f.q.sprung && !f.dead ? f.fast : 0; // unterwegs rüttelt der Boden an der Federung
+    for (let i = 0; i < 4; i += 2) {
       const n = max(1, Math.ceil(dt / 0.012)),
-        h = dt / n;
+        h = dt / n,
+        p = i ? go * 1.5 * sin(f.go * 17 + 2) : go * 2.4 * (sin(f.go * 21) + sin(f.go * 34 + 1)) + f.push;
       for (let j = 0; j < min(n, 12); j++) {
-        K[i + 1] += (-170 * K[i] - 15 * K[i + 1]) * h;
+        K[i + 1] += (-170 * K[i] - 15 * K[i + 1] + p) * h;
         K[i] += K[i + 1] * h;
       }
     }
-    if (f.men)
+    if (dt > 0) {
+      // Einschlag aus Drehung und Weg; wer auf der Stelle dreht, schlägt voll ein
+      const w = ang(f.yaw - f.was[0]),
+        v = f.go - f.was[1],
+        to = f.busy == 2 && abs(w) > 1e-5 ? clamp(Math.atan2(w * 0.7, abs(v) + 1e-4), -0.5, 0.5) : 0;
+      f.steer += (to - f.steer) * min(1, dt * 10);
+      f.was[0] = f.yaw;
+      f.was[1] = f.go;
+    }
+    if (f.men) {
+      f.duck *= exp(-dt * 2.6);
       for (const m of f.men) {
-        m.fall += clamp((m.down ? 1 : 0) - m.fall, -dt * 2.5, dt * 3.2);
+        topple(f, m, f.rush ? dt * 5 : dt);
+        stand(f, m, dt);
       }
+    }
+    if (f.wreck) burn(f, dt);
     if (f.busy != 2) f.y = rest(f);
     if (floats(f) && !f.dead) {
       // Auf der Dünung liegen Bug und Heck, Back- und Steuerbord auf verschiedenen Wellen
@@ -217,6 +266,306 @@ const Army = (() => {
     }
   }
 
+  // ---------- Leute ----------
+  // Ein Mann ist ein Gerippe aus starren Gliedern (models.js, Feld bone). Seine Haltung sind 32 Zahlen, zwischen denen weich
+  // überblendet wird; Arme und Beine ergeben sich daraus über je zwei Gelenke.
+  const THIGH = 0.079,
+    SHIN = 0.0765,
+    ANKLE = 0.0165,
+    UPPER = 0.051,
+    FORE = 0.0555;
+  /**
+   * Haltung: Becken [x, y] · Rumpf [Neigung, Drehung nach rechts, Kippen] · Fuß links, rechts [x, über dem Boden, z, Spitze nach unten]
+   * Waffe im Rumpf [x, y, z, Drehung, Neigung, Rolle] · Kopf [Drehung, nach unten, Kippen] · Knie [links, rechts]: −1 = am Boden
+   * freie Hände links, rechts [x, y, z] im Rumpf; fehlen sie, halten sie die Waffe
+   */
+  const pose = (hip, torso, l, r, gun, head = [0, 0, 0], knee = [0.2, 0.2], a, b) =>
+    Float32Array.of(...hip, ...torso, ...l, ...r, ...gun, ...head, ...knee, ...(a || [0.05, 0.03, -0.03]), a ? 1 : 0, ...(b || [0.04, 0.03, 0.03]), b ? 1 : 0);
+  const STANCE = {
+    ready: pose([0, 0.166], [0.06, 0.14, 0], [0.018, 0, -0.028, 0], [-0.016, 0, 0.029, 0], [0.036, 0.038, 0.026, -0.75, -0.42, 0], [-0.05, 0.04, 0]),
+    guard: pose([0, 0.168], [0.02, 0.1, 0], [0.008, 0, -0.026, 0], [-0.01, 0, 0.03, 0], [0.038, 0.036, 0.024, -0.72, 0.5, 0], [0.06, 0, 0]),
+    back: pose([0, 0.167], [0.03, 0.55, 0], [0.016, 0, -0.027, 0], [-0.014, 0, 0.03, 0], [0.036, 0.038, 0.026, -0.72, -0.3, 0], [0.8, 0, 0]),
+    lean: pose([-0.004, 0.166], [0.1, -0.1, 0.05], [0.02, 0, -0.03, 0], [-0.012, 0, 0.026, 0], [0.056, -0.094, 0.046, 0, 1.62, 0], [0.15, -0.02, -0.04], [0.2, 0.2], [0.012, 0.006, -0.05], [0.048, 0.026, 0.046]),
+    aim: pose([-0.002, 0.16], [0.16, 0.48, 0], [0.05, 0, -0.026, 0], [-0.046, 0, 0.032, 0.3], [0.055, 0.1, 0.017, -0.48, 0.16, 0], [-0.48, 0.18, 0.18]),
+    kneel: pose([-0.016, 0.1], [0.1, 0.12, 0], [0.066, 0, -0.026, 0], [-0.084, 0, 0.022, 1.05], [0.044, 0.044, 0.022, -0.66, 0.05, 0], [-0.05, 0, 0], [0.5, -1]),
+    kaim: pose([-0.018, 0.097], [0.13, 0.45, 0], [0.066, 0, -0.026, 0], [-0.084, 0, 0.024, 1.05], [0.055, 0.1, 0.017, -0.45, 0.13, 0], [-0.45, 0.18, 0.18], [0.5, -1]),
+    port: pose([0.006, 0.162], [0.3, 0.05, 0], [0.018, 0, -0.018, 0], [-0.016, 0, 0.018, 0], [0.042, 0.04, 0.022, -0.8, 0.42, 0], [0, -0.22, 0]),
+    // Truppführer: Fernglas an den Augen, dann vor der Brust, der Arm weist voraus
+    scan: pose([0, 0.168], [-0.03, 0, 0], [0.006, 0, -0.031, 0], [-0.008, 0, 0.032, 0], [0.027, 0.1285, 0, 0, 0, 0], [0, 0, 0], [0.2, 0.2], [0.039, 0.1225, -0.0165], [0.039, 0.1225, 0.0165]),
+    point: pose([0.003, 0.167], [0.05, -0.2, 0], [0.024, 0, -0.027, 0], [-0.014, 0, 0.029, 0], [0.0295, 0.066, 0, 0, -1.4, 0], [0.2, 0, 0], [0.2, 0.2], [0.034, 0.05, -0.012], [0.1, 0.1, 0.045]),
+    // Rohr auf der Schulter
+    carry: pose([0, 0.167], [0.05, 0.05, 0], [0.012, 0, -0.027, 0], [-0.012, 0, 0.029, 0], [0.03, 0.0885, 0.04, 0, 0.16, 0], [-0.1, 0.02, -0.06], [0.2, 0.2], [0.014, 0.0, -0.05]),
+    kcarry: pose([-0.016, 0.1], [0.1, 0.05, 0], [0.066, 0, -0.026, 0], [-0.084, 0, 0.022, 1.05], [0.03, 0.0885, 0.04, 0, 0.16, 0], [-0.15, 0.02, -0.06], [0.5, -1], [0.058, 0.0, -0.034]),
+    launch: pose([0, 0.16], [0.08, 0.3, 0], [0.05, 0, -0.026, 0], [-0.044, 0, 0.032, 0.2], [0.034, 0.0885, 0.036, -0.3, 0.12, 0], [-0.3, 0.05, 0.05]),
+    klaunch: pose([-0.018, 0.098], [0.08, 0.3, 0], [0.066, 0, -0.026, 0], [-0.084, 0, 0.024, 1.05], [0.034, 0.0885, 0.036, -0.3, 0.12, 0], [-0.3, 0.05, 0.05], [0.5, -1]),
+    // Pioniere: Spürgerät schwenken, Werkzeug tragen
+    sweep: pose([0, 0.164], [0.16, 0, 0], [0.028, 0, -0.027, 0], [-0.018, 0, 0.028, 0], [0.034, 0.012, 0.03, -0.1, -0.5, 0], [0, 0.32, 0]),
+    trail: pose([0.004, 0.163], [0.24, 0, 0], [0.018, 0, -0.018, 0], [-0.016, 0, 0.018, 0], [0.03, 0.022, 0.036, -0.35, 0.3, 0], [0, -0.18, 0]),
+    tote: pose([0, 0.168], [0.02, 0, 0], [0.012, 0, -0.026, 0], [-0.01, 0, 0.028, 0], [0.04, 0.04, 0.02, -0.6, 0, 0], [0, 0, 0], [0.2, 0.2], [0.002, -0.013, -0.0535], [0.054, 0.066, 0.0385]),
+    fallen: pose([0, 0.165], [0.05, 0.25, 0.1], [0.026, 0, -0.045, 0.5], [-0.012, 0, 0.034, 0.7], [-0.01, 0.03, 0.085, 0, 1.25, 1.5], [0.5, 0.15, 0.1], [0.4, 0.1], [0.006, 0.075, -0.115], [0.016, 0.145, 0.075]),
+  };
+  /** Führt einen Mann an seine Haltung heran und stellt ihn auf den Boden unter seinen Füßen. */
+  function stand(f, m, dt) {
+    const l = m.idle,
+      n = f.dead || m.down ? "fallen" : f.fast > 0.12 ? (m.act && l[0] == "tote" ? "tote" : f.q.m.men.run) : f.alert > 0 ? m.act : l[Math.floor((f.t + m.ph * 9) / (6 + m.ph)) % l.length],
+      T = STANCE[n],
+      P = m.P,
+      k = 1 - exp(-dt * (n == "fallen" ? 9 : f.fast > 0.12 || f.alert > 0 ? 15 : 4.5));
+    for (let i = 0; i < P.length; i++) P[i] += (T[i] - P[i]) * k;
+    if (n == "fallen") P[13] = 0.042 * cos(m.dir - f.yaw - m.yaw); // die Waffe liegt am Boden, je nach Fall vor oder hinter dem Rücken
+    m.at = n;
+    m.rec *= exp(-dt * 11);
+    const c = cos(f.yaw),
+      s = sin(f.yaw),
+      h = clamp(f.w.h(f.x + m.x * c - m.z * s, f.z + m.x * s + m.z * c) - f.w.h(f.x, f.z), -0.1, 0.1);
+    m.y += (h - m.y) * min(1, dt * 12);
+  }
+  /** Knochen mit Gelenk bei (x, y, z); u zeigt zurück zum Körper, p ungefähr nach vorn. */
+  function bone(o, x, y, z, ux, uy, uz, px, py, pz) {
+    let l = 1 / (hypot(ux, uy, uz) || 1);
+    ux *= l;
+    uy *= l;
+    uz *= l;
+    const c = px * ux + py * uy + pz * uz;
+    px -= ux * c;
+    py -= uy * c;
+    pz -= uz * c;
+    l = 1 / (hypot(px, py, pz) || 1);
+    px *= l;
+    py *= l;
+    pz *= l;
+    o[0] = px;
+    o[1] = py;
+    o[2] = pz;
+    o[4] = ux;
+    o[5] = uy;
+    o[6] = uz;
+    o[8] = py * uz - pz * uy;
+    o[9] = pz * ux - px * uz;
+    o[10] = px * uy - py * ux;
+    o[12] = x;
+    o[13] = y;
+    o[14] = z;
+    o[3] = o[7] = o[11] = 0;
+    o[15] = 1;
+  }
+  const LA = new Float32Array(16),
+    LB = new Float32Array(16),
+    GRIP = [-0.003, -0.01, 0], // rechte Hand am Griff der Waffe
+    // Glieder in Weltlage: Rumpf, Kopf, dann je links und rechts Oberschenkel, Unterschenkel, Fuß, Oberarm, Unterarm; zuletzt die Waffe
+    BONE = { torso: 0, head: 1, thigh: 2, shin: 4, foot: 6, arm: 8, fore: 10, gun: 12 },
+    B = [];
+  /** Zwei Knochen der Längen a, b von x nach y (im Raum von R), Knick in Richtung p; e = −1: Vorderseite liegt innen am Knick. */
+  function joint(R, i, x0, x1, x2, y0, y1, y2, a, b, p0, p1, p2, e) {
+    let d0 = y0 - x0,
+      d1 = y1 - x1,
+      d2 = y2 - x2,
+      L = hypot(d0, d1, d2) || 1e-6;
+    d0 /= L;
+    d1 /= L;
+    d2 /= L;
+    L = min(L, (a + b) * 0.998);
+    const x = (a * a - b * b + L * L) / (2 * L),
+      h = Math.sqrt(max(0, a * a - x * x)),
+      c = p0 * d0 + p1 * d1 + p2 * d2;
+    p0 -= d0 * c;
+    p1 -= d1 * c;
+    p2 -= d2 * c;
+    const l = 1 / (hypot(p0, p1, p2) || 1);
+    p0 *= l;
+    p1 *= l;
+    p2 *= l;
+    const k0 = x0 + d0 * x + p0 * h,
+      k1 = x1 + d1 * x + p1 * h,
+      k2 = x2 + d2 * x + p2 * h;
+    bone(LA, x0, x1, x2, x0 - k0, x1 - k1, x2 - k2, p0 * e, p1 * e, p2 * e);
+    bone(LB, k0, k1, k2, k0 - x0 - d0 * L, k1 - x1 - d1 * L, k2 - x2 - d2 * L, p0 * e, p1 * e, p2 * e);
+    B[i] = M4.mul(R, LA, get());
+    B[i + 2] = M4.mul(R, LB, get());
+  }
+  const ONE = M4.move(0, 0, 0);
+  /** Rechnet die Haltung eines Manns in die Lagen seiner Glieder um (B); R = Boden zwischen seinen Füßen. */
+  function limbs(R, f, m) {
+    const P = m.P,
+      up = m.down ? 0 : 1,
+      run = up * min(1, f.fast * 1.4),
+      t = f.t + m.ph * 7,
+      calm = up * (1 - run) * (f.alert > 0 ? 0.15 : 1),
+      at = m.at,
+      duck = up * f.duck * (0.6 + 0.4 * sin(m.ph * 5)),
+      c = f.go * 0.85 + m.ph * 0.16,
+      sway = sin(c * 2 * PI),
+      // Atmen, Gewicht verlagern, Umsehen
+      hy = P[1] - duck * 0.03 - run * 0.006 + run * 0.011 * abs(cos(c * 2 * PI)) + calm * 0.0008 * sin(t * 1.7),
+      hz = calm * 0.005 * sin(t * 0.37) + run * 0.004 * sway,
+      lean = P[2] + duck * 0.34 + calm * 0.012 * sin(t * 1.7) - m.rec * 0.07 + (f.kick ? f.kick[0] * -0.8 : 0) * up,
+      twist = P[3] + run * 0.16 * sway + (at == "scan" ? 0.6 * sin(t * 0.33) : at == "sweep" ? 0.2 * sin(t * 1.5) : calm * 0.07 * sin(t * 0.29));
+    // Beine: Stand und Lauf überblendet
+    for (let i = 0; i < 2; i++) {
+      const s = i ? 1 : -1,
+        o = 5 + i * 4;
+      let x = P[o],
+        y = P[o + 1],
+        z = P[o + 2],
+        a = P[o + 3];
+      if (run > 0.01) {
+        const u = c + i * 0.5 - Math.floor(c + i * 0.5),
+          g = u < 0.42,
+          k = g ? u / 0.42 : (u - 0.42) / 0.58,
+          w = k * k * (3 - 2 * k);
+        x = lerp(x, g ? lerp(0.07, -0.078, k) : lerp(-0.078, 0.07, w), run);
+        y = lerp(y, g ? 0 : 0.062 * sin(PI * k) * (1 - 0.25 * k), run);
+        z = lerp(z, s * 0.015, run);
+        a = lerp(a, g ? lerp(-0.1, 0.55, k * k) : lerp(1.1, -0.2, w), run);
+      }
+      const h = ANKLE + y + (a > 0 ? 0.03 * sin(a) : 0.016 * sin(-a)),
+        q = twist * 0.4;
+      joint(R, 2 + i, P[0] - s * sin(q) * 0.0185, hy, hz + s * cos(q) * 0.0185, x, h, z, THIGH, SHIN, 1, P[22 + i], s * 0.14, 1);
+      B[6 + i] = rot(rot(tr(R, x, h, z), 1, -s * 0.16 - q * 0.6), 2, -a);
+    }
+    const T = rot(rot(rot(tr(R, P[0], hy, hz), 1, -twist), 2, -lean), 0, P[4] + run * 0.05 * sway);
+    B[0] = T;
+    // Kopf gleicht die Drehung des Rumpfs aus
+    const look = P[19] + calm * (at == "scan" ? 0 : 0.42 * sin(t * 0.41) * sin(t * 0.17 + 1)) - run * 0.16 * sway;
+    B[1] = rot(rot(rot(tr(T, 0.002, 0.0955, 0), 1, -look), 2, -(P[20] + duck * 0.25)), 0, P[21]);
+    // Waffe im Rumpf, dann die Hände an ihre Griffe
+    const kick = m.rec * 0.014,
+      yaw = P[16] + (at == "sweep" ? 0.5 * sin(t * 1.5) : 0),
+      G = rot(rot(rot(tr(ONE, P[13] - kick * cos(P[16]), P[14] + run * 0.003 * sin(c * 4 * PI), P[15] - kick * sin(P[16])), 1, -yaw), 2, P[17] + m.rec * 0.05), 0, P[18]),
+      H = f.alert > 0 ? f.q.m.men.hold2 : f.q.m.men.hold;
+    B[12] = M4.mul(T, G, get());
+    for (let i = 0; i < 2; i++) {
+      const s = i ? 1 : -1,
+        o = 24 + i * 4,
+        g = i ? GRIP : H,
+        gx = g[0],
+        gy = g[1],
+        gz = g[2],
+        w = P[o + 3],
+        e = i ? 0 : 1,
+        swing = run * w * 0.03 * sway * s; // freie Arme schwingen gegen die Beine
+      joint(T, 8 + i, 0, 0.0895, s * 0.0405,
+        lerp(G[0] * gx + G[4] * gy + G[8] * gz + G[12], P[o] - swing * e, w),
+        lerp(G[1] * gx + G[5] * gy + G[9] * gz + G[13], P[o + 1], w),
+        lerp(G[2] * gx + G[6] * gy + G[10] * gz + G[14], P[o + 2], w),
+        UPPER, FORE, -0.35, -1, s * 0.55, -1);
+    }
+  }
+  /** Reiht die Glieder eines Manns ein. */
+  function man(q, b, R, f, m) {
+    limbs(R, f, m);
+    const P = q.m.parts,
+      now = f.alert > 0 && !m.down ? "fight" : "calm";
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i];
+      if (!b[i] || (p.who && !p.who.includes(m.i)) || (p.when && p.when != now)) continue;
+      const k = BONE[p.bone];
+      b[i].put(B[k], col, X);
+      if (k > 1 && k < 12) b[i].put(B[k + 1], col, X);
+    }
+  }
+  /** Boden zwischen den Füßen eines Manns. */
+  const footing = (f, m, root) => {
+    const R = tr(root, m.x, m.y, m.z);
+    return rot(m.fall > 0 ? fallen(R, f, m) : R, 1, -m.yaw);
+  };
+  /** Weltort der Mündung eines Manns. */
+  function tip(f, m) {
+    limbs(footing(f, m, poseOf(f)), f, m);
+    const M = B[12],
+      [x, y, z] = f.q.m.men.tip;
+    return [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]];
+  }
+
+  // ---------- Gefallene und Wracks ----------
+  const LIE = 1.6, // so lange bleibt liegen, wer gefallen ist (s)
+    BURN = 2.6, // so lange steht das eigene Wrack, bevor es die Bodenspur von fx.js ablöst
+    lying = new Set(),
+    /** Fester Zufall 0..1 je Figur und Nummer: Jeder Untergang läuft bei jeder Wiederholung gleich ab. */
+    luck = (f, i) => {
+      const v = sin(f.ph * 91.7 + i * 37.31) * 43758.5;
+      return v - Math.floor(v);
+    };
+  /** Wer heranfährt, räumt Gefallene und Wracks beiseite. */
+  const sweep = (x, z) => {
+    for (const f of lying) if (hypot(f.x - x, f.z - z) < 0.85) f.rush = 1;
+  };
+  const gone = (f) => {
+    f.gone = 1;
+    lying.delete(f);
+  };
+  /** Ein Mann fällt: kurz zögern, stürzen, liegen bleiben, einsinken. Ist er wieder wohlauf, geht alles rückwärts. */
+  function topple(f, m, dt) {
+    if (!m.down) {
+      m.lie = 0;
+      if (m.sink > 0) m.sink = max(0, m.sink - dt * 3);
+      else if (m.fall > 0) m.fall = max(0, m.fall - dt * 2.4);
+      return;
+    }
+    if (m.late > 0) m.late -= dt;
+    else if (m.fall < 1) {
+      m.fall = min(1, m.fall + dt / m.ms);
+      if (m.fall < 1) return;
+      const M = poseOf(f),
+        x = m.x + cos(m.dir - f.yaw) * 0.2,
+        z = m.z + sin(m.dir - f.yaw) * 0.2;
+      if (f.alpha > 0.5) Fx.burst("dust", [M[0] * x + M[8] * z + M[12], f.y + 0.02, M[2] * x + M[10] * z + M[14]], { size: 0.22 });
+    } else if (m.lie < LIE) m.lie += dt;
+    else if (m.sink < 1) m.sink = min(1, m.sink + dt * 1.3);
+    else if (f.dead && f.men.every((q) => q.sink >= 1)) gone(f);
+  }
+  /** Lage eines Fallenden: Um die Füße kippen, geworfene mit einem Satz, wer zusammensackt, knickt erst ein. */
+  function fallen(R, f, m) {
+    const k = m.fall,
+      a = m.limp ? k * k * (3 - 2 * k) : k * k,
+      over = k < 1 ? 0 : 0.09 * exp(-m.lie * 9) * abs(cos(m.lie * 21)), // schlägt auf und federt kurz nach
+      d = m.dir - f.yaw,
+      far = m.limp ? 0.03 : 0.13,
+      thick = 0.03 + 0.024 * max(0, -cos(d - m.yaw)); // auf dem Rücken liegt das Gepäck unten
+    R = tr(R, cos(d) * far * k, thick * a + (m.limp ? 0 : 0.22 * k * (1 - k)) - 0.16 * m.sink * m.sink, sin(d) * far * k);
+    return rot(rot(rot(R, 1, -d), 2, -(1.5 * a - over)), 1, d);
+  }
+  /** Fahrzeug nach dem Volltreffer: im hellsten Moment des Blitzes schlagartig ausgebrannt, der Turm fliegt davon. */
+  function burn(f, dt) {
+    const w = f.wreck,
+      big = D(f).big,
+      id = "wrack" + f.ph;
+    w.t += f.rush && w.t > w.at ? dt * 8 : dt;
+    if (w.t < w.at) return;
+    if (!w.on) {
+      w.on = 1;
+      f.hurt = 1;
+      f.fl = f.aimTo = 0;
+      if (f.smoke) Fx.emit("dmg" + f.id, f.smoke == 2 ? "fire" : "smoke", null);
+      f.smoke = 0;
+    }
+    const s = min(1, (w.t - w.at) * 5);
+    f.roll = w.roll * s;
+    f.pitch = w.pitch * s;
+    f.sag = w.sink ? -0.5 * (w.t - w.at) ** 2 : -0.018 * s;
+    if (w.fly) {
+      // Wurfbahn mit Drehung bis in die Endlage, danach schaukelt der Turm aus
+      const q = w.fly,
+        k = min(1, (w.t - w.at) / q.ms),
+        e = max(0, w.t - w.at - q.ms),
+        a = q.turns * k + 0.16 * sin(e * 17) * exp(-e * 6);
+      if (k == 1 && !q.hit) {
+        q.hit = 1;
+        Fx.burst("dust", q.b, { size: 0.55 });
+        Fx.burst("debris", q.b, { size: 0.4 });
+      }
+      q.M = M4.mul(M4.move(lerp(q.a[0], q.b[0], k), lerp(q.a[1], q.b[1], k) + q.up * 4 * k * (1 - k), lerp(q.a[2], q.b[2], k)),
+        M4.mul(M4.axis(q.ax, a), q.R));
+    }
+    if (w.t < BURN + (big ? 1.5 : 0)) return Fx.emit(id, w.t < 1.5 ? "fire" : "smoke", [f.x, f.y + 0.2, f.z], { size: big ? 1.1 : 0.6 });
+    if (w.t < 90) {
+      // Übergabe an die Bodenspur: erst taucht sie im Wrack auf, dann verschwindet es ohne Übergang
+      for (const e of ["fire", "smoke"]) Fx.emit(id, e, null);
+      if (!w.sink) Fx.mark("wreck", f.x, f.z, { size: big ? 1.6 : 1, rot: f.yaw });
+      w.t = 90;
+    } else if (w.t > 90.35) gone(f);
+  }
+
   // ---------- Zeichnen ----------
   const clear = () => {
     for (const q of kinds.values()) {
@@ -228,19 +577,57 @@ const Army = (() => {
   const X = { flash: 0, hurt: 0, alpha: 1, ph: 0, glow: 0 },
     W = [];
   let col = null;
+  /** Exemplar einer Reihe: Ort, Drehung a um z; turned: um y gewendet, für die linke Fahrzeugseite. */
+  const seat = (R, x, y, z, a, turned) => {
+    const o = get(),
+      c = cos(a),
+      s = sin(a),
+      e = turned ? -1 : 1;
+    for (let n = 0; n < 3; n++) {
+      o[n] = (R[n] * c + R[4 + n] * s) * e;
+      o[4 + n] = R[4 + n] * c - R[n] * s;
+      o[8 + n] = R[8 + n] * e;
+      o[12 + n] = R[n] * x + R[4 + n] * y + R[8 + n] * z + R[12 + n];
+    }
+    o[3] = o[7] = o[11] = 0;
+    o[15] = 1;
+    return o;
+  };
+  /** Weg, den Kette oder Rad auf der Seite z gelaufen ist: Beim Drehen laufen die Seiten gegeneinander. */
+  const way = (f, z) => f.go - z * (f.yaw || 0);
+  function row(b, R, p, f, man) {
+    p.at.forEach((c, i) => {
+      if (p.mv == "belt") {
+        const d = p.to[i],
+          w = -way(f, c[2]) / p.sp,
+          k = w - Math.floor(w);
+        b.put(seat(R, lerp(c[0], d[0], k), lerp(c[1], d[1], k), c[2], lerp(c[4], d[4], k), c[3]), col, X);
+      } else if (p.mv == "roll") {
+        const a = (c[4] || 0) - way(f, c[2]) / p.sp;
+        // Vorderräder schlagen ein: erst um die Hochachse, dann rollen
+        b.put(p.steer ? seat(rot(tr(R, c[0], c[1], c[2]), 1, -f.steer), 0, 0, 0, a, c[3]) : seat(R, c[0], c[1], c[2], a, c[3]), col, X);
+      }
+      else b.put(move(tr(R, c[0], c[1], c[2]), p, f, man), col, X);
+    });
+  }
   function move(M, p, f, man) {
     switch (p.mv) {
       case "spin":
         return axis(M, p.ax, f.t * (p.sp || 6));
+      case "hull":
+        // sp: Federweg, bei Rädern kürzer, sonst kämen sie durch die Radkästen
+        return f.kick ? rot(rot(M, 2, f.kick[0] * (p.sp || 1)), 0, f.kick[2] * (p.sp || 1)) : M;
       case "aim":
         return rot(M, 1, -f.aim);
       case "recoil":
+        if (p.elev) M = rot(M, 2, f.elev);
         // Rohre laufen in ihrer eigenen Richtung zurück, auch steil aufgerichtete
         return p.ax ? tr(M, ...p.ax.map((x) => -x * f.rec * (p.sp || 0.09))) : tr(M, -f.rec * (p.sp || 0.09), 0, 0);
       case "roll":
         return rot(M, 2, -f.go / (p.sp || 0.1));
-      case "leg":
-        return rot(M, 2, sin(f.go * 9 + (p.ph || 0) * PI + (man ? man.ph : 0)) * 0.62 * f.fast);
+      case "whip":
+        // Antenne: biegt sich im Fahrtwind zurück und schlägt nach, wenn der Aufbau nickt
+        return rot(rot(M, 2, f.fast * 0.16 - f.kick[0] * 3.5 + 0.02 * sin(f.t * 2.3 + f.ph)), 0, -f.kick[2] * 3.5 + 0.016 * sin(f.t * 1.7));
       case "sway":
         return axis(M, p.ax || [0, 0, 1], sin(f.t * 1.4 + (p.ph || 0)) * (p.sp || 0.1));
       case "wave":
@@ -259,43 +646,40 @@ const Army = (() => {
     for (let i = 0; i < P.length; i++) {
       const p = P[i],
         R = q.up[i] < 0 ? root : W[q.up[i]];
+      if (p.live && f.wreck && f.wreck.on) continue; // Besatzung
       if (q.many[i]) {
         W[i] = R;
-        if (b[i]) for (const c of p.at) b[i].put(move(tr(R, c[0], c[1], c[2]), p, f, man), col, X);
+        if (b[i]) row(b[i], R, p, f, man);
       } else {
-        const M = move(p.at ? tr(R, p.at[0], p.at[1], p.at[2]) : R, p, f, man);
+        const M = i == q.turret && f.wreck && f.wreck.fly && f.wreck.fly.M ? f.wreck.fly.M : move(p.at ? tr(R, p.at[0], p.at[1], p.at[2]) : R, p, f, man);
         W[i] = M;
         if (b[i]) b[i].put(M, col, X);
       }
     }
   }
-  const poseOf = (f) => M4.pose(f.x, f.y, f.z, f.yaw, f.pitch + f.kick[0], f.roll + f.kick[2], f.s);
+  /** Lage der Figur. Wer eine gefederte Wanne hat (Teil "hull"), nickt nur mit ihr, das Laufwerk bleibt am Boden; Leute wanken einzeln. */
+  const poseOf = (f) => (f.q.sprung || f.men ? M4.pose(f.x, f.y + (f.sag || 0), f.z, f.yaw, f.pitch, f.roll, f.s) : M4.pose(f.x, f.y + (f.sag || 0), f.z, f.yaw, f.pitch + f.kick[0], f.roll + f.kick[2], f.s));
   /** Reiht eine Figur für dieses Bild ein. */
   function put(f, b = f.q.b) {
     if (f.alpha <= 0.01 || f.s <= 0.01) return;
     col = team(f.p);
-    X.flash = min(0.85, f.fl);
-    X.hurt = f.hurt;
-    X.alpha = f.alpha;
+    X.flash = min(1, f.fl);
+    X.hurt = f.men ? f.hurt * 0.25 : f.hurt; // Leute verrußen nicht
+    X.alpha = f.alpha >= 1 && b == f.q.b ? 2 : f.alpha; // 2: ganz da und eine Figur, siehe fig in skin.js
     X.ph = f.ph;
     X.glow = f.glow;
     const root = poseOf(f);
     if (!f.men) return parts(f.q, b, root, f, null);
-    const a0 = X.alpha;
     for (const m of f.men) {
-      if (m.fall >= 1) continue;
-      let R = rot(tr(root, m.x, 0, m.z), 1, -m.yaw);
-      if (m.fall > 0) {
-        R = rot(R, 2, m.fall * 1.45);
-        X.alpha = a0 * (1 - max(0, m.fall - 0.6) / 0.4);
-      } else X.alpha = a0;
-      parts(f.q, b, R, f, m);
+      if (m.sink >= 1) continue;
+      const R = footing(f, m, root);
+      f.q.limbs ? man(f.q, b, R, f, m) : parts(f.q, b, R, f, m);
     }
   }
   const draw = () => {
     for (const q of kinds.values()) for (const b of q.b) b && b.n && b.draw();
   };
-  const STILL = { t: 0, aim: 0, rec: 0, go: 0, fast: 0, jaw: 0 };
+  const STILL = { t: 0, aim: 0, elev: 0, rec: 0, go: 0, fast: 0, jaw: 0 };
   /** Reiht einen Gegenstand ein: Matrix, Seite, { alpha, flash, t }. */
   function putThing(q, M, p = 0, o = {}) {
     col = team(p);
@@ -330,6 +714,8 @@ const Army = (() => {
       float h = smoothstep(.30, .42, abs(fract((s.x + s.y) / 9.) - .5));
       vec3 c = mix(vT.rgb * 2.2 + .10, vec3(1., .93, .78), .25 + .5 * f) * l * lum;
       float a = vF.y * mix(.50, .82, max(h * .6, f));
+      // glow: steht auf Schnee, dort als dunkle Tinte
+      c = mix(c, vT.rgb * mix(vec3(1.15), vT.rgb * 1.2, max(h * .55, f)) * (l * l * 1.5 - .1) * (.5 + vL) * lum, vF.w); a = mix(a, .94, vF.w);
       o = vec4(haze(c, vP) * a, a);
     }`,
   );
@@ -372,6 +758,8 @@ const Army = (() => {
   /** Richtet Turm oder Rumpf auf einen Ort. */
   function aim(f, x, z) {
     const a = ang(face(f, x, z) - f.yaw);
+    f.alert = 2.4;
+    elevate(f, hypot(x - f.x, z - f.z), 0, gun(f.k)[0]);
     if (f.q.turret >= 0) {
       f.aimTo = a;
       return Tween.wait(60 + abs(ang(a - f.aim)) * 190);
@@ -466,9 +854,11 @@ const Army = (() => {
           e = o.ms ? 1 : min(1, k * 5, (1 - k) * 5);
         last = s - s0;
         f.go += ds;
+        f.push = o.ms ? 0 : k < 0.18 ? 7 : k > 0.82 ? -7 : 0;
         f.fast = lerp(f.fast, e, 0.3);
         f.x = x;
         f.z = z;
+        if (lying.size && !air) sweep(x + cos(f.yaw) * 0.5, z + sin(f.yaw) * 0.5);
         f.yaw += dy * min(1, ds * (d.big ? 1.6 : 4.5) + 0.02);
         yv = lerp(yv, dy, 0.25);
         f.base = h;
@@ -506,7 +896,7 @@ const Army = (() => {
     );
     for (const e of ["dust", "wake", "contrail"]) Fx.emit(id, e, null);
     Fx.emit(id, null);
-    f.busy = 0;
+    f.busy = f.push = 0;
     if (!floats(f)) f.pitch = 0;
   }
 
@@ -543,9 +933,24 @@ const Army = (() => {
   };
   const FLY = { mg: 90, cannon: 130, heavy: 150, flak: 160, missile: 420, rocket: 460, shell: 700, bomb: 520, torpedo: 900, depth: 620, grenade: 520, bite: 420 };
   const gun = (k, cl) => (GUN[k] && (GUN[k][cl] || GUN[k]._)) || ["mg", 3, 60];
-  /** Weltort eines Modellpunkts, der sich mit dem Turm dreht. */
+  /** Richtet das Rohr auf ein Ziel in der Entfernung d, das um h höher liegt; Steilfeuer wie der Bogen in fx.js. */
+  function elevate(f, d, h, w) {
+    if (f.q.raise < 0) return;
+    const [lo, hi, rest] = f.q.m.parts[f.q.raise].elev;
+    f.elevTo = clamp(atan2(w == "shell" ? h + 4 * min(4.6, 0.9 + 0.36 * d) : h, d), lo, hi) - rest;
+  }
+  /** Weltort eines Modellpunkts, der sich mit Rohr und Turm dreht. */
   function spot(f, [x, y, z], man) {
     const q = f.q;
+    if (f.elev && q.raise >= 0) {
+      const [px, py] = q.hinge,
+        c = cos(f.elev),
+        s = sin(f.elev),
+        a = x - px,
+        b = y - py;
+      x = px + a * c - b * s;
+      y = py + a * s + b * c;
+    }
     if (q.turret >= 0) {
       const [px, , pz] = q.pivot,
         c = cos(f.aim),
@@ -579,6 +984,9 @@ const Army = (() => {
     let [w, n = 1, gap = 0] = gun(f.k, D(g).cl);
     // Lange Schiffe schießen nach achtern im Bogen über die eigenen Aufbauten hinweg
     if (w == "heavy" && D(f).big && abs(ang(face(f, g.x, g.z) - f.yaw)) > 1.9) w = "shell";
+    f.alert = max(f.alert, 2.4);
+    elevate(f, hypot(g.x - f.x, g.z - f.z), g.y - f.y - 0.1, w);
+    if (abs(f.elevTo - f.elev) < 0.25) f.elev = f.elevTo; // beim ersten Schuss steht das Rohr
     const men = alive(f),
       l = men ? men.slice(0, 6) : [null],
       mz = f.q.m.muzzle && f.q.m.muzzle.length ? f.q.m.muzzle : [[0.4, 0.3, 0]],
@@ -591,9 +999,10 @@ const Army = (() => {
         const at = (m ? i * 55 + rnd() * 40 : 0) + j * gap * (men ? 1.6 : 1);
         out.push(
           Tween.wait(at).then(() => {
-            const from = o.from || spot(f, mz[(j + i) % mz.length], m),
+            const from = o.from || (m && f.q.limbs ? tip(f, m) : spot(f, mz[(j + i) % mz.length], m)),
               to = body(g, i + j);
             f.rec = 1;
+            if (m) m.rec = 1;
             if (w == "bite") f.jaw = 1.2;
             if (!men && !D(f).fly && w != "mg") f.kick[1] += w == "heavy" ? 1.5 : 0.9;
             if (!o.from && (j == 0 || w != "mg")) o.sound && o.sound(j);
@@ -612,20 +1021,30 @@ const Army = (() => {
     if (f.men) {
       const n = Math.ceil(k * f.men.length - 1e-6);
       f.men.forEach((m, i) => {
-        m.down = i >= n ? 1 : 0;
-        if (now) m.fall = m.down;
+        const d = i >= n ? 1 : 0;
+        if (d && !m.down) {
+          // Von der Trefferrichtung weg, jeder etwas anders: die einen wirft es um, die anderen sacken zusammen
+          m.dir = f.from + (luck(f, i) - 0.5) * 1.5;
+          m.limp = luck(f, i + 9) < 0.4 ? 1 : 0;
+          m.late = luck(f, i + 17) * 0.3;
+          m.ms = m.limp ? 0.55 : 0.34 + 0.12 * luck(f, i + 5);
+        }
+        m.down = d;
+        if (now) m.fall = m.sink = d;
       });
     }
     return k < old;
   }
-  /** Treffer: aufblitzen, zurückfedern. dir = Richtung, aus der es kommt. */
+  /** Treffer: aufblitzen, zurückfedern. dir = Flugrichtung des Geschosses. */
   function jolt(f, k = 0.5, dir = 0) {
     const a = ang(dir - f.yaw);
+    f.from = dir;
+    f.duck = min(1, f.duck + 0.4 + k * 0.6);
     f.fl = max(f.fl, 0.1 + k * 0.22);
     f.kick[1] += cos(a) * k * 2.2;
     f.kick[3] += sin(a) * k * 2.2;
   }
-  /** Untergang. Erfüllt sich, sobald es weitergehen darf; die Figur ist danach f.gone. */
+  /** Untergang. Erfüllt sich, sobald es weitergehen darf; was noch zu sehen ist, räumt step() ab und setzt dann f.gone. */
   async function die(f, o = {}) {
     const d = D(f),
       big = d.big || f.k == "k",
@@ -634,9 +1053,8 @@ const Army = (() => {
     f.busy = 2;
     if (d.foot) {
       health(f, 0);
-      await Tween.wait(260);
-      Tween.run(500, (k) => (f.want = f.alpha = 1 - k)).then(() => (f.gone = 1));
-      return;
+      lying.add(f);
+      return Tween.wait(300);
     }
     if (d.fly) {
       const y0 = f.y,
@@ -691,10 +1109,30 @@ const Army = (() => {
       return;
     }
     Fx.burst(big ? "big" : "blast", P(), { size: big ? 1.5 : 1 });
-    f.hurt = 1;
     f.kick[1] += 2.5;
-    Fx.mark("wreck", f.x, f.z, { size: big ? 1.6 : 1, rot: f.yaw });
-    Tween.run(420, (k) => (f.want = f.alpha = 1 - k), { wait: 60 }).then(() => (f.gone = 1));
+    lying.add(f);
+    const l = (i) => luck(f, i);
+    f.wreck = { t: 0, at: 0.09, on: 0, roll: (l(1) - 0.5) * 0.12, pitch: (l(2) - 0.5) * 0.09, sink: d.mc != "none" && f.w.h(f.x, f.z) < f.w.level - 0.06, fly: null };
+    // Der Turm hebt meistens ab, überschlägt sich und landet neben dem Wrack
+    if (f.q.turret >= 0 && !big && d.mc != "none" && !f.wreck.sink && l(3) < (d.cl == "p" ? 0.85 : 0.5)) {
+      const a = f.from + (l(4) - 0.5) * 1.8,
+        w = f.yaw + f.aim,
+        r = 0.62 + 0.2 * l(5),
+        x = f.x + cos(a) * r,
+        z = f.z + sin(a) * r,
+        flip = l(6) < 0.6; // kommt auf dem Dach zu liegen
+      f.wreck.fly = {
+        a: spot(f, f.q.pivot),
+        b: [x, f.w.h(x, z) + (flip ? 0.13 : 0.02), z],
+        up: 0.45 + 0.5 * l(7),
+        ms: 0.62 + 0.2 * l(7),
+        ax: [sin(a), 0, -cos(a)],
+        turns: (flip ? 3 : 2) * PI + (l(8) - 0.5) * 0.5,
+        R: M4.axis([0, 1, 0], -w),
+        M: null,
+        hit: 0,
+      };
+    }
     await Tween.wait(big ? 700 : 300);
   }
 
@@ -706,9 +1144,10 @@ const Army = (() => {
     const f = figure(k, p, 0, 0, 0, { w: { h: () => 0, level: 0 } }),
       m = f.q.m,
       yaw = 2.35 + (o.yaw || 0),
-      len = m.men || m.squad ? 1.05 : m.len || 1,
+      len = m.len || 1,
       h = m.h || 0.5,
-      R = max(len * 0.47, h * 0.62, 0.36) * (m.squad ? 1.02 : 1),
+      // Ein Trupp rückt fürs Bild zusammen; Kettenfahrzeuge füllen ihren Kasten bis in die Ecken aus
+      R = f.men ? 0.31 : max(len * 0.47, h * 0.62, 0.36, D(f).mc == "track" ? (len + m.box[1][2] - m.box[0][2]) * 0.322 : 0),
       dist = R / Math.tan(0.21),
       pit = 0.5,
       at = [0, h * 0.42, 0],
@@ -716,6 +1155,11 @@ const Army = (() => {
       sea = floats(f);
     f.y = sea ? 0 : 0;
     f.t = 1;
+    if (f.men)
+      for (const m of f.men) {
+        m.x *= 0.62;
+        m.z *= 0.62;
+      }
     clear();
     put(f);
     const c = GL.snap(size, size, {
@@ -761,6 +1205,7 @@ const Army = (() => {
     die,
     icon,
     forget: () => icons.clear(),
+    renew,
     ang,
   };
 })();
