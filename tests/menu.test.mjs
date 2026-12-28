@@ -1073,6 +1073,17 @@ describe("Menüs", { concurrency: 2 }, () => {
         await P.eval(`document.querySelector("#menu [data-do=skip]")?.click(); 0`);
         assert.match(await P.eval("document.querySelector('#menu .m-page:not([inert]) .m-report').innerHTML"), /defeat/i);
       });
+      /** Was an den Beschriftungen des Stärkeverlaufs nicht stimmt: zu klein, außerhalb oder übereinander. */
+      const labels = `(() => {
+        const v = document.querySelector("${LIVE}.m-graph svg"), B = v.getBoundingClientRect(), k = B.width / v.viewBox.baseVal.width, bad = [],
+          l = [...v.querySelectorAll("text")].map((t) => [t.textContent, t.getBoundingClientRect(), parseFloat(getComputedStyle(t).fontSize) * k]);
+        l.forEach(([t, b, px], i) => {
+          if (px < 11) bad.push(t + " hat nur " + px.toFixed(1) + " px");
+          if (b.left < B.left - 1 || b.right > B.right + 1 || b.top < B.top - 1 || b.bottom > B.bottom + 1) bad.push(t + " ragt hinaus");
+          for (const [o, c] of l.slice(i + 1)) if (b.left < c.right - 1 && c.left < b.right - 1 && b.top < c.bottom - 2 && c.top < b.bottom - 2) bad.push(t + " liegt auf " + o);
+        });
+        return bad;
+      })()`;
       await t.test("Auswertung: Der Stärkeverlauf ist in jeder Breite zu lesen, der Zeiger trifft die Runde", async () => {
         const bad = [];
         for (const kind of ["hot", "light", "points"]) {
@@ -1082,13 +1093,7 @@ describe("Menüs", { concurrency: 2 }, () => {
             await size(w, h, u, w < 900);
             await sleep(160); // die offene Seite zeichnet kurz nach dem letzten Größenwechsel neu
             const l = await P.eval(`(async () => {
-              const v = document.querySelector("${LIVE}.m-graph svg"), B = v.getBoundingClientRect(), k = B.width / v.viewBox.baseVal.width, bad = [],
-                l = [...v.querySelectorAll("text")].map((t) => [t.textContent, t.getBoundingClientRect(), parseFloat(getComputedStyle(t).fontSize) * k]);
-              l.forEach(([t, b, px], i) => {
-                if (px < 11) bad.push(t + " hat nur " + px.toFixed(1) + " px");
-                if (b.left < B.left - 1 || b.right > B.right + 1 || b.top < B.top - 1 || b.bottom > B.bottom + 1) bad.push(t + " ragt hinaus");
-                for (const [o, c] of l.slice(i + 1)) if (b.left < c.right - 1 && c.left < b.right - 1 && b.top < c.bottom - 2 && c.top < b.bottom - 2) bad.push(t + " liegt auf " + o);
-              });
+              const v = document.querySelector("${LIVE}.m-graph svg"), B = v.getBoundingClientRect(), bad = ${labels};
               // Der Zeiger über der Zahl einer Runde liest genau diese Runde ab: die erste, eine mittlere und die letzte
               const rounds = [...v.querySelectorAll('text[text-anchor="middle"]')];
               for (const e of [rounds[0], rounds[rounds.length >> 1], rounds[rounds.length - 1]]) {
@@ -1105,6 +1110,25 @@ describe("Menüs", { concurrency: 2 }, () => {
               return bad;
             })()`);
             bad.push(...l.map((x) => `${kind} ${w}×${h} ×${u}: ${x}`));
+          }
+        }
+        assert.deepEqual(bad, []);
+        await size(1280, 800);
+      });
+      await t.test("Auswertung: Auch wenn beide fast gleichauf enden, überdecken sich ihre Endwerte nicht", async () => {
+        const bad = [];
+        for (const [w, h] of [[1280, 800], [320, 568]]) {
+          await size(w, h, 1, w < 900);
+          // Ganz oben im Bild, in der Mitte und ganz unten, einmal liegt der eine vorn und einmal der andere
+          for (const [a, b] of [[3000, 2990], [2920, 2820], [2820, 2920], [3000, 3000], [2560, 3000], [1500, 1400], [560, 0], [100, 420], [60, 0], [0, 0]]) {
+            await open("result", `((r) => ((r.S.hist = [[3000, 3000], [2800, 2600], [${a}, ${b}]]), r))(Lab.result("hot"))`);
+            await P.eval(`document.querySelector("#menu [data-do=skip]")?.click(); 0`);
+            await sleep(60);
+            const who = await P.eval(`[...document.querySelectorAll("${LIVE}.m-graph .who")].map((e) => [e.textContent, e.nextElementSibling.textContent.replace(/\\D/g, ""), e.getBoundingClientRect().top])`),
+              what = `${w}×${h}, ${a} zu ${b}`;
+            bad.push(...(await P.eval(labels)).map((x) => `${what}: ${x}`));
+            assert.deepEqual(who.map((x) => x.slice(0, 2)), [["Meridian", String(a)], ["Cinder", String(b)]], what);
+            if (a != b && who[0][2] < who[1][2] != a > b) bad.push(what + ": Wer mehr hat, steht unten");
           }
         }
         assert.deepEqual(bad, []);

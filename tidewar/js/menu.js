@@ -2697,18 +2697,17 @@ const Menu = (() => {
       const st = Math.ceil(n / Math.min(8, Math.max(2, Math.floor((W - L - R) / 32))));
       for (let i = 0; i < n - 1; i += st) if (n - 1 - i >= st * 0.6) grid += `<text class="ax" x="${x(i).toFixed(1)}" y="${T - 8}" text-anchor="middle">${i || "Start"}</text>`;
       grid += `<text class="ax" x="${x(n - 1).toFixed(1)}" y="${T - 8}" text-anchor="middle">${n - 1}</text>`;
-      const last = H[n - 1];
-      let y1 = y(last[0]),
-        y2 = y(last[1]);
-      // Endbeschriftungen dürfen sich nicht überdecken
+      // Endbeschriftungen bleiben im Bild und überdecken sich nicht, auch wenn beide ganz oben oder ganz unten enden
+      const last = H[n - 1],
+        keep = (v, d = 0) => Math.min(T - 34 - d, Math.max(16 + d, v));
+      let y1 = keep(y(last[0])),
+        y2 = keep(y(last[1]));
       if (Math.abs(y1 - y2) < 30) {
-        const m = (y1 + y2) / 2,
-          s = y1 <= y2 ? -1 : 1;
+        const m = keep((y1 + y2) / 2, 15),
+          s = last[0] >= last[1] ? -1 : 1;
         y1 = m + s * 15;
         y2 = m - s * 15;
       }
-      y1 = Math.min(T - 34, Math.max(16, y1));
-      y2 = Math.min(T - 34, Math.max(16, y2));
       const name = (p, yy) => `<text class="who" x="${W - R + 14}" y="${yy - 1}">${FACTION[p + 1].s}</text><text class="ax" x="${W - R + 14}" y="${yy + 13}">${num(last[p])}</text>`;
       v.setAttribute("viewBox", `0 0 ${W} ${T}`);
       v.innerHTML =
