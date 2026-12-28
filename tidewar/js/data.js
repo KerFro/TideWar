@@ -103,7 +103,7 @@ const TR = {
   c: { n: "City", d: 2, inc: 100 },
   F: { n: "Factory", d: 2, inc: 60 },
   A: { n: "Airfield", d: 1, inc: 60 },
-  P: { n: "Harbor", d: 2, inc: 60 },
+  P: { n: "Harbour", d: 2, inc: 60 },
   H: { n: "Headquarters", d: 3, inc: 100 },
   L: { n: "Radar station", d: 2, inc: 40 },
   R: { n: "Ruins", d: 2 },

@@ -200,9 +200,7 @@ test("Vorführung und Wiederholung zeigen alles, zwei vor einem Schirm verrät g
     }
     off();
     S.fog = 0;
-    Lab.show(S);
-    Game.viewer = 0;
-    Classic.sync(Game.V, 0);
+    Lab.show(S, 1, "hot");
     // Fahrt eines Boots, das die Gegenseite nicht sieht: kein Bild, kein Motor, keine Kamera
     const u = Game.V.U.find((u) => Game.veiled(u)),
       e = u && { e: "move", id: u.id, path: [[u.c + 1, u.r], [u.c + 2, u.r]], f: 0 },

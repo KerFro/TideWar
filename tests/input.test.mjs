@@ -234,6 +234,13 @@ describe("Eingaben", { concurrency: 4 }, () => {
     assert.ok((await zoom()) < z0 * 0.9, "V zeigt die ganze Karte");
     const all = await at(`[[0, 0], [Game.S.W - 1, 0], [0, Game.S.H - 1], [Game.S.W - 1, Game.S.H - 1]].every(([c, r]) => { const p = View.project(c, r); return p && p[0] > -30 && p[1] > -30 && p[0] < innerWidth + 30 && p[1] < innerHeight + 30 })`);
     assert.ok(all, "alle Ecken sind im Bild");
+    // Auch in einem anderen Fenster bleibt es die ganze Karte
+    for (const [w, h] of [[720, 800], [1280, 800]]) {
+      await P.page.resize(w, h);
+      await P.until(`innerWidth == ${w}`, 3000);
+      await still(P);
+      assert.deepEqual(await at(`[Input.far, [[0, 0], [Game.S.W - 1, 0], [0, Game.S.H - 1], [Game.S.W - 1, Game.S.H - 1]].filter(([c, r]) => { const p = View.project(c, r); return !p || p[0] < 0 || p[1] < 0 || p[0] > innerWidth || p[1] > innerHeight }).length]`), [true, 0], `${w}×${h}`);
+    }
     await P.page.key("v");
     await still(P);
     near(await zoom(), z0, z0 * 0.25, "V noch einmal geht zurück");
@@ -250,7 +257,10 @@ describe("Eingaben", { concurrency: 4 }, () => {
     const hq = await at(`(() => { const h = Game.S.G.find((t) => t.t == "H" && t.o == 1); return View.project(h.c, h.r) })()`);
     assert.ok(hq && hq[0] > 0 && hq[0] < 1280 && hq[1] > 0 && hq[1] < 800, "H zeigt das eigene Hauptquartier");
 
-    // Abspielen
+    // Abspielen, von der ganzen Karte aus
+    const z1 = await zoom();
+    await P.page.key("v");
+    await still(P);
     await P.page.key("t");
     await P.page.key(" ");
     await P.until(`Game.phase == "play"`, 8000);
@@ -265,6 +275,11 @@ describe("Eingaben", { concurrency: 4 }, () => {
     await sleep(100);
     await P.page.key("X", "shift");
     await P.until(`Game.phase == "plan" && Game.S.rd == 2`, 15000);
+    await still(P);
+    assert.equal(await at("Input.far"), true, "Danach ist wieder die ganze Karte zu sehen");
+    await P.page.key("v");
+    await still(P);
+    near(await zoom(), z1, z1 * 0.01, "und V führt so nah heran wie vor der Runde");
   });
 
   // Wer schnell weiterdrückt, meint noch, was eben da war; nach kurzer Pause gilt der Druck dem Neuen
@@ -446,6 +461,18 @@ describe("Eingaben", { concurrency: 4 }, () => {
       await P.page.key("h");
       await still(P);
     }
+    // Die Übersicht zurechtgeschoben: V zeigt erst wieder alles und führt dann so nah heran wie vorher
+    await P.eval(`View.cam.to(14, 8, { ms: 0 }); 0`);
+    await still(P);
+    const l = [];
+    for (const f of [0, "v", "drag", "v", "v"]) {
+      if (f == "v") await P.page.key("v");
+      if (f == "drag") await P.page.drag(640, 400, 560, 420, 6);
+      await still(P);
+      l.push([await P.eval("Input.far"), await P.eval("(({ k, d }) => k ?? d)(View.cam.state())")]);
+    }
+    assert.deepEqual(l.map((x) => x[0]), [false, true, false, true, false]);
+    assert.equal(l[4][1], l[0][1], "Zurück ist es so nah wie zuvor");
     // Der Zeiger zeigt auf das Feld darunter, im Fenster nicht
     await P.page.mouse("mouseMoved", 640, 380);
     await P.until(`(() => { const h = View.pick(640, 380); return Game.hov && Game.hov.c == h.c && Game.hov.r == h.r })()`, 3000);
@@ -489,7 +516,8 @@ describe("Eingaben", { concurrency: 4 }, () => {
         go("down", 0);
         for (let i = 1; i < 9; i++) await next(), go("move", i);
         go("up", 8);
-        await next();
+        // Wo ein Feld im Bild liegt, weiß die Ansicht erst mit dem nächsten Bild, und das lässt auf einem vollen Rechner auf sich warten
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
         const a = at();
         await next(350);
         const b = at();

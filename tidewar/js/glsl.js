@@ -45,7 +45,7 @@ layout(std140) uniform Env {
   vec4 wind;    // xy Richtung mal Stärke, z Stärke der Wolkenschatten, w Blitz 0..1
   vec4 map;     // xy Felder (W, H), zw Größe in der Welt
   vec4 wea;     // x Schnee, y Staub, z Dunst ab dieser Entfernung, w Zahl der Punktlichter
-  vec4 hov;     // Zeiger: Feld c, r, Stärke, Art (0 neutral, 1 erlaubt, 2 Angriff, 3 gesperrt)
+  vec4 hov;     // Zeiger: Feld c, r, Stärke, Art (0 neutral, 1 erlaubt, 2 Angriff, 3 gesperrt); unter 0 ohne Klammern
   vec4 sel;     // Auswahl: Feld c, r, Stärke, frei
   vec4 grid;    // x Gitterlinien, y Nebel des Krieges an, z Stärke der Flächen, w 1: Der Boden der Karte ist weiß
   vec4 cfg;     // x Verdeckung lesbar (tOcc), y Szene und Tiefe lesbar (tScene, tDepth), z Anteil offene Welt 0..1, w Schattenstufen
@@ -359,11 +359,11 @@ vec3 hexes(vec3 col, vec2 p, float w) {
     float pu = .5 + .5 * sin(eye.w * 3.), l = max(.013, px * .9) * (1. + .4 * w), c = smoothstep(l + px, l, abs(g - .055)), b = exp(-abs(g - .055) * 14.) * (.26 + .14 * pu);
     col = mix(col, ink(vec3(1., .74, .34), w) * lum * (1.3 + .25 * pu), max(c, b) * sel.z);
   }
-  if (h == ivec2(hov.xy) && hov.z > 0.) {
+  if (h == ivec2(hov.xy) && hov.z != 0.) {
     vec3 k = hov.w < .5 ? mix(vec3(1., .97, .9), vec3(.6, .7, 1.), w) : hov.w < 1.5 ? vec3(.55, .95, 1.) : hov.w < 2.5 ? vec3(1., .35, .22) : vec3(.6);
     // Klammern in den Ecken statt eines ganzen Rings
-    float an = abs(fract((atan(q.y, q.x) / PI) * 3.) - .5) * 2., c = smoothstep(.034 + px, .034, abs(g - .05)) * smoothstep(.42, .30, an);
-    col = mix(col, ink(k, w) * lum * 1.6, max(c, .10 * smoothstep(.6, 0., g)) * hov.z);
+    float an = abs(fract((atan(q.y, q.x) / PI) * 3.) - .5) * 2., c = smoothstep(.034 + px, .034, abs(g - .05)) * smoothstep(.42, .30, an) * step(0., hov.z);
+    col = mix(col, ink(k, w) * lum * 1.6, max(c, .10 * smoothstep(.6, 0., g)) * abs(hov.z));
   }
   return col;
 }

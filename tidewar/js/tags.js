@@ -109,17 +109,56 @@ const Tags = (() => {
       for (let i = 0; i < n; i++) g.fillRect(x - s * 0.5 + i * s * 0.6, y - s * 0.3, s * 0.45, s * 0.6);
     },
   };
+  // Der Cursor ohne Maus (geteilter Bildschirm): Klammern in den Ecken des Felds, hell mit dunklem Saum. An ihm hängt dort
+  // alles; auf den Boden gezeichnet ginge er im Wald und auf Schnee unter
+  const RIM = Array.from({ length: 6 }, (_, i) => [Math.cos(((2 * i + 1) * Math.PI) / 6), Math.sin(((2 * i + 1) * Math.PI) / 6)]),
+    CUR = ["#fff6dc", "#b4ecff", "#ff8a6b", "#c3beb2"]; // wie Game.marks().hovKind
+  let spot = null, // sein Feld
+    leap = 0, // so weit greift er noch aus, bis er sich ums neue Feld schließt
+    age = 0;
+  /** o: { c, r, kind, dim (tritt zurück), at(x, z) → [x, y] auf dem Bildschirm oder null } */
+  function cursor(dt, o) {
+    if (!spot || spot.c != o.c || spot.r != o.r) {
+      leap = Tween.calm() || !spot ? 0 : Hex.dist(spot, o) > 1 ? 0.7 : 0.16;
+      age = 0;
+      spot = { c: o.c, r: o.r };
+    }
+    age += dt;
+    const [x, z] = Hex.pos(o.c, o.r),
+      k = 0.94 + leap * (1 - Math.min(1, age / 0.18)) ** 2,
+      P = RIM.map(([a, b]) => o.at(x + a * k, z + b * k));
+    if (!P.every((p) => p)) return;
+    const w = Math.max(2, Math.min(4.5, Math.hypot(P[0][0] - P[3][0], P[0][1] - P[3][1]) * 0.022));
+    g.globalAlpha = o.dim ? 0.45 : 1;
+    g.beginPath();
+    P.forEach(([a, b], i) => {
+      const [c, d] = P[(i + 5) % 6],
+        [e, f] = P[(i + 1) % 6];
+      g.moveTo(a + (c - a) * 0.26, b + (d - b) * 0.26);
+      g.lineTo(a, b);
+      g.lineTo(a + (e - a) * 0.26, b + (f - b) * 0.26);
+    });
+    g.lineWidth = w + 3;
+    g.strokeStyle = "rgba(10,23,34,.85)";
+    g.stroke();
+    g.lineWidth = w;
+    g.strokeStyle = CUR[o.kind] || CUR[0];
+    g.stroke();
+    g.globalAlpha = 1;
+  }
   /**
    * Zeichnet alle Schilder. at(u) liefert [x, y, s]: Punkt über der Einheit in CSS-Punkten und Feldgröße in
-   * Punkten, oder null, wenn sie nicht zu sehen ist.
+   * Punkten, oder null, wenn sie nicht zu sehen ist. cur: siehe cursor().
    */
-  function draw(dt, V, units, at, project) {
+  function draw(dt, V, units, at, cur) {
     if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
     g.lineCap = g.lineJoin = "round";
     g.textAlign = "center";
     g.textBaseline = "middle";
+    if (cur) cursor(dt, cur);
+    else spot = null;
     const C = COL(),
       all = V ? units : [];
     for (const u of all) {

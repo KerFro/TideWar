@@ -2,6 +2,7 @@
 // und darf deshalb selbst keine Tests starten.
 import assert from "node:assert/strict";
 import { core, essence, rng } from "./core.mjs";
+import { trio } from "./duo.mjs";
 import { chaos, sane } from "./fuzz.mjs";
 
 /** Eine Zufallspartie. Prüft jede Runde Regeln, Befehlsprüfung und Ereignis-Nachspiel. */
@@ -178,11 +179,12 @@ export function aiGame([n, map, max, level = 2]) {
  * Jemand klickt und drückt in jedem Augenblick irgendetwas: beim Planen, beim Zusehen, während die Gegenseite rechnet. Er lädt
  * mittendrin neu, sieht sich die letzte Runde noch einmal an, hält an, spult vor. Nach jedem Griff muss die Planung gültig sein
  * und die Karte sich zeichnen lassen; am Ende ergibt das Befehlsprotokoll dieselbe Partie. Wie tests/affe.mjs, nur ohne Browser
- * und damit hundertmal so schnell; dafür sieht er nicht, was die Oberfläche daraus macht.
+ * und damit hundertmal so schnell; dafür sieht er nicht, was die Oberfläche daraus macht. Zu zweit an einem Gerät klicken beide
+ * durcheinander, jeder auf seinem Platz.
  */
 export async function clickGame(n) {
   const C = core(["mapgen", "play"], ["Gen", "Game"]),
-    { Game: G, Sim, Gen, Rules, Plan, CO, YARD, Campaign } = C,
+    { Sim, Gen, Rules, Plan, CO, YARD, Campaign } = C,
     ok = sane(C),
     foe = chaos(C),
     z = rng(n * 7919 + 3),
@@ -196,10 +198,17 @@ export async function clickGame(n) {
     seen = () => (G.phase == "plan" ? G.S : G.V),
     // Die Gegenseite einer Fernpartie antwortet irgendwann irgendetwas Erlaubtes
     link = () => (mode == "net" ? { swap: async (S, p) => (await tick(), foe(Sim.clone(S), 3 - p, z)) } : undefined);
-  let boom = null;
-  // Die Vorführung wartet auf Animationen; in diesen Pausen geht das Klicken weiter
-  G.on("ev beat after", () => (z() < 0.25 ? tick() : null));
-  G.on("crash", (e) => (boom = e));
+  let boom = null,
+    G = C.Game, // das Spiel, in dem gerade jemand klickt
+    X = null; // zu zweit: Tisch und beide Plätze, siehe trio
+  const table = () => (X ? X.P[0] : G),
+    wire = (G) => {
+      // Die Vorführung wartet auf Animationen; in diesen Pausen geht das Klicken weiter
+      G.on("ev beat after", () => (z() < 0.25 ? tick() : null));
+      G.on("crash", (e) => (boom = e));
+    },
+    two = (o) => (X = trio(o, { apart: (S) => !!S.fog || n % 8 == 5, wire }));
+  wire(G);
 
   if (mode == "camp") {
     const m = pick(Campaign.list),
@@ -209,10 +218,12 @@ export async function clickGame(n) {
     const small = Gen.list.filter((m) => m.w * m.h < 480),
       m = z() < 0.5 ? pick(small) : { make: () => Gen.make({ seed: n, size: "small" }) },
       cos = Object.keys(CO);
-    G.start({
+    const o = {
       ...{ mode, M: m.make(), me: mode == "hot" ? 1 : 1 + int(2), lvl: 1, link: link() },
       opt: { ...m.opt, seed: n, fog: int(2), wx: 1, drops: 1, wild: int(2), co: [pick(cos), pick(cos)], cp: [8, 8], fund: [900, 900], limit: 8 + 2 * int(4) },
-    }).catch(() => {});
+    };
+    if (mode == "hot") two(o);
+    else G.start(o).catch(() => {});
   }
 
   /** Ein Feld, auf das jemand klicken würde: ein markiertes, eine Einheit, eine Werft, irgendeines, auch einmal daneben. */
@@ -242,9 +253,17 @@ export async function clickGame(n) {
   };
   /** Fenster zu und wieder auf: derselbe Stand, dieselben Befehle. */
   const reload = () => {
-    const s = G.save();
+    const s = table().save();
     if (!s) return;
     const j = plain(s);
+    if (X) {
+      o.laden++;
+      if (z() < 0.4) return X.table.deal(1 + int(2)); // nur ein Platz lädt neu
+      X.quit();
+      two({ s: j });
+      assert.deepEqual(essence(table().S), essence(j.S));
+      return assert.deepEqual(plain([table().log, table().desk]), [j.log, { 1: j.l, 2: j.l2 }]);
+    }
     if (z() < 0.5) G.quit();
     G.resume(j, link()).catch(() => {});
     assert.deepEqual(essence(G.S), essence(j.S));
@@ -270,8 +289,8 @@ export async function clickGame(n) {
       gefahr: [0.5, () => (G.danger = !G.danger)],
       anhalten: [0.4, () => G.phase == "play" && (G.pause = !G.pause)],
       vorspulen: [2, () => ((G.pause = false), G.skip(1 + int(2)))],
-      fertig: [1.6, () => G.end()],
-      uebergeben: [4, () => G.phase == "pass" && G.go()],
+      fertig: [mode == "hot" ? 5 : 1.6, () => G.end()],
+      dochnicht: [0.7, () => G.unseal()],
       laden: [0.4, reload],
     },
     names = Object.keys(DO),
@@ -299,22 +318,33 @@ export async function clickGame(n) {
   };
   /** Aus dem Befehlsprotokoll entsteht dieselbe Partie. */
   const proof = () => {
-    const S = Sim.clone(G.init);
+    const G = table(),
+      S = Sim.clone(G.init);
     for (const [a, b] of G.log) Sim.step(S, plain({ 1: a, 2: b }));
     assert.deepEqual(essence(S), essence(G.S), "Protokoll und Stand");
   };
   try {
-    for (let k = 0; k < 2600 && G.phase != "over"; k++) {
+    for (let k = 0; k < 2600 && table().phase != "over"; k++) {
       let x = z() * total,
         j = 0;
+      if (X) G = X.P[1 + int(2)];
       while ((x -= DO[names[j]][0]) > 0) j++;
       trail.push(`${names[j]} (${G.phase} R${G.S ? G.S.rd : "-"})`);
       DO[names[j]][1]();
       o.griffe++;
       if (G.encore || G.phase == "play") o.zusehen++;
       check();
+      // Was der Platz plant, erfährt der Tisch sofort; im Browser meldet es die Oberfläche
+      if (X && G.phase == "plan" && !G.encore) X.table.hear(G.me, { k: "plan", rd: G.S.rd, l: plain(G.l) });
       if (z() < 0.4) await tick();
-      if (boom) throw boom;
+      if ((boom = boom || (X && X.boom))) throw boom;
+    }
+    if (X) {
+      // Beide Plätze holen den Tisch ein und stehen dann, wo er steht
+      const T = table();
+      await X.until(() => [1, 2].every((p) => X.P[p].S && X.P[p].S.rd == T.S.rd && X.P[p].S.over == T.S.over));
+      for (const p of [1, 2]) assert.deepEqual(essence(X.P[p].S), essence(T.S), "Platz " + p);
+      G = T;
     }
     // Wer nicht fertig wurde, hört hier auf; der Stand muss trotzdem stimmen
     proof();
@@ -328,6 +358,7 @@ export async function clickGame(n) {
       assert.deepEqual(essence(G.S), S, "Wiederholung");
     }
     G.quit();
+    if (X) X.quit();
   } catch (e) {
     e.message = `Spieler ${n}, ${mode}${G.info && G.info.mis ? " " + G.info.mis : ""}: ${e.message}\n   zuletzt: ${trail.slice(-14).join(" · ")}`;
     e.stack = e.message + "\n" + (e.stack || "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 6).join("\n");

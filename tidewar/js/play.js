@@ -5,11 +5,15 @@
 // Abspielen darauf (Dialoge, Banner).
 //
 // Meldungen:
-//   start          neue Partie · phase (phase) plan · pass · wait · play · over
+//   start          neue Partie · phase (phase) plan · split · wait · play · over
 //   sel            Auswahl geändert · hover · orders Befehlsliste geändert · marks andere Markierungen auf der Karte
 //   beat (l, i, n, O) nächster Takt des Abspielens (gleichzeitige Ereignisse, O: was davon verborgen ist) · ev (e, o) einzelnes sichtbares
 //                  Ereignis, bevor es gilt · after (e, o) nachdem es gilt
-//   round (rd) · ask (ask) Frage der Mission · toast (text, art) · over (S) · quit
+//   round (rd) · missed Runde ausgeführt, aber hier nicht vorgeführt · ask (ask) Frage der Mission · toast (text, art) ·
+//   over (S) · quit
+//
+// Zwei Spieler an einem Gerät (duo.js): Der Tisch führt die Partie (hot) und wartet, bis beide Plätze ihre Befehle versiegelt
+// haben. Jeder Platz ist ein eigenes Spiel (duo), das für seine Seite plant und die Runde selbst nachrechnet.
 const Game = (() => {
   const { byId, at, tile, cells } = Rules;
   const HK = {}; // Zuhörer je Meldung
@@ -18,8 +22,8 @@ const Game = (() => {
     id: 0, // Nummer der Partie; laufende Abläufe alter Partien beenden sich daran
     S: null, // wahrer Stand zu Beginn der Runde (nach Sim.step schon der neue)
     V: null, // angezeigter Stand; hinkt S beim Abspielen hinterher
-    mode: "", // ai · hot · net · camp · demo · replay
-    me: 1, // Seite dieses Geräts (hot: wer gerade dran ist)
+    mode: "", // ai · hot · duo · net · camp · demo · replay
+    me: 1, // Seite dieses Geräts
     lvl: 2, // Stärke der KI
     p: 1, // Seite, die gerade plant
     viewer: 1, // wessen Sicht gezeigt wird; 0 = Zuschauer
@@ -34,7 +38,7 @@ const Game = (() => {
     log: [], // je Runde [Befehle 1, Befehle 2] für Wiederholungen
     init: null, // Ausgangsstand für Wiederholungen
     info: null, // Angaben zur Partie: { map, mis, name, opt … }
-    held: null, // hot: versiegelte Befehle von Spieler 1, während Spieler 2 plant
+    desk: null, // hot: { 1, 2 } Befehle beider Plätze, wie sie gerade stehen, auch halbfertige
     pause: false,
     encore: false, // die letzte Runde läuft mitten in der Planung noch einmal, siehe rerun()
     hurry: false, // Wiederholung ohne Vorführung zu Ende bringen, siehe finish()
@@ -43,8 +47,7 @@ const Game = (() => {
     redoL = [],
     calm = new Set(), // Einheiten, die in dieser Planung mit Absicht ohne Befehl bleiben; nie verändern, nur ersetzen
     done = null, // beendet die laufende Planung
-    ready = null, // beendet das Weitergeben
-    link = null, // Online-Verbindung
+    link = null, // Verbindung zur Gegenseite: über das Netz (net.js) oder zum anderen Platz (duo.js)
     last = null, // letzte Runde { V: Stand davor, ev }; nach dem Laden erst auf Nachfrage, siehe past()
     kept = null, // geladene Befehle, bis ihre Planung beginnt
     brain = null; // laufende KI-Rechnung
@@ -83,7 +86,7 @@ const Game = (() => {
   const about = (o) => ({ name: o.name || "", mis: o.mis || "", map: o.map || null, lvl: o.lvl || 2 });
   /**
    * o: { mode, M: Karte, opt: Regeln für Sim.create, me, lvl, mis: Missionskennung, name, link,
-   *      S: fertiger Stand (Spielstand laden), l, log, init }
+   *      S: fertiger Stand (Spielstand laden), l, desk, log, init }
    */
   function start(o) {
     quit(1);
@@ -109,15 +112,14 @@ const Game = (() => {
     link = o.link || null;
     last = null;
     X.V = Sim.clone(X.S);
-    X.p = X.mode == "hot" ? 1 : X.me;
-    X.viewer = X.mode == "demo" || X.mode == "replay" ? 0 : X.mode == "hot" ? 0 : X.me;
+    X.p = X.me;
+    X.viewer = /^(demo|replay|hot)$/.test(X.mode) ? 0 : X.me;
     X.phase = "";
     undoL = [];
     redoL = [];
+    X.desk = X.mode == "hot" ? { 1: Plan.fix(X.S, 1, (o.desk && o.desk[1]) || []), 2: Plan.fix(X.S, 2, (o.desk && o.desk[2]) || []) } : null;
     emit("start", o);
-    // Geladene Partie zu zweit: Spieler 1 ist womöglich schon fertig, dann geht es bei Spieler 2 weiter
-    X.held = X.mode == "hot" && o.held ? Sim.check(X.S, 1, o.held) : null;
-    kept = o.l && o.l.length ? Plan.fix(X.S, X.held ? 2 : X.p, o.l) : null;
+    kept = X.mode != "hot" && o.l && o.l.length ? Plan.fix(X.S, X.p, o.l) : null;
     X.run = run(id).catch((e) => {
       if (X.id != id) return;
       X.phase = "over";
@@ -158,10 +160,10 @@ const Game = (() => {
     link && link.close && link.close();
     link = null;
     X.S = X.V = null;
-    X.sel = X.hov = X.held = kept = null;
+    X.sel = X.hov = X.desk = kept = null;
     X.l = [];
     X.phase = "";
-    done = ready = null;
+    done = null;
     if (!quiet) emit("quit");
   }
 
@@ -182,15 +184,16 @@ const Game = (() => {
       X.log.push([o[1], o[2]]);
       const ev = Sim.step(X.S, { 1: o[1], 2: o[2] });
       last = { V: V0, ev };
-      if ((X.mode == "hot" && X.S.fog && !X.S.over) || X.hurry) {
-        // Mit Nebel sieht jede Seite die Runde aus eigener Sicht, kurz bevor sie plant
-        X.V = Sim.clone(X.S);
-        if (X.hurry) emit("shown", X.V);
-      } else {
-        const v = X.mode == "hot" || X.mode == "demo" || X.mode == "replay" ? 0 : X.me;
-        await show(live, Sim.clone(V0), ev, v);
-      }
+      // Zu zweit an einem Gerät läuft die Runde entweder auf dem Tisch, groß und für beide, oder jeder sieht sie auf seinem Platz
+      const away = X.mode == "hot" ? await link.show(X.S, X.log[X.log.length - 1], ev) : X.mode == "duo" ? !o.apart : X.hurry;
       if (!live()) return;
+      if (away) {
+        X.V = Sim.clone(X.S);
+        emit("shown", X.V);
+        if (!X.hurry) emit("missed");
+      } else await show(live, Sim.clone(V0), ev, /^(hot|demo|replay)$/.test(X.mode) ? 0 : X.me);
+      if (!live()) return;
+      if (X.mode == "duo") link.seen(rd);
       emit("round", rd);
     }
     if (!live()) return;
@@ -217,23 +220,30 @@ const Game = (() => {
       return o;
     }
     if (mode == "hot") {
-      if (X.held) o[1] = X.held;
-      for (const p of X.held ? [2] : [1, 2]) {
-        X.p = X.me = p;
-        X.viewer = p;
-        X.sel = null;
-        X.l = [];
-        await phase("pass");
-        await new Promise((r) => (ready = r));
-        if (!live()) return o;
-        if (S.fog && past()) await show(live, Sim.clone(last.V), last.ev, p);
-        if (!live()) return o;
-        o[p] = await human(p);
-        if (!live()) return o;
-        if (p == 1) X.held = o[1];
-      }
-      X.held = null;
+      X.sel = null;
       X.viewer = 0;
+      await phase("split");
+      await link.both(S);
+      if (!live()) return o;
+      for (const p of [1, 2]) o[p] = Sim.check(S, p, X.desk[p]);
+      X.desk = { 1: [], 2: [] };
+      return o;
+    }
+    if (mode == "duo") {
+      await link.turn(S); // beide beginnen zugleich
+      for (let again = false; live(); again = true) {
+        const l = await human(X.me, again);
+        if (!live()) break;
+        const w = link.swap(S, l);
+        await phase("wait");
+        const q = await w;
+        if (q) {
+          X.l = [];
+          emit("orders");
+          return Object.assign([null, ...q.l], { apart: q.apart }); // beide Seiten, wie sie auf dem Tisch liegen
+        }
+        kept = l; // doch noch nicht fertig, siehe unseal()
+      }
       return o;
     }
     // Eine Seite plant hier, die andere rechnet die KI oder schickt sie über die Leitung
@@ -260,15 +270,18 @@ const Game = (() => {
     }
     return o;
   }
-  function human(p) {
+  /** Lässt die Seite p planen, bis sie abschließt. again: Sie hat ihre versiegelten Befehle zurückgeholt und macht weiter. */
+  function human(p, again) {
     X.p = p;
     X.viewer = p;
     X.l = kept || [];
     kept = null;
     X.sel = null;
-    undoL = [];
-    redoL = [];
-    calm = new Set();
+    if (!again) {
+      undoL = [];
+      redoL = [];
+      calm = new Set();
+    }
     X.rush = 0;
     const w = new Promise((r) => (done = r));
     phase("plan");
@@ -317,6 +330,7 @@ const Game = (() => {
   const QUIET = new Set("fund cp vp xp name buff reveal own mis dig".split(" ")),
     // Was unmittelbar zu einem Gefecht gehört. Alles andere beendet die Reihe, sonst überholte es spätere Gefechte
     TIED = new Set("die name fund".split(" ")),
+    tied = (e) => TIED.has(e.e) || (e.e == "fizzle" && e.why == "down"),
     // Was gleichzeitig passieren darf
     JOIN = new Set("move unload die gone heal hit spawn cap stun".split(" "));
   /** Ordnet Ereignisse zu Takten. Gefallene verschwinden direkt nach ihrem letzten Gefecht. */
@@ -329,7 +343,7 @@ const Game = (() => {
       while (j >= 0 && !(l[j].id === e.id || l[j].a === e.id || l[j].d === e.id || l[j].e == "phase" || l[j].e == "power")) j--;
       // nur über Gefechte hinweg vorziehen, damit nichts anderes seine Reihenfolge verliert
       let k = i;
-      while (k > j + 1 && (l[k - 1].e == "fight" || TIED.has(l[k - 1].e))) k--;
+      while (k > j + 1 && (l[k - 1].e == "fight" || tied(l[k - 1]))) k--;
       if (k < i) {
         l.splice(i, 1);
         l.splice(k, 0, e);
@@ -343,7 +357,7 @@ const Game = (() => {
       if (e.e == "fight" && !e.amb) {
         // Alle Gefechte bis zum nächsten andersartigen Ereignis auf einmal ordnen
         let j = i;
-        while (j < l.length && (TIED.has(l[j].e) || (l[j].e == "fight" && !l[j].amb))) j++;
+        while (j < l.length && (tied(l[j]) || (l[j].e == "fight" && !l[j].amb))) j++;
         o.push(...salvos(l.slice(i, j)));
         i = j - 1;
       } else if (b && QUIET.has(e.e)) b.push(e);
@@ -395,8 +409,10 @@ const Game = (() => {
       take.forEach((x) => I.splice(I.indexOf(x), 1));
       // Der Stand der Kommandopunkte steigt mit jedem Gefecht: in der neuen Reihenfolge weitergeben
       const b = take.map((x) => ({ ...x.e, cp: cp[n++] })),
-        d = take.flatMap((x) => x.rest.filter((e) => e.e == "die"));
-      take.forEach((x) => b.push(...x.rest.filter((e) => e.e != "die")));
+        // Erst fällt das Ziel, dann heißt es, wer deshalb nicht mehr schießt
+        late = (e) => e.e == "die" || e.e == "fizzle",
+        d = take.flatMap((x) => x.rest.filter(late));
+      take.forEach((x) => b.push(...x.rest.filter((e) => !late(e))));
       b.head = b[0];
       o.push(b);
       if (d.length) {
@@ -452,8 +468,9 @@ const Game = (() => {
         return u && !veiled(V, u, v) ? { vis } : null;
       case "fizzle":
         // Gescheiterte Befehle gehen den an, der sie gab (ohne Einheit: ein Bauauftrag); vom Gegner sieht man nur
-        // verpuffte Angriffe
-        if (!v || (u ? u.p : e.p) == v) return { vis };
+        // verpuffte Angriffe. Schauen beide auf einen Bildschirm, verrät auch das kein unentdecktes U-Boot
+        if (!v) return u && veiled(V, u, v) ? null : { vis };
+        if ((u ? u.p : e.p) == v) return { vis };
         return u && (e.why == "stun" || e.why == "range") && !veiled(V, u, v) ? { vis } : null;
       case "contact":
         return u && (u.p == v || !veiled(V, u, v)) ? { vis } : null;
@@ -514,7 +531,7 @@ const Game = (() => {
     const live = () => X.id == id;
     X.encore = true;
     kept = l; // damit save() die Befehle auch währenddessen sichert
-    await show(live, Sim.clone(o.V), o.ev, X.mode == "hot" && !X.S.fog ? 0 : p);
+    await show(live, Sim.clone(o.V), o.ev, p);
     if (!live()) return false;
     X.encore = false;
     kept = null;
@@ -535,6 +552,8 @@ const Game = (() => {
 
   // ---------- Auswahl ----------
   const planning = () => X.phase == "plan" && !!X.S;
+  /** Liegen die eigenen Befehle auf der Karte? Am geteilten Bildschirm auch noch, während der andere weiterplant. */
+  const laid = () => !!X.S && (X.phase == "plan" || (X.phase == "wait" && X.mode == "duo"));
   const role = (p = X.p) => Plan.role(X.S, p);
   /**
    * Wählt etwas aus. X.sel danach:
@@ -542,7 +561,7 @@ const Game = (() => {
    *   { u, foe: 1, go, by: [eigene Einheiten, die sie treffen können] }   fremde Einheit
    *   { site: Feld, list: [Kürzel] }          Bauplatz
    *   { v, un: id, at: [[c, r]…] }            Ausladen: Zielfeld wählen
-   *   { pw: i, r }                            Kommandeursbefehl: Ziel wählen
+   *   { pw: i, r, asked }                     Kommandeursbefehl: Ziel wählen (asked: Feld, bei dem schon einmal nachgefragt wurde)
    *   { tile: Feld }                          nur ansehen
    */
   function select(s) {
@@ -603,6 +622,12 @@ const Game = (() => {
 
     if (s && s.pw != null) {
       if (Sim.powerOk(S, p, s.pw, c, r)) {
+        if (s.asked != i && Plan.blind(S, p, s.pw, c, r)) {
+          s.asked = i;
+          toast("Nobody in sight there. Choose it again to go ahead.", "no");
+          return s;
+        }
+        if (s.asked != null) toast(`${CO[S.co[p]].pw[s.pw].n} it is.`);
         put({ t: "p", i: s.pw, c, r });
         return select(null);
       }
@@ -843,19 +868,15 @@ const Game = (() => {
     f(X.l);
     return true;
   }
-  /** Hotseat: Gerät ist beim nächsten Spieler. */
-  function go() {
-    const f = ready;
-    ready = null;
-    f && f();
-  }
-  /** Nächste Einheit ohne Befehl auswählen. */
-  function next(back) {
+  /** Holt die versiegelten Befehle zurück, solange der andere Platz noch plant. Ob das noch geht, entscheidet der Tisch. */
+  const unseal = () => X.phase == "wait" && X.mode == "duo" && link.unseal();
+  /** Nächste Einheit ohne Befehl auswählen. at: Ist keine gewählt, die nächste von diesem Feld aus. */
+  function next(back, at) {
     if (!planning()) return null;
     const l = idle();
     if (!l.length) return select(null);
     const i = X.sel && X.sel.u ? l.findIndex((u) => u.id === X.sel.u.id) : -1,
-      near = X.sel && X.sel.c != null ? X.sel : null;
+      near = X.sel && X.sel.c != null ? X.sel : at;
     let u;
     if (i >= 0) u = l[(i + (back ? l.length - 1 : 1)) % l.length];
     else if (near) u = [...l].sort((a, b) => Hex.dist(a, near) - Hex.dist(b, near) || a.id - b.id)[0];
@@ -867,18 +888,24 @@ const Game = (() => {
   const orderOf = (u) => (u ? Plan.find(X.l, u) : null);
   const idle = () => (planning() ? Plan.idle(X.S, X.p, X.l).filter((u) => !calm.has(u.id)) : []),
     holds = (u) => planning() && !!u && calm.has(u.id);
-  /** Voraussage für einen Angriff unter allen bisherigen Befehlen. rest = Lebenspunkte danach. */
+  /** Voraussage für einen Angriff unter allen bisherigen Befehlen. Geschossen wird in ihrer Reihenfolge, ein neuer kommt zuletzt:
+      had = Lebenspunkte des Ziels, wenn a an die Reihe kommt, rest = danach. Ist es dann schon gefallen, steht a nur in Reserve
+      (idle), trifft nichts und bekommt nichts ab. */
   function fore(a, d) {
     const f = Plan.fore(X.S, X.p, X.l, a, d);
     if (!f) return null;
     const q = Plan.find(X.l, a),
-      others = q && q.e === d.id ? X.l.filter((x) => x !== q) : X.l,
-      had = Plan.left(X.S, X.p, others, d);
+      k = q && q.e === d.id ? X.l.indexOf(q) : -1,
+      turn = X.S.v > 3, // Ältere Partien kennen keine Reihenfolge, siehe Sim.RULES
+      // Vor a schießt, wer vor ihm befohlen ist. Der Kommandeursbefehl wirkt vor allen Schüssen, auch wenn er zuletzt kam
+      had = Plan.left(X.S, X.p, k < 0 ? X.l : X.l.filter((x, i) => (turn ? i < k || x.t == "p" : i != k)), d);
+    if (turn && had <= 0) Object.assign(f, { n: 0, q: 0, kill: false, dead: false, idle: true });
     return { ...f, had, rest: Math.max(0, had - f.n), self: Math.max(0, f.ha - f.q) };
   }
   /**
-   * Warnungen für die Planung: { k: flood aground siege, u | c, r, n: Runden }. Es zählt, wo die Einheiten nach den Befehlen l
-   * stehen: Wer schon auf dem Weg ins Trockene ist, wird nicht mehr genannt, wer an Bord geht, auch nicht.
+   * Warnungen für die Planung: { k: flood aground siege, u, c, r, n: Runden, v }. Es zählt, wo die Einheiten nach den Befehlen l
+   * stehen: Wer schon auf dem Weg ins Trockene ist, wird nicht mehr genannt, wer an Bord geht, auch nicht. c, r ist die Stelle auf
+   * der Karte. Geht u erst noch an Land, ist das ihr Landeplatz und v der Transporter, in dem sie noch steckt.
    */
   function alerts(l = planning() ? X.l : []) {
     const o = [];
@@ -902,7 +929,7 @@ const Game = (() => {
         ["aground", dry],
       ]) {
         const n = soon(f);
-        if (n != null) o.push({ k, u, n });
+        if (n != null) o.push({ k, u, n, ...(ashore ? { c: ashore.c, r: ashore.r, v: byId(S, ashore.u) } : { c: u.c, r: u.r }) });
       }
     }
     if (S.siege[p]) {
@@ -944,9 +971,11 @@ const Game = (() => {
         zone: zoneAt(V, c, r),
       };
     if (planning() && s && s.u && !s.foe) {
-      const b = s.on && s.on.get(i);
-      if (s.go && s.go.get(i)) o.move = { path: s.go.get(i) };
-      else if (b) o.move = { path: b.path, on: b.v };
+      const b = s.on && s.on.get(i),
+        w = s.go && s.go.get(i);
+      // Wie in click(): Fährt der Transporter noch weg, steigt man ein und zieht nicht auf sein Feld
+      if (b) o.move = { path: b.path, on: b.v };
+      else if (w) o.move = { path: w };
       if (u && s.tg && s.tg.some((x) => x.id === u.id)) o.fore = fore(s.u, u);
     }
     if (planning() && s && s.foe && u && u.p == X.p && s.by.some((x) => x.id === u.id)) o.fore = fore(u, s.u);
@@ -973,9 +1002,47 @@ const Game = (() => {
     const add = (kind, hex) => hex.length && o.areas.push({ kind, hex }),
       ix = (c, r) => r * V.W + c;
     if (V.mis && V.mis.zones) for (const z of V.mis.zones) add("zone" + (z.p == 2 ? 2 : 1), z.hex.map(([c, r]) => ix(c, r)));
+    // Befehle als Linien, Endstellungen als Schemen
+    const lay = () => {
+      const spare = Plan.spare(S, X.p, l);
+      for (const q of l) {
+        const u = q.u != null ? byId(S, q.u) : null,
+          me = s && s.u && u && s.u.id === u.id;
+        if (q.t == "m") {
+          o.lines.push({ kind: q.on != null ? "board" : "move", id: u.id, path: [[u.c, u.r], ...q.path], sel: me });
+          if (q.on == null) {
+            const e = Plan.end(S, l, u),
+              p = [[u.c, u.r], ...q.path],
+              f = Hex.dir(...p[p.length - 2], ...p[p.length - 1]);
+            o.ghosts.push({
+              id: u.id,
+              k: u.k,
+              p: u.p,
+              c: e[0] % S.W,
+              r: (e[0] / S.W) | 0,
+              ...(e[1] != null ? { c2: e[1] % S.W, r2: (e[1] / S.W) | 0 } : {}),
+              f,
+            });
+          }
+        }
+        if (q.t == "a") {
+          const e = byId(S, q.e);
+          o.lines.push({ kind: "attack", id: u.id, path: [[u.c, u.r], [e.c, e.r]], sel: me, spare: spare.has(u.id) });
+        }
+        if (q.t == "u") {
+          const e = Plan.end(S, l, u)[0],
+            x = byId(S, q.id);
+          o.lines.push({ kind: "unload", id: q.id, path: [[e % S.W, (e / S.W) | 0], [q.c, q.r]], sel: me });
+          o.ghosts.push({ id: q.id, k: x.k, p: x.p, c: q.c, r: q.r, f: 0 });
+        }
+        if (q.t == "b") o.ghosts.push({ k: q.k, p: X.p, c: q.c, r: q.r, f: X.p == 2 ? 3 : 0, build: 1 });
+        if (q.t == "p" && q.c != null) add("aim", Hex.disk(S.W, S.H, q.c, q.r, CO[S.co[X.p]].pw[q.i].r || 0).map(([c, r]) => ix(c, r)));
+      }
+    };
     if (!planning()) {
       if (s && s.go) add("foe", [...s.go.keys()]);
       if (s && s.c != null) o.sel = { c: s.c, r: s.r };
+      if (laid()) lay();
       return o;
     }
     if (X.danger) {
@@ -1004,42 +1071,11 @@ const Game = (() => {
       }
       if (s.un != null) add("unload", s.at.map(([c, r]) => ix(c, r)));
       if (s.site) add("site", [ix(s.site.c, s.site.r)]);
+      // Überlaufen kann nur, wer angeschlagen ist: Das sieht man sonst erst an der Absage
+      if (s.pw != null && CO[S.co[X.p]].pw[s.pw].fx.some((f) => f.t == "defect")) add("hit", Rules.foes(S, X.p).filter((u) => Sim.defectable(S, X.p, u)).map((u) => ix(u.c, u.r)));
       if (s.pw != null && X.hov) add("aim", Hex.disk(S.W, S.H, X.hov.c, X.hov.r, s.r).map(([c, r]) => ix(c, r)));
     }
-    // Befehle als Linien, Endstellungen als Schemen
-    for (const q of l) {
-      const u = q.u != null ? byId(S, q.u) : null,
-        me = s && s.u && u && s.u.id === u.id;
-      if (q.t == "m") {
-        o.lines.push({ kind: q.on != null ? "board" : "move", id: u.id, path: [[u.c, u.r], ...q.path], sel: me });
-        if (q.on == null) {
-          const e = Plan.end(S, l, u),
-            p = [[u.c, u.r], ...q.path],
-            f = Hex.dir(...p[p.length - 2], ...p[p.length - 1]);
-          o.ghosts.push({
-            id: u.id,
-            k: u.k,
-            p: u.p,
-            c: e[0] % S.W,
-            r: (e[0] / S.W) | 0,
-            ...(e[1] != null ? { c2: e[1] % S.W, r2: (e[1] / S.W) | 0 } : {}),
-            f,
-          });
-        }
-      }
-      if (q.t == "a") {
-        const e = byId(S, q.e);
-        o.lines.push({ kind: "attack", id: u.id, path: [[u.c, u.r], [e.c, e.r]], sel: me });
-      }
-      if (q.t == "u") {
-        const e = Plan.end(S, l, u)[0],
-          x = byId(S, q.id);
-        o.lines.push({ kind: "unload", id: q.id, path: [[e % S.W, (e / S.W) | 0], [q.c, q.r]], sel: me });
-        o.ghosts.push({ id: q.id, k: x.k, p: x.p, c: q.c, r: q.r, f: 0 });
-      }
-      if (q.t == "b") o.ghosts.push({ k: q.k, p: X.p, c: q.c, r: q.r, f: X.p == 2 ? 3 : 0, build: 1 });
-      if (q.t == "p" && q.c != null) add("aim", Hex.disk(S.W, S.H, q.c, q.r, CO[S.co[X.p]].pw[q.i].r || 0).map(([c, r]) => ix(c, r)));
-    }
+    lay();
     // Wegvorschau unter dem Zeiger
     if (X.hov && s) {
       const h = look(X.hov.c, X.hov.r);
@@ -1058,14 +1094,15 @@ const Game = (() => {
   }
 
   // ---------- Spielstand und Wiederholung ----------
-  /** Alles, was zum Fortsetzen nötig ist (reines JSON), oder null. */
+  /** Alles, was zum Fortsetzen nötig ist (reines JSON), oder null. Zu zweit an einem Gerät stehen in l die Befehle von Spieler 1
+      und in l2 die von Spieler 2. */
   function save() {
     if (!X.S || !"ai hot net camp".split(" ").includes(X.mode)) return null;
     // Während des Abspielens ist S schon der neue Stand; Befehle gibt es dann noch keine. Hat die Runde die Partie entschieden,
     // gilt weiter der Stand davor samt Befehlen: Wer das Fenster schließt, ehe das Ergebnis verbucht ist, spielt sie noch einmal
     const hot = X.mode == "hot",
       end = X.S.over && last && X.log.length,
-      o = end ? X.log[X.log.length - 1] : [];
+      o = end ? X.log[X.log.length - 1] : hot ? [X.desk[1], X.desk[2]] : [];
     return {
       v: 3,
       mode: X.mode,
@@ -1073,8 +1110,8 @@ const Game = (() => {
       lvl: X.lvl,
       info: X.info,
       S: Sim.clone(end ? last.V : X.S),
-      l: end ? o[hot ? 1 : X.me - 1] : X.phase == "plan" || X.phase == "wait" ? X.l : kept || [],
-      held: end ? (hot ? o[0] : null) : X.held, // Spieler 1 ist fertig, Spieler 2 plant noch (nur hot)
+      l: hot ? o[0] : end ? o[X.me - 1] : X.phase == "plan" || X.phase == "wait" ? X.l : kept || [],
+      l2: hot ? o[1] : null,
       log: end ? X.log.slice(0, -1) : X.log,
       init: X.init,
       net: link && link.save ? link.save(!!end) : null,
@@ -1084,10 +1121,27 @@ const Game = (() => {
       jemand plant. o wie bei start(), dazu net. */
   function fold(o) {
     const S = Sim.create(o.M, o.opt);
-    return { v: 3, mode: o.mode, me: o.me || 1, lvl: o.lvl || 2, info: about(o), S, l: [], held: null, log: [], init: Sim.clone(S), net: o.net || null, fresh: 1 };
+    return { v: 3, mode: o.mode, me: o.me || 1, lvl: o.lvl || 2, info: about(o), S, l: [], l2: null, log: [], init: Sim.clone(S), net: o.net || null, fresh: 1 };
   }
-  const resume = (s, lk) =>
-    start({ mode: s.mode, me: s.me, lvl: s.lvl, S: s.S, l: s.l, held: s.held, log: s.log, init: s.init, link: lk, fresh: s.fresh, ...s.info, resumed: 1 });
+  /** Setzt einen Spielstand fort. In alten Ständen zu zweit plante einer nach dem anderen: Lag held bei, war Spieler 1 fertig, und
+      l gehörte schon Spieler 2. */
+  function resume(s, lk) {
+    const list = (x) => (Array.isArray(x) ? x : []); // Beschädigtes gilt als: noch nichts befohlen
+    return start({
+      mode: s.mode,
+      me: s.me,
+      lvl: s.lvl,
+      S: s.S,
+      l: list(s.l),
+      desk: s.held ? { 1: list(s.held), 2: list(s.l) } : { 1: list(s.l), 2: list(s.l2) },
+      log: s.log,
+      init: s.init,
+      link: lk,
+      fresh: s.fresh,
+      ...s.info,
+      resumed: 1,
+    });
+  }
   /** Spielt eine Partie aus ihrem Befehlsprotokoll nach. */
   function replay(s) {
     X.feed = s.log;
@@ -1104,7 +1158,7 @@ const Game = (() => {
     toast,
     start,
     quit,
-    go,
+    unseal,
     end,
     click,
     hover,
@@ -1131,15 +1185,17 @@ const Game = (() => {
     next,
     role: () => (X.S ? role() : ""),
     planning,
+    laid,
     thinking: () => !!brain,
     orderOf,
     idle,
     holds,
-    funds: (p = X.p) => (planning() && p == X.p ? Plan.funds(X.S, p, X.l) : (X.V || X.S).fund[p]),
+    funds: (p = X.p) => (laid() && p == X.p ? Plan.funds(X.S, p, X.l) : (X.V || X.S).fund[p]),
     fore,
     alerts,
     risk,
     look,
+    yard: (t) => !!X.S && !!yard(t),
     marks,
     veiled: (u) => veiled(X.phase == "plan" ? X.S : X.V, u, X.viewer),
     beats,

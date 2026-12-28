@@ -6,6 +6,7 @@ import { describe } from "node:test";
 import assert from "node:assert/strict";
 import { sleep } from "./lib/chrome.mjs";
 import { CANVAS, MOVER, scene } from "./lib/player.mjs";
+import { split } from "./lib/split.mjs";
 
 describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
   scene("Titel: startet ohne Fehler, Menü mit Maus und Tastatur", {}, async (P) => {
@@ -140,35 +141,36 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     const [a, b] = await P.eval("[View.cam.state(), window.at_].map((s) => [s.x, s.z].map((v) => +v.toFixed(2)))");
     assert.deepEqual(a, b, "Die Kamera nimmt dem Spieler seinen Blick weg");
   });
-  scene("Zwei Spieler an einem Gerät mit Nebel: niemand sieht die Karte des anderen", {}, async (P) => {
-    await P.open(`quick=k1&mode=hot&opt=${encodeURIComponent('{"seed":5,"fog":1}')}`);
-    for (let i = 0; i < 4; i++) {
-      await P.until(`Game.phase == "pass"`);
-      // Solange das Gerät weitergegeben wird, verrät das Bild nichts: Es sieht mit und ohne Karte genau gleich aus.
-      // Auch Vorlesehilfen und Schilder über der Karte schweigen.
-      // Der Zeiger liegt noch auf dem Knopf, dessen Farbe sich gerade ändert: wegziehen und auslaufen lassen.
-      await P.page.mouse("mouseMoved", 3, 3);
-      await sleep(700);
-      await P.until(`document.querySelector("[data-a=go]").getAnimations().length == 0`, 10000);
-      const seen = await P.page.shot();
-      await P.eval(`document.querySelectorAll("canvas, #tags").forEach((e) => (e.style.opacity = 0)); 0`);
-      await sleep(120);
-      const none = await P.page.shot();
-      assert.ok(seen.equals(none), "die Karte scheint durch");
-      assert.equal(await P.eval(`document.querySelectorAll("canvas, #tags").forEach((e) => (e.style.opacity = "")); Game.l.length`), 0, "Befehle des anderen");
-      const names = await P.eval(`Game.S.U.filter((u) => u.nm).map((u) => u.nm)`),
-        text = await P.eval(`document.querySelector("#hud").innerText`);
-      for (const n of names) assert.ok(!text.includes(n), "nennt " + n);
-      await P.click("[data-a=go]");
-      await P.until(`Game.phase == "plan" || Game.phase == "play"`);
-      if ((await P.eval("Game.phase")) == "play") {
-        await P.eval("Game.skip(2); 0");
-        await P.until(`Game.phase == "plan"`);
-      }
-      assert.equal(await P.eval("Game.viewer"), (i % 2) + 1);
-      await P.eval("Game.advise(1); Game.end(); 0");
+  scene("Zwei Spieler an einem Bildschirm mit Nebel: niemand erfährt, was nur der andere weiß", { w: 1366, h: 768 }, async (P) => {
+    const D = split(P);
+    await P.open(`gfx=low&quick=k1&mode=hot&opt=${encodeURIComponent('{"seed":5,"fog":1}')}`);
+    await P.eval(`Save.set("speed", 3); 0`);
+    // Der Tisch darunter zeigt alles. Solange die Hälften über ihm liegen, darf er nirgends durchscheinen, auch nicht an der Naht
+    await D.loaded();
+    assert.equal(await D.bare(), 0, "beim Platznehmen");
+    await D.sit();
+    assert.equal(await D.bare(), 0, "beim Planen");
+    await P.eval(`document.querySelector(".s-p2").style.opacity = 0.96; 0`);
+    assert.ok((await D.bare()) > 4e5, "Gegenprobe: Selbst ein Hauch fällt auf");
+    await P.eval(`document.querySelector(".s-p2").style.opacity = ""; 0`);
+    await D.guard();
+    let hidden = 0;
+    for (let rd = 1; rd < 6; rd++) {
+      assert.deepEqual([await P.eval("Game.viewer"), await D.seat(1, "Game.viewer"), await D.seat(2, "Game.viewer")], [0, 1, 2]);
+      for (const p of [1, 2]) hidden += await D.seat(p, "POKE()");
+      for (const p of [1, 2]) await D.seat(p, "Game.advise(1); 0");
+      assert.deepEqual(await D.seat(1, "Game.l.filter((q) => q.u != null && Rules.byId(Game.S, q.u).p != 1)"), []);
+      await D.ready(1);
+      await D.ready(2);
+      // Auch die Runde läuft in den Hälften, jede aus der Sicht ihrer Seite. Zweimal läuft sie bis zum Ende, sonst wird vorgespult
+      for (const p of [1, 2]) await D.until(p, `(Game.phase == "play" || Game.S.rd > ${rd}) && (UI.toggle("log"), true)`);
+      if (rd == 3) assert.equal(await D.bare(), 0, "während der Runde");
+      await (rd > 3 ? D.plan(rd + 1) : D.skim());
+      await D.same("nach Runde " + rd);
     }
-    assert.ok((await P.eval("Game.S.rd")) >= 2);
+    const [bad, read] = await D.leaks();
+    assert.deepEqual(bad, []);
+    assert.ok(hidden > 50 && read > 2000, `geprüft: ${hidden} verborgene Einheiten, ${read} Nennungen`);
   });
 
   scene("Fernpartie per Brief: Einladung und Briefe zwischen zwei Rechnern", { n: 2 }, async (A, B) => {
@@ -379,7 +381,8 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
   });
 
   scene("Je Art ein Platz: Gefecht, Mission und zwei Spieler verdrängen einander nicht", {}, async (P) => {
-    const notes = () => P.eval(`Object.fromEntries([...document.querySelectorAll("#menu .m-page:not([inert]) .m-item")].map((b) => [b.dataset.k, b.querySelector("i")?.textContent ?? ""]))`),
+    const D = split(P),
+      notes = () => P.eval(`Object.fromEntries([...document.querySelectorAll("#menu .m-page:not([inert]) .m-item")].map((b) => [b.dataset.k, b.querySelector("i")?.textContent ?? ""]))`),
       none = { campaign: "", skirmish: "", hotseat: "", online: "" },
       SHOWN = "#menu .m-page:not([inert]) ",
       at = (p) => P.until(`Menu.page == "${p}"`, 8000),
@@ -389,7 +392,7 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
         for (const k of l) await P.click(`${SHOWN}[data-k=${k}]`);
       },
       asked = () => P.eval(`document.querySelector(".m-ask:not([inert]) p")?.textContent ?? ""`),
-      begun = (mode) => P.until(`Game.mode == "${mode}" && (Game.phase == "plan" || Game.phase == "pass") && !Menu.page`, 15000),
+      begun = (mode) => P.until(`Game.mode == "${mode}" && (Game.phase == "plan" || Game.phase == "split") && !Menu.page`, 15000),
       leave = async () => {
         await P.eval("UI.modal && UI.skip && UI.skip(); 0");
         await P.eval(`Menu.open("pause"); 0`);
@@ -453,8 +456,8 @@ describe("Ganzes Spiel", { concurrency: +(process.env.E2E || 4) }, () => {
     // Endet eine Partie, wird nur ihr Platz frei
     await P.click(SHOWN + "[data-k=resume]");
     await begun("hot");
-    await P.eval("Game.S.over = 1; 0");
-    await P.until(`(Game.phase == "plan" && Game.end(), Game.phase == "pass" && Game.go(), Game.phase == "play" && Game.skip(2), Menu.page == "result")`, 20000);
+    await D.sit();
+    await D.finish(1);
     assert.deepEqual(await P.eval(`["camp", "ai", "hot"].map((k) => !!Save.game(k))`), [true, true, false]);
     await P.eval("App.title(); 0");
     await at("title");

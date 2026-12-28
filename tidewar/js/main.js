@@ -1,6 +1,8 @@
 // Start, Bildschleife, Partien beginnen und beenden, Speichern, Tonregie (Bauplan §18).
 // Adresszusätze zum Testen: ?view=2d ?gfx=low|mid|high|ultra ?quick=k1 (sofort ins Gefecht) ?mission=id ?film ?mute
-// ?intro (zu quick und mission: mit Auftakt)
+// ?intro (zu quick und mission: mit Auftakt) ?mode=hot (zu quick: zu zweit)
+// ?seat=1|2 trägt nur der Rahmen eines Platzes am geteilten Bildschirm (split.js). Dort gibt es weder Titel noch Menüs, und
+// nichts wird gespeichert oder gezählt: Er meldet sich beim Tisch und wartet auf dessen Partie.
 let View = null; // Render (3D) oder Classic (2D)
 const App = (() => {
   const $ = (id) => document.getElementById(id),
@@ -62,7 +64,7 @@ const App = (() => {
     }
     if (my != wish) return;
     if (View !== v) swap(v);
-    if (open && !Game.S) {
+    if (open && !Game.S && !Seat.on) {
       const o = reel();
       if (v.prep) await v.prep(o.S);
       // Wer schnell klickt, ist schon im Vorspann: Der braucht seine eigene Karte, und danach beginnt die Vorführung von selbst
@@ -79,6 +81,7 @@ const App = (() => {
       // Mitten im Geschehen: Die Partie wartet nicht länger auf das alte Bild, die Ränder der Oberfläche gelten weiter
       was.leave();
       v.pad(was.pad());
+      cams = {}; // Jede Darstellung hat ihre eigene Kamera
     }
     Input.bind(canvas(v.kind));
     for (const k of ["3d", "2d"]) {
@@ -96,7 +99,7 @@ const App = (() => {
     const w = innerWidth,
       h = innerHeight,
       d = devicePixelRatio || 1;
-    View.resize(w, h, d);
+    Input.sized(() => View.resize(w, h, d));
     Tags.size(w, h, d);
   }
   function settings(k, v) {
@@ -112,7 +115,7 @@ const App = (() => {
     if (!k || k == "lens") Post.plain = !Save.get("lens");
     if (!k || k == "fps") $("rate").hidden = !Save.get("fps");
     if (k == "view") {
-      if (v == "auto" && Save.prof.weak) (Save.prof.weak = 0), Save.store(); // neu ausgesucht, neu messen
+      if (v == "auto" && (Save.prof.weak || Save.prof.weak2)) (Save.prof.weak = Save.prof.weak2 = 0), Save.store(); // neu ausgesucht, neu messen
       busy(show(kind(v), bar));
     }
     if (k == "cb") Army.forget();
@@ -121,7 +124,10 @@ const App = (() => {
 
   // ---------- Ladebild ----------
   const boot = $("boot"),
-    bar = (k) => (boot.querySelector("i").style.transform = `scaleX(${k.toFixed(3)})`);
+    bar = (k) => {
+      boot.querySelector("i").style.transform = `scaleX(${k.toFixed(3)})`;
+      if (Seat.on) Seat.bar(k);
+    };
   /** Zeigt das Ladebild, bis p fertig ist. */
   async function busy(p) {
     boot.classList.remove("off");
@@ -164,7 +170,16 @@ const App = (() => {
       s = { ...s, net: s.net || (Net.last && { kind: Net.last.kind, id: Net.last.id }) };
       o.link = Net.link(s.net);
     }
+    if (o.mode == "hot") o.link = Split.open();
     begin(o, { ...s, opt });
+  }
+  /** Platz am geteilten Bildschirm: nimmt mit deal() die Partie vom Tisch an. film: mit Auftakt. */
+  function sit(deal, film) {
+    grand = film;
+    cams = {};
+    met = {};
+    Promise.resolve(deal()).catch(() => {}); // gemeldet mit „crash“
+    UI.show(true);
   }
   /** Gerade eröffnete Fernpartie sofort sichern: Die Einladung ist schon unterwegs, bevor hier jemand plant.
       Liefert ihre Kennung; resume() setzt sie fort. */
@@ -202,7 +217,7 @@ const App = (() => {
     met = {};
     mark = { gid: s.gid || (s.net ? s.net.id : seed().toString(36)), sig: "", at: s.at || 1 };
     Menu.close();
-    Game.resume(s, s.net ? Net.link(s.net) : null);
+    Game.resume(s, s.net ? Net.link(s.net) : s.mode == "hot" ? Split.open() : null);
     mark.sig = print(Game.save()); // Fortsetzen allein ist noch keine Änderung
     UI.show(true);
     return true;
@@ -284,7 +299,7 @@ const App = (() => {
   // Die laufende Partie: Kennung, woran man eine Änderung erkennt, und wann sie zuletzt weiterging. Gespeichert wird mit
   // diesem Zeitpunkt; ein altes Fenster, das nur noch zugemacht wird, überschreibt damit keinen neueren Stand.
   let mark = { gid: "", sig: "", at: 0 };
-  const print = (s) => (s ? JSON.stringify([s.S.rd, s.l, s.held, s.net]) : "");
+  const print = (s) => (s ? JSON.stringify([s.S.rd, s.l, s.l2, s.net]) : "");
   function keep(now) {
     clearTimeout(keepT);
     const f = () => {
@@ -421,15 +436,16 @@ const App = (() => {
     });
     Game.on("phase", (k) => {
       const V = k == "plan" ? Game.S : Game.V,
-        p = Game.viewer;
+        p = Game.viewer,
+        again = k == "plan" && own && own == p; // Doch noch nicht fertig: Dieselbe Planung geht weiter, der Blick bleibt
       let hold = null; // darauf wartet das Auftaktgespräch
       if (k == "plan" && Auto.due()) View.load(V, p, true);
       else View.sync(V, p);
       fresh = true;
-      if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect() }; // Blick dessen, der eben geplant hat
-      if (k == "pass") {
-        // Das Gerät wechselt: Keiner sieht, wohin der andere zuletzt geschaut hat
-        cams[p] ? View.cam.restore(cams[p], 0) : View.cam.home(p, 0);
+      if (own && k != "wait") cams[own] = { ...View.cam.state(), rect: View.rect(), wide: Input.wide }; // Blick dessen, der eben geplant hat
+      if (k == "split") {
+        // Beide planen in ihren Hälften. Darunter steht die ganze Karte bereit für die nächste Runde
+        View.cam.all(0);
         View.phase && View.phase();
       }
       if (k == "play") {
@@ -441,7 +457,7 @@ const App = (() => {
       if (k == "plan") {
         // Nach dem Auftaktgespräch schaut die Kamera noch dorthin, wovon zuletzt die Rede war
         if (!cams[p]) met[p] ? View.free || View.cam.home(p, 1100) : descend(p);
-        else if (!View.free) View.cam.restore(follow(cams[p]), 700);
+        else if (!again && !View.free) cams[p].wide ? Input.widen(cams[p].wide, 700) : View.cam.restore(follow(cams[p]), 700);
         View.phase && View.phase();
       }
       // Wer gleich nach dem Versiegeln schließt, soll nicht noch einmal versiegeln müssen
@@ -458,9 +474,13 @@ const App = (() => {
     Game.on("start", () => Auto.rest(2000));
     Game.on("sel hover orders marks", () => (fresh = true));
     Game.on("orders", () => keep());
-    Game.on("over", over);
+    Game.on("order", (q) => Sfx.play(q.t == "p" ? "confirm" : "order"));
+    Game.on("toast", (_, k) => void (k == "no" && Sfx.play("deny")));
     // Fehler in Darstellung oder Oberfläche: melden und weiterspielen, die nächste Phase gleicht das Bild ab
     Game.on("error", (e) => console.error(e));
+    Save.on(settings);
+    if (Seat.on) return;
+    Game.on("over", over);
     Game.on("crash", (e) => {
       console.error(e);
       UI.show(false);
@@ -468,7 +488,6 @@ const App = (() => {
       title();
       Game.toast("Something broke. Your game is saved up to this round.", "warn");
     });
-    Save.on(settings);
     // Browser verschlucken das Schließen; deshalb schon beim Verstecken sichern
     addEventListener("pagehide", () => keep(1));
     document.addEventListener("visibilitychange", () => (document.hidden ? keep(1) : rejoin()));
@@ -536,8 +555,12 @@ const App = (() => {
     halt = false,
     dark = 0, // s, die die Grafikkarte schon weg ist
     ticks = 0;
+  /** Sieht gerade niemand die Karte? Hinter einer deckenden Menüseite und unter den beiden Hälften ruht die Darstellung (und mit
+      ihr die Vorführung); das spart Strom. */
+  const solid = () => Menu.solid || Split.covers;
   function frame(t) {
     requestAnimationFrame(frame);
+    if (Seat.rest) return void Auto.rest(400);
     if (!Auto.beat(t)) return;
     const real = (t - t0) / 1000,
       rt = clamp(real, 0.001, 0.1),
@@ -564,7 +587,7 @@ const App = (() => {
     if (Film.active) return Film.frame(rt);
     const demoing = Game.mode == "demo",
       play = Game.phase == "play";
-    halt = play && !demoing && (Game.pause || !!Menu.page);
+    halt = play && !demoing && (Game.pause || !!Menu.page || Seat.hold);
     const dt = rt * (play ? (halt ? 0 : Game.rush ? 14 : demoing ? 1 : Game.rate * (Cinema.active ? 1 : Game.tempo)) : 1) * Cinema.rate;
     Input.frame(rt);
     Tween.step(dt);
@@ -574,10 +597,11 @@ const App = (() => {
         View.marks(Game.marks());
       }
       Cinema.frame(dt, rt);
-      // Hinter einer deckenden Menüseite ruht die Darstellung (und mit ihr die Vorführung); das spart Strom
-      if (!Menu.solid) View.frame(dt, rt), Cinema.after();
-      if (!demoing) UI.frame(dt);
+      if (!solid()) View.frame(dt, rt), Cinema.after();
+      if (!demoing && !Split.covers) UI.frame(dt);
     }
+    if (Seat.on) return Seat.frame();
+    Split.frame();
     if (Menu.frame) Menu.frame(rt);
     if (page !== Menu.page) turned();
     if (!fence && inside()) guard();
@@ -611,13 +635,19 @@ const App = (() => {
     dark = GL.lost && View && View.kind == "3d" && !document.hidden ? dark + Math.min(rt, 0.25) : 0;
     if (dark < 4) return;
     dark = 0;
-    busy(show("2d", bar));
-    Game.toast("Your graphics card stopped answering, so you get the flat chart. Reload the page for the model table.", "warn");
+    (Seat.flat || flat)("Your graphics card stopped answering, so you get the flat chart. Reload the page for the model table.");
+  }
+  /** Weiter mit der flachen Karte. Am geteilten Bildschirm entscheidet das der Tisch für beide Hälften. */
+  function flat(t) {
+    if (View.kind != "2d") busy(show("2d", bar));
+    Game.toast(t, "warn");
   }
 
   // ---------- Selbsteinstellung der Grafik ----------
   // Misst jedes Bild, fragt pace.js und setzt um, was dabei herauskommt, möglichst so, dass man den Wechsel nicht sieht. Was sich
   // bewährt, merkt sich das Profil je Grafikkarte.
+  // Am geteilten Bildschirm zeichnen zwei Plätze mit derselben Karte. Platz 2 meldet nur, was er braucht; Platz 1 rechnet beides
+  // zusammen und entscheidet für beide. So sieht keine Hälfte schlechter aus als die andere.
   const Auto = (() => {
     let S = Pace.fresh(),
       next = "", // Stufe, die gerade nebenher übersetzt wird
@@ -630,8 +660,13 @@ const App = (() => {
       at = [0, 0, 0, 0],
       n = 0,
       sum = 0,
-      fps = 0;
+      fps = 0,
+      twin = { js: 0, gpu: 0, t: -1e9 }, // Platz 2: letzte Meldung
+      own = { js: 0, gpu: 0, n: 0, t: 0 }, // dessen Messung bis zur nächsten
+      told = "";
     const on = () => Save.get("gfx") == "auto",
+      /** Unter welchem Namen das Profil sich merkt, was auf dieser Karte läuft; zwei halbe Bilder kosten mehr als ein ganzes. */
+      name = (card) => card + (Seat.on ? " /2" : ""),
       battle = () => Cinema.active || Film.active,
       /** 0 Karte, 1 Titelbild und Gespräche, 2 Kampfszene und Vorspann */
       film = () => (battle() ? 2 : View.kind == "3d" && Stage.filming ? 1 : 0),
@@ -641,10 +676,15 @@ const App = (() => {
     /** Stufe, mit der es auf dieser Grafikkarte losgeht: was sich hier zuletzt bewährt hat, sonst eine Schätzung. */
     function first() {
       const d = GL.device(),
-        o = Save.prof.tune[d.card],
         top = Pace.cap(d),
         per = S.per; // der Bildschirm ist noch derselbe
-      S = Pace.fresh({ ...Pace.guess(d), top, per });
+      let o = Save.prof.tune[name(d.card)];
+      if (!o && Seat.on && Save.prof.tune[d.card]) {
+        // Bisher lief hier nur das ganze Bild: etwas darunter beginnen, wenn die Karte damit schon zu tun hatte
+        o = { ...Save.prof.tune[d.card], px: Infinity };
+        if (o.l != "ultra" || o.d < 1) o.d = Math.max(Pace.LOW, o.d - 0.1);
+      }
+      S = Pace.fresh({ ...Pace.guess({ ...d, n: Seat.on ? 2 : 1 }), top, per });
       if (o && Pace.LEVELS.includes(o.l)) {
         // Das Fenster ist inzwischen größer: Das Bild beginnt entsprechend kleiner
         const k = Math.min(1, Math.sqrt(o.px / d.px[rank(o.l)]) || 1);
@@ -676,12 +716,12 @@ const App = (() => {
     /** Steht das Bild oder läuft nur das Titelbild, vergeht das alte über dem neuen. In Bewegung sähe man es dabei doppelt; dort
         fällt ein Wechsel aber auch nicht auf. */
     const veil = () =>
-      View.kind == "3d" && !Menu.solid && !GL.lost && !GL.blind && !Tween.calm() && (still > 300 || film() == 1) && Cinema.melt(500);
+      View.kind == "3d" && !solid() && !GL.lost && !GL.blind && !Tween.calm() && (still > 300 || film() == 1) && Cinema.melt(500);
     /** Die neue Stufe ist bereit: Mitten in eine Szene platzt sie nie. Hinunter geht es sonst sofort, hinauf erst bei einem
         Schnitt, hinter einer Menüseite oder wenn alles ruht, nach einer halben Minute auch so. */
     function ease() {
       if (!go || GL.blind || (battle() && !(Film.active && Stage.lens.cut))) return;
-      if (rank(next) > rank(GL.level) && !Menu.solid && !film() && still < 700 && performance.now() - since < 30000) return;
+      if (rank(next) > rank(GL.level) && !solid() && !film() && still < 700 && performance.now() - since < 30000) return;
       veil();
       go();
       go = null;
@@ -694,18 +734,17 @@ const App = (() => {
       const T = Save.prof.tune,
         { l, d, c } = S.risk || S,
         d0 = GL.device();
-      T[GL.card] = { l, d, f: S.f, c, lock: S.lock, px: Math.round(d0.px[rank(l)]), at: Date.now() };
+      const o = (T[name(GL.card)] = { l, d, f: S.f, c, lock: S.lock, px: Math.round(d0.px[rank(l)]), at: Date.now() });
+      if (Seat.on) return Seat.on == 1 && Seat.note(name(GL.card), o);
       // An einem Rechner hängen selten mehr als zwei Karten, ihre Namen ändern sich aber mit dem Treiber
-      for (const k of Object.keys(T).sort((a, b) => T[b].at - T[a].at).slice(4)) delete T[k];
+      for (const k of Object.keys(T).sort((a, b) => T[b].at - T[a].at).slice(6)) delete T[k];
       Save.store();
     }
     function apply(o) {
       if (o.flat) {
         if (Save.get("view") != "auto" || Q.has("view")) return;
-        Save.prof.weak = 1;
-        Save.store();
-        busy(show("2d", bar));
-        return void Game.toast("The model table is too much for this device, so you get the flat chart. Settings, Picture, Map brings it back.", "info");
+        if (!Seat.on) (Save.prof.weak = 1), Save.store();
+        return (Seat.flat || flat)("The model table is too much for this device, so you get the flat chart. Settings, Picture, Map brings it back.", 1);
       }
       veil();
       GL.less = S.c;
@@ -745,17 +784,46 @@ const App = (() => {
       if (move) at = to;
       ease();
       if (next || View.kind != "3d" || GL.lost || document.hidden) return;
+      if (Seat.on == 2) return report(js);
+      const two = performance.now() - twin.t < 1500 ? twin : { js: 0, gpu: 0 };
       const o = Pace.tick(S, {
         dt: ms,
-        js,
-        gpu: GL.gpu,
+        js: js + two.js,
+        gpu: GL.gpu && GL.gpu + two.gpu,
         film: film(),
         cut: Stage.filming && Stage.lens.cut && !Cinema.active,
         calm: calm(),
-        idle: Menu.solid || Mats.done < 1,
+        idle: solid() || Mats.done < 1,
         own: !on(),
       });
       if (o) apply(o);
+      if (Seat.on) lead();
+    }
+    /** Platz 2 sagt zweimal je Sekunde, wie lange er im Mittel an einem Bild rechnet. */
+    function report(js) {
+      own.js += js;
+      own.gpu += GL.gpu;
+      own.n++;
+      const t = performance.now();
+      if (t - own.t < 500) return;
+      Seat.share({ js: own.js / own.n, gpu: own.gpu / own.n });
+      own = { js: 0, gpu: 0, n: 0, t };
+    }
+    /** Platz 1 sagt es dem anderen, wenn sich Güte oder Takt ändern. */
+    function lead() {
+      const { l, d, f, c, k, per } = S,
+        m = { l, d, f, c, k, per, eye: S.eye > 0 },
+        s = JSON.stringify(m);
+      if (s != told) (told = s), Seat.share({ set: m });
+    }
+    /** Nachricht des anderen Platzes: seine Auslastung oder was jetzt für beide gilt. */
+    function mate({ js, gpu, set }) {
+      if (!set) return void (twin = { js, gpu, t: performance.now() });
+      const l = on() && set.l != (next || S.l) && set.l;
+      Object.assign(S, set, { eye: set.eye ? 1 : 0 });
+      if (!on()) return;
+      GL.less = S.c;
+      if (l) turn(l);
     }
     const NAMES = { low: "Low", mid: "Medium", high: "High", ultra: "Ultra" };
     /** Was gerade gilt, für die Einstellungen und die Anzeige der Bildrate. */
@@ -770,7 +838,8 @@ const App = (() => {
         addEventListener(e, () => (touched = performance.now()), { capture: true, passive: true });
       addEventListener("pagehide", note);
     }
-    return { init, pick, beat, before, after, now, rest: (ms) => Pace.rest(S, ms), due: () => stale && !(stale = false) };
+    const touch = () => void (touched = performance.now());
+    return { init, pick, beat, before, after, now, touch, mate, rest: (ms) => Pace.rest(S, ms), due: () => stale && !(stale = false) };
   })();
 
   // ---------- Tonregie ----------
@@ -780,16 +849,18 @@ const App = (() => {
       t = 0;
     const cue = () => {
       const p = Menu.page,
-        S = Game.S && (Game.phase == "plan" ? Game.S : Game.V);
+        S = Game.S && (Game.phase == "plan" ? Game.S : Game.V),
+        // Sitzen zwei davor, hören beide dasselbe: Im Nebel darf die Musik keinem etwas verraten
+        ears = Game.viewer ? [Game.viewer] : Game.mode == "hot" ? [1, 2] : [];
       let n = "title";
       if (p == "campaign") n = "camp";
       else if (p == "mission") n = "brief";
       else if (p == "result") n = done && done.res.won ? "win" : "lose";
       else if (S && Game.mode != "demo") {
-        const wild = S.U.some((u) => u.k == "k" && (!Game.viewer || !Rules.hid(S, u, Game.viewer)));
+        const wild = S.U.some((u) => u.k == "k" && !ears.some((q) => Rules.hid(S, u, q)));
         if (wild) n = "levi";
         else if (S.siege[1] || S.siege[2]) n = "siege";
-        else if (Game.phase == "play" && Game.log.length) n = "battle";
+        else if ((Game.phase == "play" || Split.watching) && Game.log.length) n = "battle";
         else if (Rules.wx(S).k == "storm" || (S.wx && S.wx.k == "storm")) n = "storm";
         else n = Rules.night(S) ? "night" : "plan";
       }
@@ -812,30 +883,33 @@ const App = (() => {
         tide: Rules.lvl(S),
         wx: S.wx ? S.wx.k : "clear",
         side: Game.viewer || 1,
-        danger: clamp((S.siege[p] ? 0.6 : 0) + (b > 0 ? (b / (a + b) - 0.45) * 2 : 0), 0, 1),
+        // Was des einen Not ist, ist des anderen Freude
+        danger: Game.mode == "hot" ? (S.siege[1] || S.siege[2] ? 0.6 : 0) : clamp((S.siege[p] ? 0.6 : 0) + (b > 0 ? (b / (a + b) - 0.45) * 2 : 0), 0, 1),
       });
       Sfx.amb({ tide: Rules.lvl(S), wx: S.wx ? S.wx.k : "clear", night: !!Rules.night(S), biome: S.biome, zoom: View.near ?? 0.5 });
     };
-    function init() {
-      const st = (n) => Score.sting(n),
-        mine = (p) => p == (Game.viewer || 1);
-      Game.on("phase", (k) => {
-        if (k == "plan") heat = Math.max(0.15, heat * 0.55);
-        cue();
-        mood();
-      });
-      Game.on("order", (q) => Sfx.play(q.t == "p" ? "confirm" : "order"));
-      Game.on("toast", (_, k) => k == "no" && Sfx.play("deny"));
-      Game.on("ev", (e, o) => {
+    /** Akzente zu dem, was in der Runde geschieht. st(name) spielt sie. */
+    function listen(st) {
+      const two = () => Game.mode == "hot" || Game.mode == "duo", // Dann gilt jeder Erfolg gleich viel
+        mine = (p) => two() || p == (Game.viewer || 1);
+      Game.on("ev", (e) => {
         if (Game.rush > 1 || Game.mode == "demo") return null;
         if (e.e == "phase") st(e.k == "attack" ? "attack" : "move");
         if (e.e == "round") st("round");
         if (e.e == "cap" && e.p) st(mine(e.p) ? "capture" : mine(e.was) ? "lost" : "capture");
-        if (e.e == "die" && UN[e.k].c >= 450) st(mine(e.p) ? "lost" : "kill");
+        if (e.e == "die" && UN[e.k].c >= 450) st(mine(e.p) && !two() ? "lost" : "kill");
         if (e.e == "power" || e.e == "tide" || e.e == "omen" || e.e == "siege") st(e.e);
         if (e.e == "fight") heat = Math.min(1, heat + 0.07 + e.n * 0.012);
         if (e.e == "die") heat = Math.min(1, heat + 0.08);
         return null;
+      });
+    }
+    function init() {
+      listen((n) => Score.sting(n));
+      Game.on("phase", (k) => {
+        if (k == "plan" || k == "split") heat = Math.max(0.15, heat * 0.55);
+        cue();
+        mood();
       });
       Game.on("shown", () => {
         cue();
@@ -847,12 +921,14 @@ const App = (() => {
       t += rt;
       if (t < 1.5) return;
       t = 0;
-      if (Game.phase != "play") heat *= 0.985;
+      if (Split.watching) heat = Math.max(heat, 0.55);
+      else if (Game.phase != "play") heat *= 0.985;
+      if (Split.table) cue(); // Schaut jeder in seiner Hälfte zu, wechselt am Tisch keine Phase
       mood();
     }
     /** Rechnet Instrumente und Geräusche im Hintergrund vor. Ohne Ton (alte Browser) läuft das Spiel stumm weiter. */
     const warm = () => Promise.all([Score, Sfx].map((x) => x.ready && x.ready())).catch((e) => console.warn("Ton: " + e.message));
-    return { init, cue, frame, warm };
+    return { init, listen, cue, frame, warm };
   })();
 
   // ---------- Los ----------
@@ -890,15 +966,16 @@ const App = (() => {
     $("c").style.opacity = 0;
     // Erst die Darstellung, denn die Oberfläche meldet ihr beim Einrichten die verdeckten Ränder
     await show(Q.get("view") || kind(Save.get("view")), (k) => bar(0.05 + k * 0.9), () => {
+      if (!Seat.on) Tally.init(), Split.init(); // vor den anderen, denn am geteilten Bildschirm kommt keine Taste an ihnen vorbei
       UI.init();
       Menu.init();
       Input.init();
       hook();
-      Tally.init();
-      Ton.init();
       addEventListener("resize", size);
       matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => settings("calm"));
       addEventListener("orientationchange", () => setTimeout(size, 250));
+      if (Seat.on) return Seat.start(), Ton.listen(Seat.sting), requestAnimationFrame((t) => frame((t0 = t)));
+      Ton.init();
       addEventListener("hashchange", arrive);
       addEventListener("popstate", popped);
       Net.kinds(); // fragt schon einmal nach dem direkten Weg, die Antwort braucht einen Moment
@@ -914,6 +991,7 @@ const App = (() => {
         const c = canvas(View.kind);
         boot.classList.add("off");
         c.style.opacity = "";
+        if (Seat.on) return Seat.ready();
         if (Menu.page && !Tween.calm()) c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease-out" });
         // Klänge vorrechnen, solange der Spieler das Titelbild ansieht
         setTimeout(() => Ton.warm(), 400);
@@ -924,6 +1002,7 @@ const App = (() => {
   addEventListener("load", () =>
     start().catch((e) => {
       console.error(e);
+      if (Seat.on) return Seat.fail();
       Tally.hit("fehler");
       boot.classList.add("bad");
       boot.append(Object.assign(document.createElement("p"), { textContent: "TideWar could not start: " + e.message }));
@@ -932,6 +1011,7 @@ const App = (() => {
 
   return {
     play,
+    sit,
     mission,
     stash,
     deliver,
@@ -947,6 +1027,14 @@ const App = (() => {
     has,
     /** Stufe, Bildgröße und Bildrate, die gerade gelten: { level, name, size, less, fps, calm, flat }. */
     look: () => Auto.now(),
+    /** Beginnt die Partie mit ihrem Auftakt? */
+    get grand() {
+      return grand;
+    },
+    /** Am geteilten Bildschirm: Der Spieler hat eine Taste gedrückt · was der andere Platz über seine Auslastung sagt. */
+    touch: () => Auto.touch(),
+    pace: (m) => Auto.mate(m),
+    flat,
     get setup() {
       return setup;
     },

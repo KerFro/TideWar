@@ -271,6 +271,28 @@ kbd {
   border-radius: 2px;
   color: var(--dim);
 }
+/* Pfeile auf Tasten sind gezeichnet (Split.kbd). Das Schriftzeichen bleibt darin stehen, für Vorleser und zum Kopieren */
+.k-to {
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  margin-block: -0.1em; /* Eine Taste mit Pfeil ist so hoch wie eine mit Buchstabe */
+  overflow: hidden;
+  vertical-align: -0.2em;
+  background: currentColor;
+  clip-path: polygon(50% 4%, 94% 48%, 82% 60%, 58.5% 36.5%, 58.5% 96%, 41.5% 96%, 41.5% 36.5%, 18% 60%, 6% 48%);
+  font-style: normal;
+  line-height: 1;
+}
+.k-to[data-to="left"] {
+  transform: rotate(-90deg);
+}
+.k-to[data-to="right"] {
+  transform: rotate(90deg);
+}
+.k-to[data-to="down"] {
+  transform: rotate(180deg);
+}
 .scroll {
   overflow: auto;
   overscroll-behavior: contain;
@@ -286,13 +308,14 @@ kbd {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Auch keine Übergänge von 0.01ms: Wer gleich nach einer Änderung misst, bekäme noch den alten Wert */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
   }
 }
 html.calm *,
@@ -300,7 +323,7 @@ html.calm *::before,
 html.calm *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition: none !important;
 }
 
 /* ---- Ladebild ---- */

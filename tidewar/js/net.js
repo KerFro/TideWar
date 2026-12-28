@@ -158,6 +158,7 @@ const Net = (() => {
     const opt = Sim.tame(o.opt);
     if (opt.seed == null || Object.keys(o.opt).some((k) => JSON.stringify(o.opt[k]) != JSON.stringify(opt[k])))
       fail("This invitation comes from another version of the game.");
+    opt.v ??= 3; // So alt ist eine Einladung, in der noch kein Stand der Regeln steht
     return { map: o.map, opt, name: typeof o.name == "string" ? o.name.replace(/\s+/g, " ").trim().slice(0, 60) : "", host: o.host };
   }
   const letter = (id, S, p, l) => seal("O", id, [N(S.rd), p, N(print(S)), pack(S, l)].join("|"));
@@ -201,7 +202,8 @@ const Net = (() => {
       ok: live,
     },
   ]);
-  const pure = (s) => ({ map: s.map, opt: Sim.tame(s.opt), name: s.name || "", host: s.me || 1 });
+  // Mit dem Stand der Regeln: Eine ältere Fassung lehnt die Einladung dann ab, statt anders zu rechnen
+  const pure = (s) => ({ map: s.map, opt: { ...Sim.tame(s.opt), v: Sim.RULES }, name: s.name || "", host: s.me || 1 });
   async function host(setup, kind = "letter") {
     const id = newId(),
       o = pure(setup);

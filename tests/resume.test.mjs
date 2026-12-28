@@ -1,7 +1,8 @@
-// Neuladen, weitergeben, noch einmal ansehen: Was eine Seite weiß und wo sie aufgehört hat, überlebt das Schließen des Fensters und
-// den Wechsel am Gerät. Ganzes Spiel im Browser, je Szenario ein eigener.
+// Neuladen, zu zweit spielen, noch einmal ansehen: Was eine Seite weiß und wo sie aufgehört hat, überlebt das Schließen des Fensters
+// und gehört am geteilten Bildschirm ihr allein. Ganzes Spiel im Browser, je Szenario ein eigener.
 import assert from "node:assert/strict";
 import { scene } from "./lib/player.mjs";
+import { split } from "./lib/split.mjs";
 import { sleep } from "./lib/chrome.mjs";
 
 const q = (o) => encodeURIComponent(JSON.stringify(o));
@@ -34,16 +35,6 @@ const holds = (now, was, m) => {
   assert.ok(lines(now) > lines(was), m + ": es ist etwas hinzugekommen");
 };
 const lines = (o) => Object.values(o).flat().length;
-/** Zu zweit: das Gerät nehmen, die Vorführung vorspulen, planen dürfen. */
-async function take(P, p, rd) {
-  await P.until(`UI.state == "pass" && Game.p == ${p} && Game.S.rd == ${rd}`);
-  await sleep(450); // Schutz gegen versehentliches Drücken
-  await P.click("[data-a=go]");
-  await P.until(`Game.phase == "play" || Game.phase == "plan"`);
-  await P.eval("Game.skip(2); 0");
-  await P.until(`Game.phase == "plan" && Game.p == ${p}`);
-  await sleep(450);
-}
 const reload = async (P) => {
   await sleep(350); // so lange sammelt das Spiel Änderungen, bevor es speichert
   await P.open("view=2d", { keep: true });
@@ -52,49 +43,71 @@ const reload = async (P) => {
 const spot = `(() => { const s = View.cam.state(); return [s.x, s.z] })()`,
   near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-scene("Zu zweit im Nebel: Blick und Protokoll gehören der eigenen Seite, auch nach dem Neuladen", {}, async (P) => {
+scene("Zu zweit im Nebel: Blick und Protokoll gehören der eigenen Seite, auch nach dem Neuladen", { w: 1366, h: 768 }, async (P) => {
+  const D = split(P),
+    place = [0, 1, 2].map((p) => ({ eval: (s) => D.seat(p, s), until: (s, ms) => D.until(p, s, ms) })),
+    books = async () => [null, await book(place[1]), await book(place[2])],
+    look = (p) => D.seat(p, `(({ x, z, k }) => [x, z, k])(View.cam.state())`);
   await P.open(`quick=k1&mode=hot&view=2d&opt=${q({ seed: 5, fog: 1, wx: 0 })}`);
-  const W = await P.eval("Game.S.W"),
-    H = await P.eval("Game.S.H"),
-    look = [null, [2, 2], [W - 3, H - 3]],
-    cam = [],
-    seen = {};
-  for (let rd = 1; rd < 4; rd++)
-    for (const p of [1, 2]) {
-      await P.until(`UI.state == "pass" && Game.p == ${p} && Game.S.rd == ${rd}`);
-      // Schon beim Weitergeben steht die Karte da, wo diese Seite zuletzt war, nicht dort, wo die andere eben noch plante
-      const at = await P.eval(spot);
-      if (rd > 1) assert.ok(near(at, cam[p]) < 0.3, `Runde ${rd}, Seite ${p}: ${at} statt ${cam[p]}`);
-      else if (p == 2) assert.ok(near(at, cam[1]) > 5, "Seite 2 sieht nicht, wohin Seite 1 geschaut hat");
-      await take(P, p, rd);
-      await P.eval(`View.cam.to(${look[p]}, { ms: 0 }), Game.advise(1); 0`);
-      await sleep(200);
-      cam[p] = await P.eval(spot);
-      if (rd == 3) seen[p] = await book(P);
-      await P.eval("Game.end(); 0");
-    }
-  assert.ok(near(cam[1], cam[2]) > 5);
-  for (const p of [1, 2]) assert.ok(seen[p][1] && seen[p][2] && lines(seen[p]) > 6, "jede Seite hat beide Runden in ihrem Buch: " + JSON.stringify(seen[p]));
-  assert.notDeepEqual(seen[1][2], seen[2][2], "im Nebel sieht nicht jeder dasselbe");
-  // Fenster zu, während Seite 1 das Gerät bekommt: Die dritte Runde hat sie noch nicht gesehen
-  await P.until(`UI.state == "pass" && Game.p == 1 && Game.S.rd == 4`);
+  await D.sit();
+  // Zwei Blicke, in die jeweils alle eigenen Truppen passen (sonst rückt die Kamera ihnen nach), und zwei stille Runden: Was die andere
+  // Seite mit ihrer Kamera treibt, verrückt die eigene nicht
+  for (const [p, n] of [[1, 1], [2, 3]]) {
+    await D.menu(p);
+    await D.press(p, "seat:out");
+    for (let i = 1; i < n; i++) await D.do(p, "go"); // Die Liste bleibt dafür offen
+    await D.back(p);
+  }
+  await D.ready(1);
+  await D.ready(2);
+  await D.skim();
+  const own = [null, await look(1), await look(2)];
+  assert.ok(own[1][2] > own[2][2] * 1.3 && near(own[1], own[2]) > 3, "zwei verschiedene Blicke: " + JSON.stringify(own));
+  await D.ready(1);
+  await D.seat(2, "View.cam.to(1, 1, { ms: 0 }); 0");
+  await sleep(200);
+  assert.deepEqual(await look(1), own[1], "Seite 1 schaut noch dorthin, wo sie war");
+  await D.ready(2);
+  await D.skim();
+  for (const p of [1, 2]) await D.until(p, "!View.cam.busy");
+  assert.ok(near(await look(1), own[1]) < 0.3, `Seite 1 nach der Runde: ${await look(1)} statt ${own[1]}`);
+  for (const p of [1, 2]) assert.ok(Math.abs((await look(p))[2] / own[p][2] - 1) < 0.01, `Seite ${p} behält ihre Nähe`);
+  // Zwei Runden mit Gefechten: Jede Seite führt ihr eigenes Buch
+  for (let i = 0; i < 2; i++) await D.round();
+  const seen = await books();
+  for (const p of [1, 2]) assert.ok(seen[p][3] && seen[p][4] && lines(seen[p]) > 6, "jede Seite hat beide Runden in ihrem Buch: " + JSON.stringify(seen[p]));
+  assert.notDeepEqual(seen[1][4], seen[2][4], "im Nebel sieht nicht jeder dasselbe");
+  // Fenster zu, während die fünfte Runde in den Hälften läuft: Zu Ende gesehen hat sie niemand, im Buch steht sie trotzdem
+  for (const p of [1, 2]) await D.seat(p, "Game.advise(1); 0");
+  await D.ready(1);
+  await D.ready(2);
+  for (const p of [1, 2]) await D.until(p, `Game.phase == "play"`);
   await reload(P);
-  await P.eval(`window.EV = 0; Game.on("ev", () => void EV++); 0`);
-  await take(P, 1, 4);
-  assert.ok((await P.eval("EV")) > 3, "die letzte Runde wird vorgeführt");
-  const one = await book(P);
-  holds(one, seen[1], "Seite 1 findet ihr Buch wieder");
-  // Seite 1 ist fertig, dann noch einmal zu: Seite 2 übernimmt mit ihrem eigenen Buch
-  await P.eval("Game.advise(1); Game.end(); 0");
-  await P.until(`UI.state == "pass" && Game.p == 2`);
+  await D.sit();
+  const one = await books();
+  for (const p of [1, 2]) holds(one[p], seen[p], `Seite ${p} findet ihr Buch wieder`);
+  assert.ok(one[1][5] && one[2][5], "samt der Runde, die keiner zu Ende gesehen hat");
+  // … und wer will, sieht sie sich noch einmal an, während die andere Seite plant. Die Musik gehört beiden, sie macht das nicht mit
+  await D.seat(1, `window.EV = []; Game.on("ev", (e) => void EV.push(e.e)); 0`);
+  await P.eval(`(() => { window.STING = []; const { sting } = Score; Score.sting = (n) => (STING.push(n), sting(n)) })()`);
+  await D.menu(1);
+  await D.press(1, "panel:log");
+  await D.press(1, "again");
+  await D.until(1, `Game.phase == "play" && Game.encore`, 5000);
+  assert.equal(await D.seat(2, "Game.phase"), "plan");
+  await D.until(1, `EV.includes("phase")`, 10000); // Dazu gehört sonst ein Akzent
+  await D.until(1, `(Game.phase == "play" && Game.skip(2), Game.phase == "plan")`);
+  assert.ok((await D.seat(1, "EV.length")) > 3, "die letzte Runde wird vorgeführt");
+  assert.deepEqual(await P.eval("STING"), []);
+  // Seite 1 ist schon fertig, dann noch einmal zu: Beide Bücher sind vollständig, auch eine Runde weiter
+  await D.seat(1, "Game.advise(1); 0");
+  await D.ready(1);
   await reload(P);
-  await take(P, 2, 4);
-  const two = await book(P);
-  holds(two, seen[2], "Seite 2 findet ihr Buch wieder");
-  await P.eval("Game.end(); 0");
-  // Seite 1 hatte vor dem Neuladen schon geplant, ihr Buch war also vollständig
-  await take(P, 1, 5);
-  holds(await book(P), one, "Seite 1, eine Runde weiter");
+  await D.sit();
+  assert.deepEqual(await books(), one);
+  await D.round();
+  const two = await books();
+  for (const p of [1, 2]) holds(two[p], one[p], `Seite ${p}, eine Runde weiter`);
 });
 
 scene("Gegen die KI: Protokoll nach dem Neuladen vollständig, letzte Runde noch einmal ansehen", {}, async (P) => {
@@ -173,6 +186,17 @@ scene("Wiederholung: Aus der Pause führt der Weg zurück zum Bericht, nicht zu 
   assert.ok(was.length > 40);
   await P.click("[data-k=replay]");
   await P.until(`Game.mode == "replay" && Game.phase == "play"`);
+  // Auch wer nur zusieht, soll die Tasten kennen: Sie stehen auf den Knöpfen, und sie tun, was darauf steht
+  const knob = (a) => `document.querySelector('.h-act [data-a="${a}"]')`;
+  await P.until(`!!${knob("rate")}`, 3000);
+  assert.deepEqual(await P.eval(`[...document.querySelectorAll(".h-act button")].map((b) => [b.dataset.a, b.querySelector("kbd")?.textContent])`), [["pause", "P"], ["rate", "R"], ["skip", "X"], ["skipall", "Shift X"]]);
+  const speed = await P.eval("Game.rate");
+  await P.page.key("r");
+  await P.until(`Game.rate != ${speed} && ${knob("rate")}.textContent.startsWith(Game.rate + "×")`, 2000);
+  await P.page.key("p");
+  await P.until(`Game.pause && ${knob("pause")}.getAttribute("aria-label") == "Resume"`, 2000);
+  await P.page.key("p");
+  await P.until("!Game.pause", 2000);
   await sleep(700);
   await P.page.key("Escape");
   await P.until(`Menu.page == "pause"`);
@@ -239,47 +263,44 @@ scene("Fernpartie: Fenster zu, während die entscheidende Runde läuft. Der Brie
   assert.equal(await A.eval("Game.S.over"), await B.eval("Game.S.over"));
 });
 
-scene("Zu zweit im Nebel: Fahrspuren verraten der anderen Seite nichts", { w: 1280, h: 720 }, async (P) => {
+scene("Zu zweit im Nebel: Fahrspuren verraten der anderen Seite nichts", { w: 1366, h: 768 }, async (P) => {
+  const D = split(P);
   await P.open("quick=k1");
   await P.plan();
   // Ein Panzer von Seite 1 mit freier Fahrt, von Seite 2 aus nicht zu sehen
-  await P.eval(`(() => {
+  const tank = await P.eval(`(() => {
     const S = Sim.create(Gen.list.find((m) => m.id == "k1").make(), { fog: 1, wx: 0, drops: 0, tide: 0, seed: 5 });
     S.U.length = 0;
     const open = S.G.filter((t) => t.t == "."),
       room = (t) => open.filter((w) => Hex.dist(w, t) < 5).length,
       at = open.filter((t) => t.c < S.W / 3 && t.c > 3).sort((a, b) => room(b) - room(a))[0],
-      add = (k, p, t) => { const u = Sim.unit(S, { k, p, c: t.c, r: t.r }); S.U.push(u); return u; };
-    window.TANK = add("K", 1, at).id;
+      add = (k, p, t) => { const u = Sim.unit(S, { k, p, c: t.c, r: t.r }); S.U.push(u); return u; },
+      id = add("K", 1, at).id;
     add("T", 2, open.reduce((a, b) => (b.c > a.c ? b : a)));
     Rules.touch(S);
-    Game.start({ mode: "hot", S, name: "Probe" });
+    Game.start({ mode: "hot", S, name: "Probe", link: Split.open() });
+    return id;
   })()`);
-  await take(P, 1, 1);
-  const [c, r] = await P.eval(`(() => {
+  await D.sit();
+  const [c, r] = await D.seat(1, `(() => {
     const S = Game.S;
-    Game.pickUnit(Rules.byId(S, TANK));
+    Game.pickUnit(Rules.byId(S, ${tank}));
     const [i, w] = [...Game.sel.go].filter(([, w]) => w.length && w.every(([c, r]) => Rules.tile(S, c, r).t == ".")).sort((a, b) => b[1].length - a[1].length)[0];
     Game.click(S.G[i].c, S.G[i].r);
     return w[w.length >> 1];
   })()`);
-  await P.eval("Game.end(); 0");
-  await take(P, 2, 1);
-  await P.eval("Game.end(); 0");
+  await D.ready(1);
+  await D.ready(2);
+  await D.plan(2); // in Ruhe zusehen: Spuren entstehen beim Fahren
   const marks = async (p) => {
-    await P.until(`UI.state == "pass" && Game.p == ${p} && Game.S.rd == 2`);
-    await sleep(450);
-    await P.click("[data-a=go]");
-    await P.until(`Game.phase == "plan" && Game.p == ${p}`, 30000); // in Ruhe zusehen: Spuren entstehen beim Fahren
-    await P.eval(`View.cam.to(${c}, ${r}, { ms: 0, zoom: 2.4 }); 0`);
+    await D.seat(p, `View.cam.to(${c}, ${r}, { ms: 0, zoom: 2.4 }); 0`);
     await sleep(500);
-    return P.eval("Fx.stats.marks");
+    return D.seat(p, "Fx.stats.marks");
   };
   const mine = await marks(1);
   assert.ok(mine > 3, "Seite 1 sieht die eigene Spur: " + mine);
-  await P.eval("Game.end(); 0");
   assert.equal(await marks(2), 0, "Seite 2 sieht dort nichts");
-  assert.equal(await P.eval(`Rules.sees(Game.S, 2, ${c}, ${r})`), false);
+  assert.equal(await D.seat(2, `Rules.sees(Game.S, 2, ${c}, ${r})`), false);
 });
 
 scene("Gegnerische Reichweite erscheint und verschwindet sofort, ohne dass jemand den Zeiger bewegt", {}, async (P) => {

@@ -162,6 +162,14 @@ describe("Selbsteinstellung", () => {
     assert.equal(c.look, "high 1 0", "nicht über das hinaus, was der Speicher trägt");
   });
 
+  test("Eine kurze Überlastung wirkt nicht minutenlang nach", () => {
+    for (const hz of [60, 144]) {
+      const r = run({ hz, g: [2, 3, 4, 7], load: (s) => (s < 12 ? 8 : 1), start: { l: "ultra" }, secs: 100 });
+      assert.equal(r.look, "ultra 1 0", `${hz} Hz: ` + list(r.H));
+      assert.ok(r.H.length < 9, `${hz} Hz, in wenigen Schritten: ` + list(r.H));
+    }
+  });
+
   test("Bremst der Prozessor, fallen Schatten und Beiwerk weg, nicht die Bildgröße", () => {
     const j = (c) => [26, 17, 12][c],
       a = run({ j, start: { l: "high" }, secs: 60 });

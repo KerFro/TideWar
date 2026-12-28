@@ -3,6 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { launch, serve, sleep } from "./lib/chrome.mjs";
+import { player } from "./lib/player.mjs";
+import { split } from "./lib/split.mjs";
 
 /** Prüfwerkzeug, das vor jeder Seite geladen wird. */
 const PROBE = () => {
@@ -15,7 +17,7 @@ const PROBE = () => {
     },
     name = (e) => (e.dataset.a ? `[${e.dataset.a}]` : "." + (e.getAttribute("class") || e.tagName)),
     hud = () => document.getElementById("hud"),
-    box = (e) => e.closest("button,.h-ui,.h-sure,.h-paper,.h-order2,.h-pbox"),
+    box = (e) => e.closest("button,.h-ui,.h-sure,.h-paper,.h-order2"),
     /** Sichtbare Textstücke mit Element und Rechteck; weggerollte zählen nicht. */
     texts = () => {
       const w = document.createTreeWalker(hud(), NodeFilter.SHOW_TEXT),
@@ -369,6 +371,10 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       await drawn(p);
       assert.match(await text(p, ".h-dos"), /Choose the target hex/);
       await p.click(...(await px(p, 6, 4)));
+      // Dort ist niemand zu sehen: Das Spiel fragt einmal nach, und erst die zweite Wahl desselben Felds gilt
+      await until(p, `/^Nobody in sight there/.test(T.text(".h-toast"))`);
+      assert.deepEqual(await p.eval("[Game.l.length,Game.sel.pw]"), [0, 1]);
+      await p.click(...(await px(p, 6, 4)));
       assert.deepEqual(await p.eval("(({t,i,c,r})=>[t,i,c,r])(Game.l[0]||{})"), ["p", 1, 6, 4]);
     });
 
@@ -515,6 +521,19 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
           if(n[0]!=String(f.n?-f.n:0)||n[1]!=String(f.q?-f.q:0)||!!f.kill!=!!document.querySelector(".h-fore .h-stamp"))o.push([a,d,n,f]);
         }return o})()`);
       assert.deepEqual(bad, []);
+      // Auch wenn das Ziel am rechten Rand steht, liegt sie neben dem Blatt der eigenen Einheit und nicht darauf
+      const over = await p.eval(`(async()=>{const o=[],q=(s)=>document.querySelector(s).getBoundingClientRect(),[a,d,,,c,r]=${JSON.stringify(l[0])};let near=0;
+        Game.pickUnit(Rules.byId(Game.S,a));
+        for(let x=0.5;x<1;x+=0.06){
+          View.cam.to(c,r,{ms:1});await new Promise((r)=>setTimeout(r,60));
+          View.cam.shift(innerWidth*(x-0.5),0,1);await new Promise((r)=>setTimeout(r,60));
+          Game.hover(-1,-1);Game.hover(c,r);UI.frame(0);UI.frame(0);
+          const F=q(".h-fore"),B=q(".h-dos");
+          if(!F.width||!B.width)continue;
+          if(F.top<B.bottom&&B.left-F.right<20)near++;
+          if(F.right>B.left&&F.left<B.right&&F.top<B.bottom&&F.bottom>B.top)o.push([x,Math.round(F.right),Math.round(B.left)]);
+        }return [o,near]})()`);
+      assert.deepEqual([over[0], over[1] > 0], [[], true], JSON.stringify(over));
       await p.eval(`Game.pickUnit(Rules.byId(Game.S,${a}))`);
       await p.click(...(await px(p, c, r)));
       assert.deepEqual(await p.eval("Game.l.map((q)=>[q.t,q.u,q.e])"), [["a", a, d]]);
@@ -531,6 +550,7 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       await until(p, `!document.querySelector(".h-sure").hidden`);
       await p.clickOn('[data-a="endnow"]');
       await until(p, `Game.phase=="play"&&T.text('[data-a="rate"]')`);
+      assert.equal(await p.eval(`document.querySelectorAll(".h-act kbd").length`), 0, "Tasten stehen nur auf den Knöpfen einer Wiederholung");
       await p.clickOn('[data-a="pause"]');
       assert.equal(await p.eval("Game.pause"), true);
       await p.clickOn('[data-a="rate"]');
@@ -577,35 +597,45 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       assert.equal(await p.eval("UI.modal"), false);
     });
 
-    await step("Übergabe verdeckt die ganze Karte und nennt keine Befehle des Vorgängers", async () => {
-      await open(p, "map=0&mode=hot&fog=1&noask=1");
-      const hidden = `(()=>{const e=document.querySelector(".h-pass");if(e.hidden)return"zu";
-        if(!/^rgb\\(/.test(getComputedStyle(e).backgroundColor))return"durchsichtig";
-        for(let x=4;x<innerWidth;x+=97)for(let y=4;y<innerHeight;y+=71)if(!e.contains(document.elementFromPoint(x,y)))return x+","+y;
-        for(const k of document.querySelectorAll("#hud > :not(.h-pass):not(.sr)"))if(k.getBoundingClientRect().width&&getComputedStyle(k).visibility!="hidden")return k.className;return""})()`;
-      await until(p, `T.text(".h-pass h1")=="Meridian League"`);
+    await step("Am geteilten Bildschirm verdecken die Hälften den ganzen Tisch, und keine verrät, was die andere befiehlt", async () => {
+      await p.goto(srv.url + "tidewar/index.html?mute&view=2d&quick=k1&mode=hot&opt=" + encodeURIComponent('{"seed":5,"fog":1}'));
+      const D = split(player(p)),
+        // Auch dicht an der Naht: Dort liegt zwischen den Hälften nur sie über dem Tisch
+        hidden = `(()=>{const e=document.getElementById("split"),m=innerWidth/2;if(!e)return"fehlt";
+          for(const h of e.querySelectorAll(".s-half")){const s=getComputedStyle(h);if(!/^rgb\\(/.test(s.backgroundColor)||s.opacity!=1)return"durchsichtig"}
+          for(const x of [...Array(Math.ceil(innerWidth/97)).keys()].map((i)=>4+i*97).concat([-3,-2,-1,0,1,2,3].map((i)=>m+i)))
+            for(let y=4;y<innerHeight;y+=71){const t=document.elementFromPoint(x,y);if(!t||t===e||!e.contains(t))return x+","+y}return""})()`,
+        // Bis auf den Haken „ist fertig“, für den die Fußzeile zusammenrücken darf
+        hud = (q) => D.seat(q, `(()=>{const e=document.getElementById("hud").cloneNode(true);e.querySelector(".h-mate")?.remove();e.querySelector(".h-tight")?.classList.remove("h-tight");return e.innerHTML})()`),
+        named = `[...new Set(document.getElementById("hud").innerHTML.match(/Q\\d+Q/g)||[])]`;
+      // Schon beim Platznehmen, und jede Tafel nennt ihre Seite
+      await until(p, `/Meridian League/.test(T.text(".s-p1 h2"))&&/Cinder Pact/.test(T.text(".s-p2 h2"))`, 15000);
       assert.equal(await p.eval(hidden), "");
-      await p.clickOn('[data-a="go"]');
-      await until(p, `Game.phase=="plan"&&Game.p==1`);
-      await p.eval(`Game.S.U.forEach((u)=>(u.nm="Q"+u.id+"Q")),Game.advise(),UI.toggle("orders")`);
-      await until(p, `/Q\\d+Q/.test(T.text(".h-panel"))`);
-      await p.eval("UI.end(1)");
-      await until(p, `T.text(".h-pass h1")=="Cinder Pact"`);
+      await D.sit();
+      await until(p, `!T.text(".s-card")`); // Die Tafeln sind ausgeblendet
       assert.equal(await p.eval(hidden), "");
-      const names = "[...new Set(document.getElementById('hud').innerHTML.match(/Q\\d+Q/g)||[])]";
-      assert.deepEqual(await p.eval(names), []);
-      // Zweite Seite plant und schließt ab; danach sieht jede die Runde aus eigener Sicht
-      await p.clickOn('[data-a="go"]');
-      await until(p, `Game.phase=="plan"&&Game.p==2`);
-      await p.eval("Game.advise(),UI.end(1)");
-      await until(p, `T.text(".h-pass h1")=="Meridian League"&&/Round 2/.test(T.text(".h-pass"))`);
+      for (const f of [(s) => p.eval(s), (s) => D.seat(1, s), (s) => D.seat(2, s)]) await f(`for(const S of [Game.S,Game.V])S.U.forEach((u)=>(u.nm="Q"+u.id+"Q"));0`);
+      // Seite 1 plant und liest ihre Befehle nach; rechts und auf dem Tisch darunter ändert sich davon nichts
+      await D.until(2, `!T.text(".h-ban")&&!!T.text(".h-look")`); // Der Titel ist weg, und das Feld unter dem Cursor steht da
+      const was = await hud(2);
+      await D.seat(1, `Game.advise(),UI.toggle("orders"),0`);
+      await D.until(1, `/Q\\d+Q/.test(T.text(".h-panel"))`);
+      assert.equal(await hud(2), was);
+      assert.deepEqual(await p.eval(named), []);
+      await D.ready(1);
+      await D.until(2, `/is ready/.test(T.text(".h-mate"))`);
+      assert.equal(await hud(2), was, "mehr als „fertig“ erfährt die andere Seite nicht");
       assert.equal(await p.eval(hidden), "");
-      assert.deepEqual(await p.eval(names), []);
-      await p.clickOn('[data-a="go"]');
-      await until(p, `T.text('[data-a="skipall"]')`);
-      await p.clickOn('[data-a="skipall"]');
-      await until(p, `Game.phase=="plan"&&Game.p==1&&Game.S.rd==2`);
-      await until(p, `/You attack/.test(T.text(".h-own"))`);
+      // Danach sieht jede die Runde aus eigener Sicht, in ihrer Hälfte: Der Tisch bleibt verdeckt
+      await D.seat(2, "Game.advise(),0");
+      await D.ready(2);
+      for (const q of [1, 2]) await D.until(q, `Game.phase=="play"&&Game.viewer==${q}`);
+      assert.equal(await p.eval(hidden), "");
+      assert.deepEqual(await p.eval(named), []);
+      for (const q of [1, 2]) await D.do(q, "+right"); // vorspulen
+      await D.plan(2);
+      assert.equal(await p.eval(hidden), "");
+      for (const [q, t] of [[1, /You attack/], [2, /You move/]]) await D.until(q, `${t}.test(T.text(".h-own"))`);
     });
 
     await step("Mit Nebel steht nie eine verborgene Einheit im DOM", async () => {
@@ -899,6 +929,47 @@ test("Bedienoberfläche", { concurrency: true, timeout: 120000 }, async (t) => {
       await until(p, `Game.phase=="plan"&&Game.S.rd==2`, 8000);
       await until(p, `/attack/.test(T.text(".h-own"))`);
       assert.deepEqual(await p.eval("T.spill()"), []);
+    });
+
+    await step("Richtiges Spiel: Ändern sich mitten in der Partie Fenster oder Schriftgröße, rückt der Pegel mit", async () => {
+      // Er steht zwischen Rollen und Kasse, und wo das ist, sagen sonst nur die beiden, wenn sich dort etwas ändert
+      const at = async (what, f) => {
+        await f();
+        for (let i = 0; i < 3; i++) await drawn(p); // Fenster, neu vermessen, neu gezeichnet
+        for (const s of [".h-tide", ".h-duel", ".h-side > *", ".h-purse"]) assert.ok(await p.eval(`!!document.querySelector(${JSON.stringify(s)})?.offsetWidth`), `${what}: ${s} fehlt`);
+        // Nur er zählt: Eine Meldung, die eben noch steht, liegt im schmalen Fenster kurz über dem Kommandeur
+        assert.deepEqual(await p.eval(`[...T.clash().filter((x)=>x.includes("h-tide")),...T.spill()]`), [], what);
+        return p.eval(`(()=>{const b=document.querySelector(".h-tide").getBoundingClientRect();return[b.left,b.width].map(Math.round)})()`);
+      };
+      const a = await at("1600×900", () => p.resize(1600, 900, 1, false)),
+        b = await at("schmaler", () => p.resize(1100, 700, 1, false));
+      assert.notDeepEqual(b, a);
+      assert.deepEqual(await at("zurück", () => p.resize(1600, 900, 1, false)), a, "wieder an derselben Stelle");
+      const c = await at("große Schrift", () => p.eval(`Save.set("scale",1.3);0`));
+      assert.ok(c[1] > 0 && c[0] > (await p.eval(`document.querySelector(".h-duel").getBoundingClientRect().right`)), "rechts neben den Rollen: " + c);
+      assert.deepEqual(await at("normale Schrift", () => p.eval(`Save.set("scale",1);0`)), a);
+      await p.resize(1280, 800, 1, false);
+    });
+
+    await step("Richtiges Spiel: Ein Klick auf die Warnung führt zur Einheit, und steckt sie noch im Schiff, zu dessen Tafel", async () => {
+      // Ein Strand, den die Flut in der nächsten Runde überspült: Dort steht ein Panzer, und dorthin sollen Leute aus dem Schiff davor
+      const [ship, man, tank] = await p.eval(`(()=>{
+        const S=Sim.create(Maps.parse({n:"Probe",flats:false,own:{1:["1,6"],2:["12,6"]},rows:["d".repeat(14),"d".repeat(14),"b".repeat(14),...Array(3).fill(".".repeat(14)),".H..........H.",".".repeat(14)],
+          units:[{k:"C",p:1,c:5,r:1,load:["T"]},{k:"K",p:1,c:9,r:2},{k:"T",p:2,c:12,r:7}]}),{seed:5,fog:0,wx:0,drops:0,tide:1,tides:{intro:[[0,1]],loop:[[1,3],[0,3]]}});
+        Game.start({mode:"ai",me:1,lvl:1,S,name:"Probe"});
+        return ["C","T","K"].map((k)=>Game.S.U.find((u)=>u.k==k&&u.p==1).id)})()`);
+      await until(p, `(Cinema.opening&&Cinema.skip(),Game.phase=="plan"&&!Cinema.active)`, 15000);
+      await until(p, `/^Tank under water next round$/.test(T.text(".h-alert"))`);
+      await p.eval(`Game.unload(Rules.byId(Game.S,${ship}),${man});Game.click(6,2);Game.cancel();0`);
+      await until(p, `/^2 units under water next round$/.test(T.text(".h-alert"))`);
+      const l = [];
+      for (let i = 0; i < 2; i++) {
+        await p.clickOn(".h-alert");
+        l.push(await p.eval("Game.sel&&Game.sel.u.id"));
+        if (l[i] == ship) await p.clickOn(`.h-dos [data-a="stay:${man}"]`);
+      }
+      assert.deepEqual([[...l].sort(), await p.eval("Game.l")], [[ship, tank].sort(), []]);
+      await until(p, `/^Tank under water next round$/.test(T.text(".h-alert"))`);
     });
     assert.deepEqual(flaws(p), [], "Fehler in der Konsole");
   });

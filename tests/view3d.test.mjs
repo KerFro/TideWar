@@ -32,8 +32,7 @@ function scene(name, query, f) {
       };
       // Zeigt einen Stand als Partie, die auf Befehle wartet; die Tests führen darin einzelne Ereignisse vor
       window.show_ = (S) => {
-        Game.start({ mode: "hot", S, me: 1 });
-        if (Game.phase == "pass") Game.go();
+        Game.start({ mode: "net", S, me: 1, link: { swap: () => new Promise(() => {}) } });
         return Game.S;
       };
       // Bilder mit je dt Sekunden, bis stop() gilt oder max Sekunden Spielzeit vorbei sind; liefert, ob stop() galt

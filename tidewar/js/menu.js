@@ -31,6 +31,10 @@ const Menu = (() => {
     get game() {
       return typeof Game == "undefined" ? null : Game;
     },
+    /** Tasten der beiden Spieler vor einem Bildschirm */
+    get split() {
+      return typeof Split == "undefined" ? null : Split;
+    },
     get list() {
       return typeof Campaign == "undefined" ? [] : Campaign.list;
     },
@@ -277,24 +281,26 @@ const Menu = (() => {
   }
   /** Rollt das Blatt mit dem Fokus (oder das Blatt darum) noch nach oben (dy -1) oder unten (1)? Dann gehört ihm der Pfeil. */
   function rolls(e, dy) {
-    if (!e.classList.contains("scroll")) return false;
-    for (; e && root.contains(e); e = e.parentElement) {
-      const room = e.scrollHeight - e.clientHeight;
-      if (room > 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return dy < 0 ? e.scrollTop > 0 : e.scrollTop < room - 1;
-    }
-    return false;
+    return e.classList.contains("scroll") && toGo(reel(e), dy) > 1;
   }
+  /** Das Blatt, das mit e rollt */
+  function reel(e) {
+    for (; e && root.contains(e); e = e.parentElement) if (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e;
+    return null;
+  }
+  /** So viele Punkte lässt es sich in dieser Richtung noch rollen. */
+  const toGo = (e, dy) => (!e ? 0 : dy < 0 ? e.scrollTop : e.scrollHeight - e.clientHeight - e.scrollTop);
   const reach = () =>
     [...(over ? over.el : cur.el).querySelectorAll("button, input, textarea, a[href], [tabindex='0']")].filter(
-      (e) => !e.disabled && e.offsetParent && !e.closest("[inert]"),
+      (e) => !e.disabled && e.offsetParent && !e.closest("[inert]") && !e.closest("[aria-hidden=true]"),
     );
-  /** Fokus mit den Pfeilen: das nächste Bedienelement in dieser Richtung. */
-  function steer(dx, dy) {
-    const l = reach(),
-      a = document.activeElement;
-    if (!l.includes(a)) return aim();
+  const gap = (a0, a1, b0, b1) => Math.max(0, b0 - a1, a0 - b1);
+  /** Von a aus das nächste Element aus l in Richtung dx, dy. */
+  function nearest(l, a, dx, dy) {
     const A = a.getBoundingClientRect(),
-      gap = (a0, a1, b0, b1) => Math.max(0, b0 - a1, a0 - b1);
+      // Kopf und Fuß stehen fest, während das Blatt rollt: Sie kommen erst nach allem, was noch darauf steht
+      on = dy ? reel(a) : null,
+      more = toGo(on, dy);
     let b = null,
       bs = Infinity;
     for (const e of l) {
@@ -303,26 +309,58 @@ const Menu = (() => {
         ahead = dx ? dx * (E.left + E.right - A.left - A.right) : dy * (E.top + E.bottom - A.top - A.bottom),
         main = dx ? gap(A.left, A.right, E.left, E.right) : gap(A.top, A.bottom, E.top, E.bottom),
         side = dx ? gap(A.top, A.bottom, E.top, E.bottom) : gap(A.left, A.right, E.left, E.right),
-        off = dx ? Math.abs(E.top + E.bottom - A.top - A.bottom) : Math.abs(E.left + E.right - A.left - A.right);
-      if (ahead < 4 || (!main && side)) continue;
-      const s = main + side * 2.5 + off * 0.12 + (main ? 0 : 40);
+        off = dx ? Math.abs(E.top + E.bottom - A.top - A.bottom) : Math.abs(E.left + E.right - A.left - A.right),
+        // Zeilen einer Liste stoßen aneinander; was sich überlappt, liegt eher daneben als dahinter
+        past = (dx ? (dx > 0 ? E.left - A.right : A.left - E.right) : dy > 0 ? E.top - A.bottom : A.top - E.bottom) > -2;
+      if (ahead < 4 || (!past && side)) continue;
+      const s = main + side * 2.5 + off * 0.12 + (past ? 0 : 40) + (on && !on.contains(e) ? more : 0);
       if (s < bs) {
         bs = s;
         b = e;
       }
     }
+    return b;
+  }
+  /** Einstellungen stehen Zeile für Zeile: Hoch und runter führen in die nächste, auch wenn deren Knöpfe weiter außen liegen. */
+  function row(l, a, dy) {
+    const o = a.closest(".m-opt"),
+      r = o && [...o.closest(".m-opts > div").querySelectorAll(".m-opt")],
+      n = o && r[r.indexOf(o) + dy];
+    return n && l.find((e) => n.contains(e));
+  }
+  /** Regeln stehen in Spalten, und links und rechts ändern dort den Wert: Hoch und runter führen deshalb am Ende einer Spalte in
+      die nächste. */
+  function column(l, a, dy) {
+    const x = (e) => e.getBoundingClientRect().left + e.offsetWidth / 2,
+      y = (e) => e.getBoundingClientRect().top,
+      r = l.filter((e) => e.dataset.step && a.closest(".m-terms").contains(e)).sort((a, b) => (Math.abs(x(a) - x(b)) > 40 ? x(a) - x(b) : y(a) - y(b)));
+    return r[r.indexOf(a) + dy];
+  }
+  /** Fokus mit den Pfeilen: das nächste Bedienelement in dieser Richtung. */
+  function steer(dx, dy) {
+    const l = reach(),
+      a = document.activeElement;
+    if (!l.includes(a)) return aim();
+    // Quer über das Blatt soll niemand an einer Regel hängen bleiben, die der nächste Druck verstellt
+    let b = dy ? row(l, a, dy) || (a.dataset.step && column(l, a, dy)) : nearest(l.filter((e) => !e.dataset.step), a, dx, 0);
+    b = b || nearest(l, a, dx, dy);
     if (!b) return;
+    // In eine Auswahlgruppe hinein geht es zur getroffenen Wahl
+    if (b.getAttribute("role") == "radio" && b.parentNode !== a.parentNode) b = l.find((e) => e.parentNode === b.parentNode && e.getAttribute("aria-checked") == "true") || b;
     b.focus({ preventScroll: true });
     b.scrollIntoView({ block: "nearest", inline: "nearest" });
     say("hover");
-    // Auswahlgruppen schalten schon beim Wandern um
-    if (b.getAttribute("role") == "radio" && b.parentNode === a.parentNode) b.click();
+    // Auswahlgruppen schalten schon beim Wandern um. Erst OK wählt, wo die Wahl das Blatt schlösse, und in den Gruppen, durch
+    // die man quer über das Einrichtungsblatt nur hindurchkommt
+    if (b.getAttribute("role") == "radio" && b.parentNode === a.parentNode && !/^(take|lvl|lvl-map|me)$/.test(b.dataset.do)) b.click();
   }
+  const WASD = { KeyW: "ArrowUp", KeyA: "ArrowLeft", KeyS: "ArrowDown", KeyD: "ArrowRight" };
   function key(e) {
     if (!cur || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target,
-      k = e.key,
       text = /^(TEXTAREA|INPUT)$/.test(t.tagName) && t.type != "range",
+      // W A S D zählen wie die Pfeile: Am geteilten Bildschirm hat Spieler 1 sonst nichts, was im Menü ginge
+      k = (!text && WASD[e.code]) || e.key,
       take = () => (e.preventDefault(), e.stopPropagation());
     if (k == "Escape") {
       // Aus einem Textfeld führt der erste Druck nur heraus
@@ -333,6 +371,12 @@ const Menu = (() => {
     if (!over && cur.page.keys && cur.page.keys(k, e)) return take();
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
     if (!d) return;
+    if (t.type == "range" && d[0] && k != e.key) {
+      take();
+      t[d[0] > 0 ? "stepUp" : "stepDown"]();
+      for (const n of ["input", "change"]) t.dispatchEvent(new Event(n, { bubbles: true }));
+      return;
+    }
     if (t.tagName == "TEXTAREA" || ((text || t.type == "range") && d[0]) || (d[1] && rolls(t, d[1]))) return;
     take();
     steer(...d);
@@ -754,7 +798,7 @@ const Menu = (() => {
         (g ? item("resume", "Continue", "", `${whereAt(g)}.${g.net ? ` <em>${turnOf(g).due}.</em>` : ""}`) : "") +
         item("campaign", "Campaign", campNote(), wait("camp")) +
         item("skirmish", "Skirmish", `${cap(word(maps))} charts, and one more whenever you like.`, wait("ai")) +
-        item("hotseat", "Two players", "One screen. Whoever isn’t planning looks away.", wait("hot")) +
+        item("hotseat", "Two players", "One keyboard, half the screen each, both at once.", wait("hot")) +
         item("online", "Online", mail.length ? `${cap(word(mail.length))} ${mail.length == 1 ? "game" : "games"} by letter in progress.` : "Two screens, sealed orders.", mine.length ? mine[0].due : "") +
         `</ul><div class="m-more"><button data-do="go" data-k="manual">Field manual</button><button data-do="go" data-k="settings">Settings</button>` +
         `<button data-do="go" data-k="credits">Credits</button></div></nav>` +
@@ -1304,7 +1348,12 @@ const Menu = (() => {
     { k: "goal", n: "Points to win", o: num0([30, 60, 80, 100, 150]), if: (r) => r.mode == "domination", d: () => "Points from radar stations that end the game." },
     { k: "fund", n: "Starting money", o: num0([0, 150, 300, 400, 500, 600, 700, 900, 1500, 3000]), d: () => "What each side can spend in its first building round." },
     { k: "limit", n: "Round limit", o: num0([0, 16, 24, 32, 40, 48, 64]), d: (v, r) => (v ? overtime(r) : "It ends when somebody loses.") },
-    { k: "fog", n: "Fog of war", o: YES, d: (v) => (v ? "You only see what your own people see. Ambushes hurt." : "Everybody sees everything, except submarines.") },
+    {
+      k: "fog",
+      n: "Fog of war",
+      o: YES,
+      d: (v) => (v ? `You only see what your own people see. ${G.mode == "hot" ? "On one screen, that is a matter of honour." : "Ambushes hurt."}` : "Everybody sees everything, except submarines."),
+    },
     { k: "tide", n: "Tides", o: YES, d: (v) => (v ? "The sea keeps its timetable. So should you." : "The sea stays at mid tide. Simpler, and a little sad.") },
     { k: "wx", n: "Weather", o: YES, d: (v) => (v ? "Rain, storms and fog, with a forecast." : "Clear skies all day.") },
     { k: "dawn", n: "Starts at", o: [[0, "Morning"], [5, "Afternoon"], [8, "Dusk"], [10, "Night"]], d: (v) => (v == 10 ? "Units see one hex less in the dark." : `A day lasts ${DAY} rounds. ${NIGHT[1] - NIGHT[0]} of them are dark.`) },
@@ -1401,7 +1450,7 @@ const Menu = (() => {
     const T = board.M.T,
       n = (k) => T.filter((t) => t.t == k).length,
       u = board.S.U.filter((x) => x.p == 1).length,
-      l = [["c", "city", "cities"], ["F", "factory", "factories"], ["P", "harbor"], ["A", "airfield"], ["L", "radar station"], ["O", "oil rig"], ["R", "ruin"]]
+      l = [["c", "city", "cities"], ["F", "factory", "factories"], ["P", "harbour"], ["A", "airfield"], ["L", "radar station"], ["O", "oil rig"], ["R", "ruin"]]
         .filter(([k]) => n(k))
         .map(([k, a, b]) => pl(n(k), a, b));
     return `${BIOME[board.biome].n}, ${board.M.w} × ${board.M.h}. ${l.length > 1 ? l.slice(0, -1).join(", ") + " and " + l[l.length - 1] : l.join("")}. ${u ? `Each side starts with ${pl(u, "unit")}.` : "You start with nothing but money."}`;
@@ -1458,10 +1507,20 @@ const Menu = (() => {
     return (
       `<article class="m-co${big ? " big" : ""}"><button class="m-swap" data-do="cast" data-v="${i}" data-k="cast-${i}" data-s="open" aria-label="${t}: ${esc(c.n)}. Choose another commander">${photo(k, mine ? "calm" : "grim")}</button>` +
       `<div><p class="m-side-of">${emblem(p)}${t}, ${FACTION[p].n}</p><h3>${esc(c.n)}</h3><p>${esc(c.pd)}</p></div>` +
+      (G.mode == "hot" ? hand(p) : "") +
       (big ? `<ul class="m-powers">${c.pw.map((w) => `<li><b>${esc(w.n)}</b><i class="num">${w.c}</i><span>${esc(w.d)}</span></li>`).join("")}</ul>` : "") +
       `</article>`
     );
   }
+  const kbd = (l) => l.map((k) => lib.split.kbd(k)).join("");
+  /** Zu zweit: welche Hälfte des Schirms und der Tastatur Spieler p bekommt. */
+  function hand(p) {
+    const k = lib.split && lib.split.caps(p);
+    return k ? `<p class="m-hand-of"><span>${p == 1 ? "Left" : "Right"} half</span><span>${kbd([k.up, k.left, k.down, k.right])}</span><span>${kbd([k.go])}</span></p>` : "";
+  }
+  /** Ohne Tastatur geht es zu zweit nur mit zwei Geräten. Ob eine da ist, verrät kein Browser; ein Touchschirm ohne Maus lässt es ahnen. */
+  const bare = () =>
+    `<p class="m-bare">${ic("warn")}<span>The two of you share one keyboard. Without one, take a device each and play <button class="m-link" data-do="online" data-k="online">Online</button>.</span></p>`;
   function sides() {
     const hot = G.mode == "hot",
       me = hot ? 0 : G.me - 1;
@@ -1475,9 +1534,10 @@ const Menu = (() => {
   }
   const GO = { ai: "Start", hot: "Start", net: "Write the invitation" };
   function draft(name, up) {
-    const on = kept(G.mode); // wartet schon eine, ist „Continue“ der Hauptknopf
+    const on = kept(G.mode), // wartet schon eine, ist „Continue“ der Hauptknopf
+      lone = G.mode == "hot" && touch();
     return (
-      `<div class="m-desk m-setup"><header class="m-bar">${upTo(up)}<h1>${name}</h1>${on}</header>` +
+      `<div class="m-desk m-setup${lone ? " m-lone" : ""}"><header class="m-bar">${upTo(up)}<h1>${name}</h1>${on}</header>${lone ? bare() : ""}` +
       `<div class="m-index scroll" role="radiogroup" aria-label="Charts">${index()}</div>` +
       `<article class="m-table sheet scroll"><div class="m-view">${plan("big")}<div class="m-water">${levelBar()}</div></div><div class="m-about">${about()}</div>` +
       `<div class="m-terms m-rules">${terms()}</div><div class="m-hint">${hint()}</div></article>` +
@@ -1608,6 +1668,7 @@ const Menu = (() => {
         fill(".m-lvl", levels(G.lvl));
       },
       cast: (b) => cast(+b.dataset.v),
+      online: () => open("online"),
       start() {
         keep();
         if (G.mode == "net") return offer();
@@ -2026,13 +2087,18 @@ const Menu = (() => {
       top = Rules.stars({ x: 999 });
     const FINE = [
       [
+        "Several on one target",
+        "Strikes go off in the order you gave them. The moment a target is destroyed, everybody still waiting to shoot at it holds fire: no shot, no return fire, nothing lost. So put the guns nobody can answer first, and keep a unit in reserve in case an enemy order saves the target.",
+        "attack order overkill reserve combat fight queue sequence",
+      ],
+      [
         "Victory",
         `Conquest: take the enemy headquarters, or leave them with no units and no way to build any. Domination: the same, and every radar station you hold scores ${word(SIGNAL)} points each time both sides have moved; first to the target wins. If there is a round limit, whoever has more points or the stronger army when it runs out wins. A mission comes with objectives of its own.`,
         "win lose defeat goal",
       ],
       [
         "Healing and repairs",
-        "Units recover at the end of every round. Whoever held still and held fire gets 2 HP back in your headquarters or on your airfield, 1 in your city, factory or radar station. Help reaches the busy as well: 2 HP for land units next to an engineer, for ships in your harbor or next to an oil rig, for aircraft on your airfield, on an oil rig or next to a carrier. Only the best of these counts. The oil rig must not be theirs, and a land unit in the water recovers nothing.",
+        "Units recover at the end of every round. Whoever held still and held fire gets 2 HP back in your headquarters or on your airfield, 1 in your city, factory or radar station. Help reaches the busy as well: 2 HP for land units next to an engineer, for ships in your harbour or next to an oil rig, for aircraft on your airfield, on an oil rig or next to a carrier. Only the best of these counts. The oil rig must not be theirs, and a land unit in the water recovers nothing.",
         "heal repair mend health hp",
       ],
       [
@@ -2083,7 +2149,7 @@ const Menu = (() => {
     ["bridge", () => "Parks in shallow water and lets others drive across."],
     ["det", (d) => `Hears submarines ${pl(d.det, "hex", "hexes")} away.`],
     ["spot", () => `Artillery hits ${HIT.spot * 100}% harder within 2 hexes of it.`],
-    ["pio", () => "Takes harbors and oil rigs from the water."],
+    ["pio", () => "Takes harbours and oil rigs from the water."],
   ];
   const MOVES = { swim: "Swims through shallow water.", hover: "Crosses flats and shallows, never floods.", sub: "Invisible without sonar. Deep water only, shallows at high tide." };
   function unitCard(k) {
@@ -2115,7 +2181,7 @@ const Menu = (() => {
     const g = [
       ["From the factory", (k) => YARD.F(UN[k]) && !UN[k].off],
       ["From the airfield", (k) => YARD.A(UN[k]) && !UN[k].off],
-      ["From the harbor", (k) => YARD.P(UN[k]) && !UN[k].off],
+      ["From the harbour", (k) => YARD.P(UN[k]) && !UN[k].off],
       ["Not for sale", (k) => UN[k].off],
     ];
     return (
@@ -2198,14 +2264,36 @@ const Menu = (() => {
     ["The staff", "T, or the button that says “Fill in”, finds orders for the units that have none, or lets them stay where they are. Yours stand, and nothing gets bought.", "missing auto automatic"],
     ["Empty rounds", "Against the computer, a round with nothing to order runs on by itself after a moment. Any key or touch stops that. “Skip empty rounds” in the settings turns it off.", "wait commit"],
   ];
+  /** Zwei an einer Tastatur: wer welche Tasten hat. */
+  function hands() {
+    const [a, b] = lib.split ? [1, 2].map(lib.split.caps) : [],
+      line = (t, f) => `<tr data-find><th scope="row">${t}</th><td>${f(a)}</td><td>${f(b)}</td></tr>`,
+      row = (t, ...l) => line(t, (k) => kbd(l.map((c) => k[c]))),
+      both = (t, s, c) => line(`${t}<small>${s}</small>`, (k) => `${kbd([k.go])}<i>+</i>${kbd([k[c]])}`);
+    if (!a) return "";
+    return (
+      `<section class="m-fine" data-group id="m-two"><h2>Two players, one keyboard</h2>` +
+      `<p>Each of you has half the screen, and both plan at the same time: one moves, the other attacks. When both are ready, the round is played. Then you swap roles.</p>` +
+      `<div class="m-wide-table scroll" tabindex="-1"><table class="m-hands"><thead><tr><th scope="col"><span class="sr">What it does</span></th><th scope="col">Player 1, left</th><th scope="col">Player 2, right</th></tr></thead><tbody>` +
+      row("Move the cursor", "up", "left", "down", "right") +
+      row("Select, give the order", "go") +
+      both("Move or attack", "with this unit, or the next one without orders", "up") +
+      both("Build, repair, unload, withdraw", "or, with none of that at hand, all commands", "left") +
+      both("Ready", "or, with something selected, one step back", "right") +
+      both("Whole map", "and back in, wherever the cursor is", "down") +
+      `</tbody></table></div><p data-find>Hold ${kbd([a.go])} or ${kbd([b.go])}, and a wheel round the cursor shows what each direction does right now. It stays until you choose. Tap the key again to close it.</p>` +
+      `<p data-find>Two direction keys at once take the cursor along the diagonal. Player 2 can use the number pad instead: ${kbd(["0"])} and ${kbd(["5"])} do what ${kbd([b.go])} does. ${kbd(["Esc"])} pauses for both.</p></section>`
+    );
+  }
   const keysPage = () => {
     const l = typeof Input == "undefined" ? [] : Input.KEYS;
     return (
-      `<p class="m-lead">Everything works with the mouse, a finger or the keyboard. A gamepad does too.</p>` +
+      `<p class="m-lead">Everything works with the mouse, a finger or the keyboard. A gamepad does too. Two players at one screen share the keyboard.</p>` +
       `<section class="m-fine" data-group><h2>On the chart</h2>${entries(CHART)}</section>` +
       `<section class="m-fine" data-group><h2>Keys</h2><dl class="m-keys">${l
         .map(([k, d]) => `<div data-find><dt>${esc(k).replace(/(Ctrl [A-Z]|Shift [A-Z]|Arrow keys|Enter|Space|Tab|Esc|\b[A-Z]\b|\b\d\b|[+−,.](?= and|$))/g, "<kbd>$1</kbd>")}</dt><dd>${esc(d)}</dd></div>`)
-        .join("")}</dl></section>`
+        .join("")}</dl></section>` +
+      hands()
     );
   };
   const BOOK = [
@@ -2221,8 +2309,10 @@ const Menu = (() => {
   PAGES.manual = {
     label: "Field manual",
     up: "title",
+    /** arg: ein Kapitel oder „two“, die Tasten für zwei. */
     html(arg) {
       if (BOOK.some((b) => b[0] == arg)) leaf = arg;
+      if (arg == "two") leaf = "keys";
       return (
         `<div class="m-desk m-manual"><header class="m-bar">${upTo("Back")}<h1>Field manual</h1>` +
         `<input type="search" id="m-find" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" data-k="find"></header>` +
@@ -2230,8 +2320,9 @@ const Menu = (() => {
         `<article class="m-pagee sheet scroll" tabindex="0" aria-label="Chapter">${BOOK.map(([k, n]) => `<section role="tabpanel" id="b-${k}" aria-labelledby="t-${k}" class="m-chapter"></section>`).join("")}<p class="m-none" hidden></p></article></div></div>`
       );
     },
-    ready() {
+    ready(arg) {
       turnTo(leaf);
+      if (arg == "two") $("#m-two")?.scrollIntoView();
       const f = $("#m-find");
       f.addEventListener("input", () => find(f.value));
       const t = $(`#t-${leaf}`);
@@ -2332,6 +2423,7 @@ const Menu = (() => {
         ["speed", "Speed of a round", "How fast the orders are played out.", [[1, "1×"], [1.5, "1.5×"], [2, "2×"], [3, "3×"]]],
         ["confirm", "Ask before committing", "When units are still without orders.", "?"],
         ["flow", "Skip empty rounds", "Rounds with nothing to order run on by themselves. Any key or touch stops that.", "?"],
+        ["rounds", "Two players watch a round", "Together, or each in their own half. In fog it is always halves.", [["whole", "Whole screen"], ["halves", "Halves"]]],
         ["hints", "Hints", "Finch explains things as they come up.", "?"],
         ["edge", "Scroll at the edge", "Push the map with the mouse at the screen’s edge.", "?"],
         ["count", "Anonymous play counter", "Counts starts and battles, nothing about you.", "?"],
@@ -2460,8 +2552,9 @@ const Menu = (() => {
     clear: 1,
     html() {
       const g = lib.game,
-        // Während eine Runde läuft, gilt der gezeigte Stand: Die Seite verrät nicht, wie die Runde ausgeht
-        S = g && (g.phase == "play" ? g.V : g.S),
+        // Während eine Runde läuft, gilt der gezeigte Stand: Die Seite verrät nicht, wie die Runde ausgeht. Zu zweit ist sie schon
+        // ausgerechnet, wenn die Hälften auseinanderfahren oder jeder sie in seiner sieht
+        S = g && (/^(play|split)$/.test(g.phase) ? g.V : g.S),
         rerun = g && g.mode == "replay",
         can = lib.app && lib.app.can ? lib.app.can() : {},
         i = (g && g.info) || {},
@@ -2471,7 +2564,7 @@ const Menu = (() => {
         `<div class="m-veil"></div><article class="m-note-sheet sheet"><h1>${esc(i.name || "Paused")}</h1>` +
         (S ? `<p class="dim">Round ${num(S.rd)}. ${TIDEN[Rules.lvl(S)]}${nextTide(S)}.${m ? ` ${esc(m.place)}.` : ""}</p>${purpose(S)}` : "") +
         (Save.ok || rerun ? "" : `<p class="m-err">${ic("warn")}<span>This browser won’t keep your progress. Leave, and this battle is gone.</span></p>`) +
-        `<nav aria-label="Paused">${bt("resume", rerun ? "Keep watching" : "Back to the battle", "", " data-first")}${bt("manual", "Field manual")}${bt("settings", "Settings")}` +
+        `<nav aria-label="Paused">${bt("resume", rerun ? "Keep watching" : "Back to the battle", "", " data-first")}${g && g.mode == "hot" ? bt("two", "Who has which keys") : ""}${bt("manual", "Field manual")}${bt("settings", "Settings")}` +
         // Eine Wiederholung führt nur zurück zur Auswertung; dort steht alles Weitere
         (rerun
           ? bt("report", "Back to the report")
@@ -2491,6 +2584,7 @@ const Menu = (() => {
       },
       resume: () => close(),
       report: () => (close(), lib.game.finish()),
+      two: () => open("manual", "two"),
       manual: () => open("manual"),
       settings: () => open("settings"),
       async restart() {
@@ -2603,18 +2697,17 @@ const Menu = (() => {
       const st = Math.ceil(n / Math.min(8, Math.max(2, Math.floor((W - L - R) / 32))));
       for (let i = 0; i < n - 1; i += st) if (n - 1 - i >= st * 0.6) grid += `<text class="ax" x="${x(i).toFixed(1)}" y="${T - 8}" text-anchor="middle">${i || "Start"}</text>`;
       grid += `<text class="ax" x="${x(n - 1).toFixed(1)}" y="${T - 8}" text-anchor="middle">${n - 1}</text>`;
-      const last = H[n - 1];
-      let y1 = y(last[0]),
-        y2 = y(last[1]);
-      // Endbeschriftungen dürfen sich nicht überdecken
+      // Endbeschriftungen bleiben im Bild und überdecken sich nicht, auch wenn beide ganz oben oder ganz unten enden
+      const last = H[n - 1],
+        keep = (v, d = 0) => Math.min(T - 34 - d, Math.max(16 + d, v));
+      let y1 = keep(y(last[0])),
+        y2 = keep(y(last[1]));
       if (Math.abs(y1 - y2) < 30) {
-        const m = (y1 + y2) / 2,
-          s = y1 <= y2 ? -1 : 1;
+        const m = keep((y1 + y2) / 2, 15),
+          s = last[0] >= last[1] ? -1 : 1;
         y1 = m + s * 15;
         y2 = m - s * 15;
       }
-      y1 = Math.min(T - 34, Math.max(16, y1));
-      y2 = Math.min(T - 34, Math.max(16, y2));
       const name = (p, yy) => `<text class="who" x="${W - R + 14}" y="${yy - 1}">${FACTION[p + 1].s}</text><text class="ax" x="${W - R + 14}" y="${yy + 13}">${num(last[p])}</text>`;
       v.setAttribute("viewBox", `0 0 ${W} ${T}`);
       v.innerHTML =

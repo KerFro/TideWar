@@ -2255,8 +2255,7 @@ const AI = (() => {
       }
       e.th *= W.lam;
     }
-    const O = shots(X, my, en, X.td[0]),
-      l = [];
+    const O = shots(X, my, en, X.td[0]);
     O.forEach((o, x) => my[x].raw && (O[x] = []));
     // Wer nicht aufpasst, schießt auf das Erstbeste
     if (W.lapse)
@@ -2278,10 +2277,16 @@ const AI = (() => {
         ch = 1;
       });
     }
-    my.forEach((u, x) => {
-      if (f.to[x] >= 0) l.push({ t: "a", u: u.id, e: en[O[x][f.to[x]][0]].id });
-    });
-    return l;
+    // Geschossen wird der Reihe nach, und wessen Ziel schon gefallen ist, der bekommt nichts mehr ab. Deshalb kommt zuletzt an
+    // die Reihe, wen das Gegenfeuer am meisten kostet
+    return my
+      .map((u, x) => {
+        const [y, , q] = f.to[x] < 0 ? [-1] : O[x][f.to[x]];
+        return y >= 0 && [q ? price(u.hp, u.v, u.kb, q) : 0, { t: "a", u: u.id, e: en[y].id }];
+      })
+      .filter(Boolean)
+      .sort((a, b) => a[0] - b[0])
+      .map((x) => x[1]);
   }
 
   // ---------- Vorausdenken ----------

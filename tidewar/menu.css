@@ -1076,6 +1076,9 @@ a.m-link {
   color: var(--dim);
   font-weight: 400;
 }
+.m-line:focus-visible {
+  padding-left: calc(8px * var(--u));
+}
 /* Passen vier nicht nebeneinander, dann zwei zu zwei statt drei und eins (nur wo ein Behälter die Breite vorgibt) */
 @container (max-width: 21em) {
   .m-seg.pair {
@@ -1425,6 +1428,24 @@ a.m-link {
 .m-setup > .m-bar {
   grid-area: bar;
 }
+/* Zu zweit ohne Tastatur: ein Hinweis, gleich als Erstes */
+.m-lone {
+  grid-template-areas: "bar bar bar" "bare bare bare" "index table cast" "index table go";
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.m-bare {
+  grid-area: bare;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.6em;
+  line-height: 1.4;
+}
+.m-bare .ic {
+  color: var(--brass);
+}
+.touch .m-bare .m-link {
+  margin-block: -13px; /* 44 Punkte für den Finger, ohne die Zeile auseinanderzuziehen */
+}
 /* Verzeichnis: die gewählte Karte ist der Reiter des Blattes daneben */
 .m-index {
   grid-area: index;
@@ -1695,6 +1716,30 @@ a.m-link {
   width: 100%;
   height: 100%;
 }
+/* Zu zweit: Hälfte und Tasten des Spielers */
+.m-hand-of {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6px * var(--u)) calc(12px * var(--u));
+  padding: calc(7px * var(--u)) 0;
+  border: solid var(--hair);
+  border-width: 1px 0;
+}
+.m-hand-of > span:first-child {
+  flex: 1;
+  white-space: nowrap;
+}
+.m-hand-of kbd {
+  display: inline-block;
+  min-width: 1.9em;
+  color: var(--paper);
+  text-align: center;
+}
+.m-hand-of kbd + kbd {
+  margin-left: 2px;
+}
 .m-powers {
   grid-column: 1 / -1;
   display: grid;
@@ -1822,6 +1867,13 @@ a.m-link {
     padding-bottom: 0;
     /* Der feste Fuß darf nichts verdecken, was den Fokus hat */
     scroll-padding-bottom: calc(var(--sb) + 84px * var(--u));
+  }
+  .m-lone {
+    grid-template-areas: "bar" "bare" "index" "table" "cast" "go";
+    grid-template-rows: repeat(6, max-content);
+  }
+  .m-bare {
+    margin-bottom: calc(14px * var(--u));
   }
   .m-setup > .m-bar {
     flex-wrap: wrap;
@@ -2460,7 +2512,53 @@ a.m-link {
 .m-keys > div {
   break-inside: avoid;
 }
-.m-keys kbd {
+/* Tasten beider Spieler nebeneinander */
+.m-hands {
+  width: auto;
+}
+.m-hands :is(th, td) {
+  padding-right: calc(36px * var(--u));
+  white-space: nowrap;
+}
+.m-hands tbody th {
+  font-weight: 400;
+}
+.m-hands kbd {
+  display: inline-block;
+  min-width: 1.9em;
+  text-align: center;
+}
+.m-hands kbd + kbd {
+  margin-left: 3px;
+}
+.m-hands td > i {
+  margin: 0 4px;
+  font-style: normal;
+}
+.m-hands th small {
+  display: block;
+  color: var(--dim);
+  font-size: calc(13px * var(--u));
+}
+.m-fine .m-wide-table {
+  margin-top: calc(12px * var(--u));
+}
+@media (max-width: 600px) {
+  .m-hands {
+    width: 100%;
+  }
+  .m-hands :is(th, td) {
+    padding-right: calc(8px * var(--u));
+  }
+  .m-hands tbody th {
+    white-space: normal;
+  }
+  .m-hands kbd {
+    min-width: 1.6em;
+    padding: 0.2em 0.3em;
+  }
+}
+:is(.m-keys, #m-two) kbd {
   font-size: calc(13px * var(--u));
   font-weight: 600;
   color: var(--ink);
@@ -3493,6 +3591,13 @@ a.m-link {
     grid-template: "bar index go" 44px "table table cast" minmax(0, 1fr) / auto minmax(0, 1fr) calc(272px * var(--u));
     overflow: hidden;
     padding-bottom: 0;
+  }
+  .m-lone {
+    grid-template-areas: "bar index go" "table table bare" "table table cast";
+    grid-template-rows: 44px auto minmax(0, 1fr);
+  }
+  .m-bare {
+    margin: calc(10px * var(--u)) 0 0 calc(14px * var(--u));
   }
   .m-setup > .m-bar {
     gap: calc(8px * var(--u));

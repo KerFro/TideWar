@@ -679,6 +679,7 @@ button.h-power:active {
 }
 .h-cost {
   display: grid;
+  flex: none;
   justify-items: center;
   gap: calc(2 * var(--x));
   min-width: calc(13 * var(--x));
@@ -795,6 +796,14 @@ button.h-power:active {
 .h-act .bt {
   position: relative;
   min-height: calc(54 * var(--x));
+}
+#hud[data-lay="wide"] .h-act .h-keyed {
+  padding-bottom: calc(17 * var(--x));
+}
+.h-keyed > kbd {
+  position: absolute;
+  bottom: calc(5 * var(--x));
+  font-size: calc(11 * var(--x));
 }
 .h-commit {
   flex: 1;
@@ -1117,8 +1126,15 @@ button.h-power:active {
   color: #ff9a85;
   text-align: right;
 }
+.h-res {
+  color: var(--dim);
+  font-style: italic;
+}
 .h-row.h-set {
   background: rgba(216, 165, 74, 0.2);
+}
+.h-row.h-set.h-idle {
+  background: rgba(216, 165, 74, 0.08);
 }
 .h-row.h-set .ic {
   color: var(--brass);
@@ -1203,7 +1219,9 @@ button.h-power:active {
 }
 .h-peek {
   flex: none;
+  margin-top: -1px;
   padding: calc(6 * var(--x)) calc(12 * var(--x)) calc(6 * var(--x));
+  border-top: 1px solid var(--hair); /* Die Liste darüber rollt oft, dann fehlt ihr der eigene Schlussstrich */
 }
 .h-peek .h-guns > div {
   grid-template-rows: auto calc(16 * var(--x)) auto;
@@ -1560,6 +1578,10 @@ div.h-full {
   right: 0;
   top: 23%;
 }
+/* In niedrigen Fenstern bleibt es unter den Meldungen */
+:where(#hud[data-lay="wide"]) .h-ban {
+  top: max(23%, calc(var(--st) + 172 * var(--x)));
+}
 .h-bin {
   display: flex;
   align-items: center;
@@ -1850,37 +1872,6 @@ div.h-full {
   padding: calc(10 * var(--x)) calc(24 * var(--x)) calc(12 * var(--x)) calc(20 * var(--x));
 }
 
-/* ---- Übergabe: deckt alles ---- */
-.h-pass {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: calc(20 * var(--x));
-  background: var(--ink);
-  background-image: repeating-linear-gradient(90deg, rgba(239, 229, 207, 0.035) 0 1px, transparent 0 calc(80 * var(--x))),
-    repeating-linear-gradient(0deg, rgba(239, 229, 207, 0.035) 0 1px, transparent 0 calc(80 * var(--x)));
-  z-index: 5;
-}
-.h-pbox {
-  display: grid;
-  justify-items: center;
-  gap: calc(12 * var(--x));
-  text-align: center;
-}
-.h-pbox .h-emb {
-  width: calc(112 * var(--x));
-  height: calc(112 * var(--x));
-}
-.h-pbox p {
-  font-size: calc(16 * var(--x));
-}
-.h-pbox .bt {
-  min-height: calc(54 * var(--x));
-  margin-top: calc(14 * var(--x));
-  padding: 0 calc(26 * var(--x));
-}
-
 /* ---- Zustände der ganzen Oberfläche ---- */
 #hud.h-off {
   z-index: 60;
@@ -1899,7 +1890,6 @@ div.h-full {
 #hud[data-modal="say"] .h-desk,
 #hud[data-modal="say"] .h-dos,
 #hud[data-modal="say"] .h-panel,
-#hud[data-modal="pass"] > :not(.h-pass):not(.h-ban):not(.sr),
 #hud.h-staged > :not(.h-say):not(.h-ask):not(.sr) {
   visibility: hidden;
 }
@@ -1989,6 +1979,14 @@ div.h-full {
 }
 #hud[data-lay="wide"][data-w="s"]:not([data-open=""]) .h-look {
   display: none;
+}
+/* Lange Meldungen träfen den Kommandeur, am Tablet hochkant auch die Minikarte */
+#hud[data-lay="wide"]:is([data-w="s"], [data-w="m"]) .h-toast {
+  bottom: calc(var(--sb) + var(--m) + var(--foot) + 56 * var(--x));
+}
+#hud[data-lay="wide"][data-w="s"] .h-toast {
+  left: calc(var(--sl) + var(--m));
+  translate: 50%; /* hebt das Mittigsetzen auf, das auch in seiner Bewegung steckt */
 }
 
 /* ======================= Handy hochkant ======================= */
@@ -2328,9 +2326,6 @@ div.h-full {
 #hud[data-lay="tall"] .h-opt {
   padding: calc(8 * var(--x)) calc(14 * var(--x));
 }
-#hud[data-lay="tall"] .h-pbox h1 {
-  font-size: calc(22 * var(--x));
-}
 
 /* Unter 330 Punkten (kleines Handy, große Schrift): Pegel und Leiste rücken zusammen */
 #hud[data-w="xxs"] .h-duel .h-emb {
@@ -2522,13 +2517,6 @@ div.h-full {
 #hud[data-lay="flat"] .h-opt {
   min-height: calc(48 * var(--x));
 }
-#hud[data-lay="flat"] .h-pbox .h-emb {
-  width: calc(64 * var(--x));
-  height: calc(64 * var(--x));
-}
-#hud[data-lay="flat"] .h-pbox {
-  gap: calc(6 * var(--x));
-}
 
 /* ======================= Finger: jede Bedienfläche mindestens 44 Punkte ======================= */
 @media (pointer: coarse) {
@@ -2560,4 +2548,385 @@ div.h-full {
   #hud[data-lay="wide"] .h-tname {
     display: block;
   }
+}
+
+/* ======================= Tisch des geteilten Bildschirms ======================= */
+.h-duo :is(.h-cash, .h-rival),
+.h-duo > .h-co {
+  display: none;
+}
+.h-duo .h-purse {
+  padding-left: calc(6 * var(--x));
+}
+.h-duo .h-desk {
+  width: auto;
+  justify-items: end;
+}
+.h-duo .h-map {
+  width: calc(232 * var(--x));
+}
+
+/* ======================= Platz am geteilten Bildschirm ======================= */
+/* Immer die Anordnung „wide“, auch wo sie sonst nicht hineinpasste; deshalb stechen diese Regeln alle anderen aus. Unten läuft
+   eine Leiste über die ganze Breite: was die Tasten bewirken, und ob man fertig ist */
+#hud.h-seat {
+  --strip: calc(46 * var(--x));
+}
+.h-seat .h-desk {
+  display: contents;
+}
+.h-seat .h-act {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--strip);
+  align-items: center;
+  gap: calc(14 * var(--x));
+  padding-left: var(--m);
+  background: var(--ink);
+  border-top: 1px solid var(--line);
+}
+.h-legend {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--x));
+  min-width: 0;
+}
+.h-key {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(7 * var(--x));
+  white-space: nowrap;
+}
+/* Die Aufschriften wechseln mit dem Feld unter dem Cursor, ihre Plätze nicht: links ←, in der Mitte ↑ über ↓, rechts außen → */
+.h-seat .h-at-go {
+  min-width: calc(138 * var(--x));
+}
+.h-seat .h-at-left {
+  min-width: calc(124 * var(--x));
+}
+.h-col {
+  display: grid;
+  gap: calc(3 * var(--x));
+  min-width: calc(108 * var(--x));
+}
+.h-seat .h-col kbd {
+  padding-block: calc(2 * var(--x));
+}
+.h-key.h-off > span {
+  color: var(--dim);
+}
+.h-tight {
+  gap: calc(6 * var(--x));
+}
+.h-tight .h-key {
+  gap: calc(4 * var(--x));
+  min-width: 0;
+}
+.h-tight + .h-mate {
+  gap: 0;
+}
+.h-tight + .h-mate .ic {
+  margin-left: calc(-3 * var(--x));
+}
+.h-legend.slate {
+  justify-content: flex-end;
+  padding: calc(12 * var(--x)) calc(14 * var(--x));
+}
+.h-legend kbd,
+.h-seat kbd {
+  flex: none;
+  min-width: calc(21 * var(--x));
+  padding: calc(4 * var(--x)) calc(5 * var(--x));
+  border-color: rgba(239, 229, 207, 0.42);
+  border-bottom-width: calc(2 * var(--x));
+  background: rgba(239, 229, 207, 0.1);
+  color: var(--paper);
+  font-size: calc(12 * var(--x));
+  text-align: center;
+}
+.h-ready {
+  display: flex;
+  align-items: center;
+  gap: calc(9 * var(--x));
+  align-self: stretch;
+  min-width: calc(172 * var(--x));
+  padding: 0 calc(12 * var(--x));
+  background: var(--brass);
+  color: var(--ink);
+  line-height: 1.15;
+}
+.h-ready b,
+.h-ready small {
+  display: block;
+  white-space: nowrap;
+}
+.h-ready b {
+  font-size: calc(16 * var(--x));
+}
+.h-ready small {
+  font-size: calc(12 * var(--x));
+}
+.h-seat .h-ready kbd {
+  background: rgba(10, 23, 34, 0.1);
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+.h-ready.h-done {
+  background: color-mix(in srgb, var(--me) 34%, var(--ink));
+  color: var(--paper);
+}
+/* Messing trägt nur, was die Runde abschließt: Geht es bloß einen Schritt zurück, bleibt der Kasten dunkel */
+.h-ready.h-step {
+  background: rgba(239, 229, 207, 0.1);
+  color: var(--paper);
+}
+.h-seat .h-ready.h-step kbd {
+  background: rgba(239, 229, 207, 0.1);
+  border-color: rgba(239, 229, 207, 0.42);
+  color: var(--paper);
+}
+.h-ready .ic {
+  width: calc(22 * var(--x));
+  height: calc(22 * var(--x));
+}
+.h-mate {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--x));
+  white-space: nowrap;
+}
+.h-mate .h-emb,
+.h-mate .ic {
+  width: calc(20 * var(--x));
+  height: calc(20 * var(--x));
+}
+.h-mate .ic {
+  color: var(--brass);
+}
+.h-seat[data-thin="1"] .h-mate > span:last-child {
+  display: none;
+}
+.h-seat .h-co {
+  bottom: calc(var(--strip) + var(--m));
+}
+.h-seat .h-pows .h-power {
+  font-size: calc(13 * var(--x));
+}
+.h-seat .h-map {
+  position: absolute;
+  right: var(--m);
+  bottom: calc(var(--strip) + var(--m));
+  width: min(232 * var(--x), 100% - 456 * var(--x));
+}
+.h-seat .h-sure {
+  right: 0;
+  bottom: var(--strip);
+  width: auto;
+  padding: calc(9 * var(--x)) calc(12 * var(--x));
+}
+/* Das Rad: rund um den Cursor in jeder Richtung, was sie mit der Aktionstaste bewirkt (seat.js, hang) */
+.h-wheel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.h-wheel > i {
+  position: absolute;
+  width: calc(78 * var(--x));
+  height: calc(78 * var(--x));
+  margin: calc(-39 * var(--x));
+  border: calc(2 * var(--x)) solid var(--brass);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--ink), inset 0 0 0 1px var(--ink), 0 0 calc(90 * var(--x)) calc(80 * var(--x)) rgba(6, 14, 22, 0.55);
+}
+.h-way {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--x));
+  width: calc(198 * var(--x));
+  min-height: calc(50 * var(--x));
+  padding: calc(5 * var(--x)) calc(10 * var(--x));
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--ink);
+  line-height: 1.2;
+  white-space: nowrap;
+  animation: h-way 0.15s var(--ease) both;
+}
+@keyframes h-way {
+  from {
+    opacity: 0;
+    transform: translate(var(--in, 0), var(--on, 0));
+  }
+}
+.h-way b,
+.h-way small {
+  display: block;
+}
+.h-way b {
+  font-size: calc(16 * var(--x));
+}
+.h-way small {
+  color: var(--dim);
+  font-size: calc(12 * var(--x));
+}
+.h-way .ic {
+  flex: none;
+  width: calc(20 * var(--x));
+  height: calc(20 * var(--x));
+  color: var(--brass);
+}
+.h-way.h-off :is(b, .ic) {
+  color: var(--dim);
+}
+.h-to-up {
+  --on: calc(22 * var(--x));
+  left: calc(-99 * var(--x));
+  bottom: calc(46 * var(--x));
+  border-top: calc(3 * var(--x)) solid var(--brass);
+}
+.h-to-down {
+  --on: calc(-22 * var(--x));
+  left: calc(-99 * var(--x));
+  top: calc(46 * var(--x));
+  border-bottom: calc(3 * var(--x)) solid var(--brass);
+}
+.h-to-left {
+  --in: calc(22 * var(--x));
+  right: calc(46 * var(--x));
+  translate: 0 -50%;
+  border-left: calc(3 * var(--x)) solid var(--brass);
+}
+.h-to-right {
+  --in: calc(-22 * var(--x));
+  left: calc(46 * var(--x));
+  translate: 0 -50%;
+  border-right: calc(3 * var(--x)) solid var(--brass);
+}
+#hud[data-lay].h-seat.h-seat .h-dos {
+  top: calc(126 * var(--x) + var(--push));
+  max-height: calc(100% - 326 * var(--x) - var(--push));
+}
+#hud[data-lay].h-seat.h-seat[data-low="1"] .h-dos {
+  max-height: calc(100% - 186 * var(--x) - var(--push));
+}
+/* Die ganze Karte soll auch ganz zu sehen sein */
+.h-seat :is(.h-side, .h-alerts, .h-dos, .h-co, .h-map) {
+  transition: opacity 0.2s, visibility 0.2s;
+}
+.h-seat.h-bare :is(.h-side, .h-alerts, .h-dos, .h-co, .h-map) {
+  opacity: 0;
+  visibility: hidden;
+}
+#hud[data-lay].h-seat.h-bare .h-look {
+  max-width: none;
+}
+/* Eine Tafel tritt an die Stelle des Kommandeurs; seine Befehle stehen auch darin */
+#hud[data-lay].h-seat.h-seat .h-panel:not([data-k="tide"]) {
+  bottom: calc(var(--strip) + var(--m));
+  width: calc(340 * var(--x));
+  max-height: calc(100% - var(--strip) - 146 * var(--x));
+}
+.h-seat:not([data-open=""], [data-open="tide"]) .h-co {
+  visibility: hidden;
+}
+/* Der aufgeklappte Pegel ist breiter als der Platz zwischen seinen Nachbarn */
+.h-seat[data-open="tide"] :is(.h-duel, .h-purse, .h-side) {
+  visibility: hidden;
+}
+#hud[data-lay].h-seat.h-seat .h-look {
+  left: var(--m);
+  bottom: calc(var(--strip) + var(--m) + var(--foot) + 20 * var(--x));
+  transform: none;
+}
+/* Eine lange Karte reicht bis hier herunter: Daneben bricht die Zeile um, statt darunter zu geraten. Jedes Stück bringt seinen
+   Trennstrich mit; der erste einer Zeile liegt außerhalb */
+.h-seat .h-dos:not([hidden]) ~ .h-look {
+  flex-wrap: wrap;
+  gap: 0;
+  max-width: calc(100% - 300 * var(--x) - 3 * var(--m));
+  padding: calc(4 * var(--x)) 0;
+  overflow: hidden;
+}
+.h-seat .h-dos[data-k="site"]:not([hidden]) ~ .h-look {
+  max-width: calc(100% - 362 * var(--x) - 3 * var(--m));
+}
+.h-seat .h-dos:not([hidden]) ~ .h-look > * {
+  margin-left: -1px;
+  border-left: 1px solid var(--hair);
+  padding: calc(2 * var(--x)) calc(12 * var(--x));
+}
+.h-seat .h-dos:not([hidden]) ~ .h-look > .num {
+  border: 0;
+  padding-left: 0;
+}
+/* Neben einer Tafel ist unten kein Platz dafür */
+.h-seat:not([data-open=""], [data-open="tide"]) .h-look {
+  display: none;
+}
+/* Eine Meldung steht über dieser Zeile: --up so hoch, --by so viel bleibt neben ihr frei */
+#hud[data-lay].h-seat.h-seat .h-toast {
+  --up: calc(var(--foot) + 60 * var(--x));
+  --by: 0px;
+  left: var(--m);
+  bottom: calc(var(--strip) + var(--m) + var(--up));
+  max-width: calc(100% - var(--by) - 3 * var(--m));
+  translate: 50%; /* hebt das Mittigsetzen auf, das auch in ihrer Bewegung steckt */
+}
+/* Ohne Kommandeur ist der Platz darunter frei, rechts liegt dort die Minikarte */
+#hud[data-lay].h-seat.h-seat .h-co[hidden] ~ .h-look {
+  bottom: calc(var(--strip) + var(--m));
+}
+#hud[data-lay].h-seat.h-seat .h-co[hidden] ~ .h-toast {
+  --up: calc(40 * var(--x));
+  --by: calc(232 * var(--x));
+}
+/* Neben einer Karte hat die Zeile zwei Reihen */
+#hud[data-lay].h-seat.h-seat .h-dos:not([hidden]) ~ .h-toast {
+  --by: calc(300 * var(--x));
+  margin-bottom: calc(24 * var(--x));
+}
+#hud[data-lay].h-seat.h-seat .h-dos[data-k="site"]:not([hidden]) ~ .h-toast {
+  --by: calc(362 * var(--x));
+}
+/* Neben einer offenen Tafel, nicht auf ihren unteren Zeilen */
+#hud[data-lay].h-seat.h-seat:not([data-open=""], [data-open="tide"]) .h-toast.h-toast {
+  --up: calc(var(--foot) + 60 * var(--x));
+  --by: calc(352 * var(--x));
+  left: calc(352 * var(--x) + var(--m));
+}
+/* Unter den Zielen, die in den ersten Runden aufgeklappt sind */
+.h-seat .h-ban {
+  top: 40%;
+}
+.h-cmd {
+  align-items: center;
+  width: 100%;
+  min-height: calc(31 * var(--x));
+  padding: calc(3 * var(--x)) calc(6 * var(--x));
+  border-top: 1px solid var(--hair);
+}
+.h-cmd > span:nth-child(2) {
+  flex: 1;
+}
+.h-cmd:disabled {
+  opacity: 0.45;
+}
+.h-seat .h-x {
+  display: none;
+}
+.h-seat .h-panel > header {
+  min-height: calc(40 * var(--x));
+}
+/* Der Cursor in einer Tafel */
+.h-seat .h-cursor {
+  background-color: rgba(216, 165, 74, 0.24);
+  box-shadow: inset 0 0 0 calc(2 * var(--x)) var(--brass);
 }

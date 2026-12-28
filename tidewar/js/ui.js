@@ -7,9 +7,13 @@
 // Gegnerisches kommt nur über Game.unitAt, Game.sel, Rules.foes und die Angaben o der Ereignisse herein;
 // so kann hier nichts verraten werden, was die Seite nicht sieht.
 // Vorgaben und Ziele einer Partie (S.opt, S.mis) können aus einer Einladung stammen: Text durch esc(), Zahlen durch num().
+//
+// Am geteilten Bildschirm hat jeder Platz (seat) seine eigene Oberfläche. Dort gibt es keine Maus: Statt Werkzeugen und Knopf
+// zum Abschließen steht unten, was die Tasten gerade bewirken, und alles Seltene im Befehlsmenü. Beides zeichnet seat.js.
 const UI = (() => {
   const { min, max, round, floor, ceil, abs } = Math,
     root = document.documentElement,
+    seat = Duo.seat,
     EASE = "cubic-bezier(.2,.8,.25,1)",
     E = {}; // Teile des Grundgerüsts nach data-n
   let hud = null,
@@ -20,7 +24,7 @@ const UI = (() => {
     H = 800,
     gw = 0, // Breite und Lage des Gezeitenpegels
     gx = 0,
-    open = "", // offene Tafel: log orders tide goals co foe more map
+    open = "", // offene Tafel: log orders tide goals co foe more map cmd
     goals = null, // Ziele aus- oder eingeklappt; null: in der Mission aus, im Gefecht nur die ersten Runden
     sure = 0; // Rückfrage vor dem Abschließen: Zahl der Einheiten ohne Befehl
 
@@ -130,7 +134,7 @@ const UI = (() => {
     <div class="h-ui h-hint sheet" data-n="hint" role="note" hidden></div>
     <div class="h-say" data-n="say" role="dialog" aria-label="Message" hidden></div>
     <div class="h-ask" data-n="ask" role="dialog" aria-modal="true" aria-label="Decision" hidden></div>
-    <div class="h-pass" data-n="pass" role="dialog" aria-modal="true" aria-label="Pass the device" hidden></div>
+    <div class="h-wheel" data-n="wheel" aria-hidden="true" hidden></div>
     <div class="h-ui h-tip" data-n="tip" role="tooltip" hidden></div>
     <div class="sr" data-n="live" aria-live="polite"></div>`;
 
@@ -296,6 +300,7 @@ const UI = (() => {
   let lastRd = 0;
   function tide() {
     const S = planned(),
+      rd = S.over ? S.last || S.rd : S.rd, // Der Kern zählt nach der letzten Runde noch einmal weiter
       full = lay == "wide",
       n = full ? max(6, min(12, floor((gw - 50) / 40))) : max(4, min(7, floor(gw / 26))),
       [a, b] = tideText(S),
@@ -303,7 +308,7 @@ const UI = (() => {
       s =
         `<span class="h-curve" data-n0="${n}">${chart(S, gw, full ? 72 : lay == "tall" ? 46 : 40, n, "t", full)}</span>` +
         (full
-          ? `<span class="h-read"><span data-tip="${a}|${esc(sea(S))}"><b>${a}</b> <span class="dim">${b}</span></span><span class="h-rd">Round <b class="num">${S.rd}</b>${
+          ? `<span class="h-read"><span data-tip="${a}|${esc(sea(S))}"><b>${a}</b> <span class="dim">${b}</span></span><span class="h-rd">Round <b class="num">${rd}</b>${
               S.opt.limit ? ` of ${num(S.opt.limit)}` : ""
             }</span><span data-tip="${c}|${esc(WX[S.wx.k].d)}"><b>${c}</b>${d ? `<span class="dim">, then ${WX[S.wx.next].n.toLowerCase()}</span>` : ""}${ic("wx-" + S.wx.k)}</span></span>`
           : "");
@@ -312,7 +317,7 @@ const UI = (() => {
     const r = E.tide.querySelector(".h-read");
     hud.dataset.gauge = "";
     if (r && r.scrollWidth > r.clientWidth) hud.dataset.gauge = "s";
-    E.tide.setAttribute("aria-label", `Round ${S.rd}. ${a}, ${b}. ${c}${d ? ", " + d : ""}. Open the tide table.`);
+    E.tide.setAttribute("aria-label", `Round ${rd}. ${a}, ${b}. ${c}${d ? ", " + d : ""}. Open the tide table.`);
     if (lastRd && S.rd == lastRd + 1) {
       const g = E.tide.querySelector(".h-flow"),
         k = +g.dataset.k;
@@ -340,7 +345,7 @@ const UI = (() => {
     const S = V(),
       p = me(),
       n = Game.funds(p),
-      cut = Game.planning() ? S.fund[p] - n : 0,
+      cut = Game.laid() ? S.fund[p] - n : 0,
       inc = Rules.income(S, p),
       small = lay != "wide" || W < 860,
       sub = cut ? `${num(cut)} ${small ? "spent" : "planned"}` : inc ? `+${num(inc)}${small ? "" : " " + soon(S.mp == p ? 2 : 1)}` : "",
@@ -349,8 +354,7 @@ const UI = (() => {
       E.purse,
       `<div class="h-cash" tabindex="0" data-tip="Treasury|Income arrives in every round in which you move.">${ic("coin")}<span><b class="num">${num(n)}</b>` +
         `<span class="dim num">${sub}</span></span></div>` +
-        bt("sound", "bt icon h-sound", ic(quiet ? "mute" : "sound"), `aria-label="Sound" aria-pressed="${!quiet}"`) +
-        bt("menu", "bt icon", ic("menu"), `aria-label="Menu"`),
+        (seat ? "" : bt("sound", "bt icon h-sound", ic(quiet ? "mute" : "sound"), `aria-label="Sound" aria-pressed="${!quiet}"`) + bt("menu", "bt icon", ic("menu"), `aria-label="Menu"`)),
     );
     if (fresh) fit();
   }
@@ -412,7 +416,7 @@ const UI = (() => {
         bt(
           lay == "wide" ? "goals" : "panel:goals",
           "h-goalhead",
-          `${ic("flag")}<span>${full ? "Objectives" : o ? esc(o.t) + (o.of ? ` <b class="num">${num(o.n)}/${num(o.of)}</b>` : "") : "Objectives"}</span>${ic(full ? "minus" : "plus")}`,
+          `${ic("flag")}<span>${full ? "Objectives" : o ? esc(o.t) + (o.of ? ` <b class="num">${num(o.n)}/${num(o.of)}</b>` : "") : "Objectives"}</span>${seat ? "" : ic(full ? "minus" : "plus")}`,
           `aria-expanded="${full}"`,
         ) +
         (full ? `<ul>${goalList(S)}</ul>${clock(S)}` : "") +
@@ -501,6 +505,7 @@ const UI = (() => {
 
   // ---------- Warnungen am Pegel ----------
   let groups = [],
+    found = null, // die Warnung, zu der es zuletzt ging
     turn = {}; // Gruppe -> zuletzt angesprungene Einheit
   function alerts() {
     const G = new Map();
@@ -539,7 +544,7 @@ const UI = (() => {
     ROLE = {
       cap: "Captures",
       fix: "Repairs neighbours",
-      pio: "Takes harbors and oil rigs",
+      pio: "Takes harbours and oil rigs",
       spot: "Spots for artillery",
       bridge: "Carries units over water",
       ind: "Indirect fire",
@@ -626,7 +631,7 @@ const UI = (() => {
     if (q.t == "a") {
       const d = Rules.byId(S, q.e),
         f = Game.fore(u, d);
-      return `Attacks ${tag(d)}${f ? ` for <b class="num">${f.n}</b>` : ""}`;
+      return f && f.idle ? `In reserve against ${tag(d)}` : `Attacks ${tag(d)}${f ? ` for <b class="num">${f.n}</b>` : ""}`;
     }
     if (q.t == "u") return `Goes ashore: ${tag(Rules.byId(S, q.id))}`;
     if (q.t == "b") return `Builds ${tag({ k: q.k, p: Game.p })} for <b class="num">${num(Rules.price(S, Game.p, q.k))}</b>`;
@@ -702,10 +707,11 @@ const UI = (() => {
             set = q && q.e === d.id;
           return bt(
             `hit:${a.id}`,
-            `h-row h-hit${set ? " h-set" : q ? " h-busy" : ""}`,
+            `h-row h-hit${set ? " h-set" : q ? " h-busy" : ""}${f.idle ? " h-idle" : ""}`,
             `${pic(a.k, a.p, 40)}<span>${esc(called(a))}<span class="dim num"> ${a.hp}/${Rules.mhp(a)}</span></span>` +
-              `<b class="num">−${f.n}</b><span class="num h-back2">${f.q ? "−" + f.q : "0"}</span>${set ? ic("check") : ic("attack")}`,
-            `aria-pressed="${!!set}" aria-label="${esc(`${called(a)}: deals ${f.n}, takes ${f.q}`)}"`,
+              (f.idle ? `<span class="h-back2 h-res">reserve</span>` : `<b class="num">−${f.n}</b><span class="num h-back2">${f.q ? "−" + f.q : "0"}</span>`) +
+              (set ? ic("check") : ic("attack")),
+            `aria-pressed="${!!set}" aria-label="${esc(`${called(a)}: ${f.idle ? "in reserve" : `deals ${f.n}, takes ${f.q}`}`)}"`,
           );
         })
         .join("") +
@@ -737,7 +743,7 @@ const UI = (() => {
           return bt(
             "build:" + k,
             `h-item${set ? " h-set" : ""}${no ? " h-no" : ""}${dear ? " h-dear" : ""}`,
-            `${pic(k, p, 44)}<span><b>${UN[k].n}</b><span class="num">${num(c)}</span></span>${set ? ic("check") : no ? ic("lock") : i < 9 ? `<kbd>${i + 1}</kbd>` : ""}`,
+            `${pic(k, p, 44)}<span><b>${UN[k].n}</b><span class="num">${num(c)}</span></span>${set ? ic("check") : no ? ic("lock") : i < 9 && !seat ? `<kbd>${i + 1}</kbd>` : ""}`,
             `data-peek="${k}" aria-pressed="${!!set}" aria-disabled="${no}" aria-label="${UN[k].n}, ${c}${dear ? ", too expensive" : no ? ", not possible now" : ""}"`,
           );
         })
@@ -853,13 +859,15 @@ const UI = (() => {
     dosK = k;
   }
   let veil = null; // { s: Auswahl, n } Es ist noch zu prüfen, ob ihre Karte Ziele verdeckt
+  /** Zeigt eine Hälfte die ganze Karte, bleibt die stehen: Zu sehen ist schon alles, und die Tafeln treten beiseite (.h-bare). */
+  const whole = () => seat && Input.far;
   /** Rückt die Karte so weit, dass kein Zielfeld unter der Tafel der Einheit liegt; die Einheit selbst bleibt im Bild. */
   function uncover() {
     if (View.cam.busy) return;
     const { s, n } = veil,
       S = Game.S;
     veil = null;
-    if (Game.sel !== s || E.dos.hidden || !Game.planning()) return;
+    if (Game.sel !== s || E.dos.hidden || !Game.planning() || whole()) return;
     const b = E.dos.getBoundingClientRect(),
       up = lay == "tall", // Blatt unten: nach oben, sonst nach links
       me = View.project(s.c, s.r),
@@ -937,7 +945,7 @@ const UI = (() => {
     const f = a && d && Game.fore(a, d),
       // Handy hochkant: Über dem Ziel läge die Vorschau unter dem Finger und auf dem Feld. Sie tritt an die Stelle des Blatts
       dock = !!f && aim && lay == "tall";
-    pin = f && !dock ? { c: d.c, r: d.r, h: 0 } : null;
+    pin = f && !dock ? { c: d.c, r: d.r, h: 0, by: a } : null;
     hud.dataset.dock = dock ? 1 : "";
     if (!f) return hide(E.fore, true);
     const S = Game.S,
@@ -951,9 +959,9 @@ const UI = (() => {
       line(d, f.had, md, min(f.n, f.had), d.hp - f.had, f.n, 1) +
         line(a, f.ha, ma, min(f.q, f.ha), 0, f.q) +
         `<div class="h-ffoot"><span>${
-          f.fl ? `<span class="h-pips">${"<i></i>".repeat(f.fl)}${"<i class=h-off></i>".repeat(HIT.flankMax - f.fl)}</span>Flanked +${round(f.fl * HIT.flank * 100)}%` : f.q ? "No flank" : "No return fire"
+          f.idle ? "In reserve" : f.fl ? `<span class="h-pips">${"<i></i>".repeat(f.fl)}${"<i class=h-off></i>".repeat(HIT.flankMax - f.fl)}</span>Flanked +${round(f.fl * HIT.flank * 100)}%` : f.q ? "No flank" : "No return fire"
         }</span>${f.rest <= 0 && f.had > 0 ? `<span class="h-stamp">Destroyed</span>` : ""}</div>` +
-        (f.had <= 0 ? `<p>Your other orders destroy it already.</p>` : "") +
+        (f.had <= 0 ? `<p>${f.idle ? "It is gone before this one’s turn. The unit fires only if that fails." : "Your other orders destroy it already."}</p>` : "") +
         (f.self <= 0 ? `<p class="h-dn">Your unit is lost.</p>` : "") +
         (aim ? `<div class="h-fgo">${dock ? bt("close", "bt", "Back") : ""}${bt("fire", "bt main h-fire", `${ic("attack")}Attack`)}</div>` : ""),
     );
@@ -978,6 +986,10 @@ const UI = (() => {
       return;
     }
     pin.h = E.fore.offsetHeight; // Zeilen und Knopf wechseln mit der Lage
+    // Am rechten Rand reichte sie sonst bis über das Blatt der eigenen Einheit, in einer halben Bildbreite auch über die Warnungen
+    pin.wall = (seat || lay == "wide") && !E.dos.hidden ? [E.dos.offsetLeft, E.dos.offsetTop + E.dos.offsetHeight] : [W * U, 0];
+    const l = seat ? [...E.alerts.children].map((e) => e.getBoundingClientRect()) : [];
+    pin.sign = l.length ? [min(...l.map((b) => b.left)), max(...l.map((b) => b.right)), max(...l.map((b) => b.bottom))] : null;
     place();
   }
   let was = "";
@@ -989,7 +1001,9 @@ const UI = (() => {
     const w = 236 * U,
       h = pin.h,
       low = H * U - h - (lay == "tall" ? 90 : lay == "flat" ? 64 : 12) * U, // tiefste erlaubte Oberkante
-      top = min((lay == "wide" ? 110 : 60) * U, max(0, low)), // reicht der Platz nicht, liegt sie über der Kopfleiste
+      side = (right) => max(8, min(right - w - 8, p[0] - w / 2)),
+      sign = pin.sign && side(pin.wall[0]) < pin.sign[1] + 6 && side(pin.wall[0]) + w > pin.sign[0] - 6 ? pin.sign[2] + 6 * U : 0, // unter die Warnungen
+      top = min(max(sign, (lay == "wide" ? 110 : 60) * U), max(0, low)), // reicht der Platz nicht, liegt sie über der Kopfleiste
       fit = (y) => max(top, min(low, y));
     let x, y, at;
     if (lay == "flat") {
@@ -999,10 +1013,11 @@ const UI = (() => {
       x = l > 6 ? l : min(p[0] + 46 * U, W * U - w - 6);
       y = fit(p[1] - h / 3);
     } else {
-      at = p[1] - h - 14 * U < top ? "under" : "over"; // oben kein Platz: unter das Ziel
+      pin.miss = top + h + 14 * U - p[1];
+      at = pin.miss > 0 ? "under" : "over"; // oben kein Platz: unter das Ziel
       const q = at == "under" ? View.project(pin.c, pin.r, -1.1) || p : p;
-      x = max(8, min(W * U - w - 8, p[0] - w / 2));
       y = fit(at == "under" ? q[1] + 12 * U : p[1] - h - 14 * U);
+      x = side(y < pin.wall[1] ? pin.wall[0] : W * U);
     }
     x = round(x);
     y = round(y);
@@ -1061,6 +1076,8 @@ const UI = (() => {
     sound: ["sound", "Sound", ""],
   };
   function tools() {
+    hide(E.tools, !!seat || Game.mode == "hot");
+    if (E.tools.hidden) return;
     const plan = Game.planning(),
       small = lay != "wide",
       n = plan ? Game.idle().length : 0,
@@ -1090,6 +1107,8 @@ const UI = (() => {
   const tiny = () => lay == "tall" && W < 350,
     RATE = [1, 1.5, 2, 3];
   function act() {
+    if (seat) return Seat.act();
+    if (Game.mode == "hot") return void (put(E.act, Game.phase == "play" ? Split.legend() : ""), (E.act.dataset.k = Game.phase));
     const k = Game.phase,
       small = lay != "wide",
       S = V();
@@ -1113,12 +1132,17 @@ const UI = (() => {
     } else if (k == "wait" && Game.mode != "replay") {
       const f = 3 - Game.me;
       s = `<div class="h-wait slate" role="status">${emb(f)}<span>${Game.mode == "net" ? `Waiting for ${side(f)}` : `${side(f)} is planning`}</span><i class="h-sweep"></i></div>`;
-    } else if (k == "play" || (Game.mode == "replay" && k == "wait"))
+    } else if (k == "play" || (Game.mode == "replay" && k == "wait")) {
+      // Eine Partie sieht sich auch an, wer die Maus seit Stunden nicht angefasst hat: Dort stehen die Tasten auf den Knöpfen
+      const rerun = Game.mode == "replay",
+        on = rerun ? " h-keyed" : "",
+        cap = (t) => (rerun ? `<kbd aria-hidden="true">${t}</kbd>` : "");
       s =
-        bt("pause", "bt icon", ic(Game.pause ? "play" : "pause"), `aria-label="${Game.pause ? "Resume" : "Pause"}" data-tip="${Game.pause ? "Resume" : "Pause"}|P"`) +
-        bt("rate", "bt num", `${Game.rate}×`, `aria-label="Speed ${Game.rate}" data-tip="Playback speed"`) +
-        bt("skip", "bt icon", ic("fast"), `aria-label="Skip this event" data-tip="Next event|X"`) +
-        bt("skipall", "bt h-all", `${ic("skip")}<span>Skip</span>`, `aria-label="Skip the rest of the round" data-tip="To the end of the round|Shift X"`);
+        bt("pause", "bt icon" + on, ic(Game.pause ? "play" : "pause") + cap("P"), `aria-label="${Game.pause ? "Resume" : "Pause"}" data-tip="${Game.pause ? "Resume" : "Pause"}|P"`) +
+        bt("rate", "bt num" + on, `${Game.rate}×${cap("R")}`, `aria-label="Speed ${Game.rate}" data-tip="Playback speed|R"`) +
+        bt("skip", "bt icon" + on, ic("fast") + cap("X"), `aria-label="Skip this event" data-tip="Next event|X"`) +
+        bt("skipall", "bt h-all" + on, `${ic("skip")}<span>Skip</span>${cap("Shift X")}`, `aria-label="Skip the rest of the round" data-tip="To the end of the round|Shift X"`);
+    }
     put(E.act, s);
     E.act.dataset.k = k;
     hide(E.sure, !(k == "plan" && sure));
@@ -1236,8 +1260,6 @@ const UI = (() => {
   // ---------- Logbuch ----------
   let LOG = [], // je Runde { rd, l: [{ i: Symbol, h: Text, c, r }] }
     page = 0; // Runde, in die gerade geschrieben wird
-  const LOGS = {}; // Zwei an einem Gerät mit Nebel führen getrennt Buch, sonst gibt es nur eines (0)
-  const own = () => Game.mode == "hot" && Game.S.fog;
   function note(i, h, c, r) {
     let b = LOG[LOG.length - 1];
     if (!b || b.rd != page) LOG.push((b = { rd: page, l: [] }));
@@ -1245,14 +1267,18 @@ const UI = (() => {
     b.l.push({ i, h, c, r });
     if (open == "log") need("panel");
   }
-  /** Neue Partie, neues Buch. Eine geladene bekommt ihres aus dem Befehlsprotokoll zurück. held: Spieler 1 hat schon geplant. */
-  function books(held) {
-    for (const k in LOGS) delete LOGS[k];
-    for (const v of own() ? [2, 1] : [0]) {
-      LOG = LOGS[v] = [];
-      // Die letzte Runde bekommt im Nebel jeder vor seiner Planung noch vorgeführt, dann steht sie auch erst im Buch
-      if (Game.log.length && Game.mode != "replay") Game.recall(v || (Game.mode == "hot" ? 0 : Game.me), (e, o, S) => chronicle(e, o, S, v), own() && !(held && v == 1) ? 1 : 0);
-    }
+  /** Trägt die letzten n Runden aus dem Befehlsprotokoll nach, wie sie von hier aus zu sehen waren. */
+  function books(n) {
+    if (Game.log.length && Game.mode != "replay")
+      Game.recall(
+        Game.viewer,
+        (e, o, S) => {
+          if (n == 1 && e.e == "die") toll[e.p]++;
+          chronicle(e, o, S);
+        },
+        0,
+        n,
+      );
   }
   const RUIN = {
       gold: (n) => `finds ${n} in the ruins`,
@@ -1271,7 +1297,7 @@ const UI = (() => {
       mine: () => "opens a crate. It was a mine",
     },
     WHY = { flood: "the water", wave: "the wave", strike: "the strike", mine: "a mine" },
-    FIZZ = { range: "target out of reach", stun: "blacked out", aground: "aground", unload: "no room to unload", way: "no way through" },
+    FIZZ = { down: "fire held, the target is already gone", range: "target out of reach", stun: "blacked out", aground: "aground", unload: "no room to unload", way: "no way through" },
     NOYARD = { yard: "the yard was blocked", fund: "the money was gone", lost: "the yard was lost" },
     COME = {
       rise: (u) => `${tag(u)} takes up arms`,
@@ -1281,7 +1307,7 @@ const UI = (() => {
       leviathan: () => "The Leviathan surfaces",
     };
   /** Schreibt ein Ereignis ins Logbuch. o.hA, o.hD, o.hide: Beteiligte, die diese Seite nicht sieht. */
-  function chronicle(e, o, S = Game.V, p = me()) {
+  function chronicle(e, o, S = Game.V, p = Game.viewer) {
     page = S.rd;
     const u = e.id != null ? Rules.byId(S, e.id) : null,
       tn = (c, r, t = Rules.tile(S, c, r)) => Rules.called(S, t, t.t).toLowerCase();
@@ -1318,7 +1344,13 @@ const UI = (() => {
         if (o.hide) return note("crate", "Somebody got to the supply drop.", e.c, e.r);
         return e.st == "open" && u && CRATE[e.k] && note("crate", `${tag(u)} ${CRATE[e.k](e.n)}.`, e.c, e.r);
       case "spawn":
-        if (e.why == "build") return note("build", `${tag(e.u)} leaves the ${tn(e.u.c, e.u.r)}.`, e.u.c, e.u.r);
+        if (e.why == "build") {
+          // Passt sie nicht in die Werft, steht die Einheit daneben: Aus welcher sie kommt, sagt die nächste eigene
+          const { c, r, k, p } = e.u,
+            far = (t) => Hex.d0(t.c, t.r, c, r),
+            dock = S.G.filter((t) => t.o == p && YARD[t.t] && YARD[t.t](UN[k])).sort((a, b) => far(a) - far(b))[0] || { c, r };
+          return note("build", `${tag(e.u)} leaves the ${tn(dock.c, dock.r)}.`, c, r);
+        }
         return COME[e.why] && note("flag", COME[e.why](e.u) + ".", e.u.c, e.u.r);
       case "gone":
         return u && note("flag", `${tag(u)} is out.`, e.c, e.r);
@@ -1330,7 +1362,7 @@ const UI = (() => {
         return u && note("flag", `${tag(u)} changes sides.`, u.c, u.r);
       case "fizzle":
         if (e.k) return note("cross", `${UN[e.k].n} not built: ${NOYARD[e.why]}.`, e.c, e.r);
-        return u && u.p == p && note("cross", `${tag(u)}: ${FIZZ[e.why] || "nothing happens"}.`, u.c, u.r);
+        return u && (!p || u.p == p) && note("cross", `${tag(u)}: ${FIZZ[e.why] || "nothing happens"}.`, u.c, u.r);
       case "power":
         return note("cp", `${esc(CO[e.co].n)}: <b>${esc(CO[e.co].pw[e.i].n)}</b>.`, e.c, e.r);
       case "tide":
@@ -1434,7 +1466,7 @@ const UI = (() => {
             })
             .join("") +
           // Wo oben kein Platz für den Gegner ist, steht er hier
-          (g && (lay != "wide" || W < 1120)
+          (g && !seat && (lay != "wide" || W < 1120)
             ? bt(
                 "panel:foe",
                 "h-versus",
@@ -1443,6 +1475,7 @@ const UI = (() => {
             : ""),
       ];
     },
+    cmd: () => Seat.menu(),
     /** Der gegnerische Kommandeur: was er kann, und wann er es darf. */
     foe() {
       const S = V(),
@@ -1559,7 +1592,9 @@ const UI = (() => {
     clearTimeout(noteT);
     noteT = setTimeout(() => hide(E.note, true), (1800 + 800 * l.length) / max(1, Game.rate || 1));
   }
-  const words = (p, m) => (you() ? (p == me() ? "You " : "They ") + (m ? "move" : "attack") : `${side(p)} ${m ? "moves" : "attacks"}`);
+  const words = (p, m) => (you() ? (p == me() ? "You " : "They ") + (m ? "move" : "attack") : `${side(p)} ${m ? "moves" : "attacks"}`),
+    /** Wer was tut, als Satz: „You move.“ oder, wo beide Seiten zuschauen, „Meridian moves, Cinder attacks.“ */
+    roles = (m) => words(me(), m) + (Game.mode == "hot" ? `, ${words(3 - me(), !m)}.` : ".");
   const CUE = {
     say: (e) => (Game.mode == "replay" || Game.encore ? null : dialog(e)),
     phase: (e) => banner({ p: e.p, i: SIGN[e.k == "move" ? "M" : "A"], t: words(e.p, e.k == "move"), hold: 800, wait: 420 }),
@@ -1572,7 +1607,7 @@ const UI = (() => {
         n0 = Rules.night(S, e.rd - 1),
         wx = S.wx.k != Game.V.wx.k && S.rd == e.rd ? S.wx.k : "",
         m = (S.rd == e.rd ? S.mp : 3 - Game.V.mp) == me(),
-        role = words(me(), m) + ".";
+        role = roles(m);
       if (S.over) return;
       if (l != l0)
         return banner({ k: "tide", i: l > 0 ? "tide-high" : l < 0 ? "tide-low" : "tide-mid", t: TIDEN[l], s: `${l > 0 ? "Beaches go under." : l < 0 ? "The flats fall dry." : l0 > 0 ? "The beaches are back." : "The flats are gone."} ${role}`, hold: 1900, wait: 500 });
@@ -1760,36 +1795,6 @@ const UI = (() => {
     need("alerts");
   };
 
-  // ---------- Gerät weitergeben ----------
-  function pass(k) {
-    if (k != "pass") {
-      if (!E.pass.hidden) {
-        hide(E.pass, true);
-        put(E.pass, "");
-        hud.dataset.modal = "";
-      }
-      return;
-    }
-    // Nichts vom Vorgänger bleibt stehen: weder Auswahl noch Logbuch noch Befehle
-    const p = Game.p,
-      S = Game.S;
-    if (own()) LOG = LOGS[p];
-    reset();
-    for (const k of ["panel", "dos", "fore", "look", "alerts", "act", "note", "toast", "tip"]) put(E[k], "");
-    speak("");
-    put(
-      E.pass,
-      `<div class="h-pbox h-c${p}">${emb(p)}<h1>${FACTION[p].n}</h1><p>Round <span class="num">${S.rd}</span>. ${S.mp == p ? "You move, they attack." : "You attack, they move."}</p>` +
-        `<p class="dim">Hand over the device. Everyone else looks out of the window.</p>` +
-        bt("go", "bt main", `I am ${side(p)}. Show the map.`) +
-        `</div>`,
-    );
-    hide(E.pass, false);
-    hud.dataset.modal = "pass";
-    speak(`${FACTION[p].n}, take the device.`);
-    E.pass.querySelector("button").focus({ preventScroll: true });
-  }
-
   // ---------- Hinweise für Neulinge ----------
   // [Kennung, wann, woran, Text]; höchstens einer zugleich, jeder nur einmal
   const free = () => Game.planning() && !modal() && E.toast.hidden;
@@ -1808,7 +1813,7 @@ const UI = (() => {
     hintT = 0;
   function hints() {
     clearTimeout(hintT);
-    if (!Save.get("hints") || Game.mode == "replay" || Game.mode == "demo" || hintK) return;
+    if (seat || !Save.get("hints") || Game.mode == "replay" || Game.mode == "demo" || hintK) return;
     hintT = setTimeout(() => {
       if (!on || hintK || !free()) return;
       const seen = Save.prof.hints,
@@ -1971,11 +1976,11 @@ const UI = (() => {
       if (!l) return;
       const k = l[0].k,
         n = (turn[k] = ((turn[k] ?? -1) + 1) % l.length),
-        a = l[n],
-        [c, r] = a.u ? [a.u.c, a.u.r] : [a.c, a.r];
+        { u, v, c, r } = (found = l[n]);
       seek(c, r);
       snd("select");
-      a.u ? Game.pickUnit(a.u) : Game.select({ tile: Rules.tile(Game.S, c, r), c, r });
+      // Wer erst noch an Land geht, steckt im Transporter: An dessen Tafel lässt es sich ändern
+      u ? Game.pickUnit(v || u) : Game.select({ tile: Rules.tile(Game.S, c, r), c, r });
     },
     askagain: () => ask && decide(ask.a),
     pause: () => ((Game.pause = !Game.pause), snd("tick"), need("act")),
@@ -1992,12 +1997,13 @@ const UI = (() => {
     skipsay: () => skipSay(),
     ans: (i) => choose(+i),
     later: () => later(),
-    go: () => (snd("page"), Game.go()),
+    seat: (c) => Seat.run(c),
     hint: () => (snd("tick"), hush(1)),
     nohints: () => (Save.set("hints", false), snd("close"), hush()),
   };
   /** Holt ein Feld ins Bild, wenn es nicht schon bequem zu sehen ist. */
   function seek(c, r) {
+    if (whole()) return;
     const p = View.project(c, r),
       b = lay == "tall" ? 260 : 150,
       s = lay == "tall" ? 30 : 320;
@@ -2029,7 +2035,7 @@ const UI = (() => {
   }
   /** Tab: im Dialog und in der Oberfläche im Kreis. Sonst wählt die Taste die nächste Einheit (input.js). */
   function tabKey(e) {
-    const box = [E.pass, E.ask, E.say].find((x) => !x.hidden) || hud,
+    const box = [E.ask, E.say].find((x) => !x.hidden) || hud,
       act = document.activeElement;
     if (box == hud && !hud.contains(act)) return;
     e.preventDefault();
@@ -2054,7 +2060,7 @@ const UI = (() => {
     e.preventDefault();
     e.stopImmediatePropagation();
   }
-  const modal = () => !!hud && on && (!E.say.hidden || !E.ask.hidden || !E.pass.hidden);
+  const modal = () => !!hud && on && (!E.say.hidden || !E.ask.hidden);
   /** Schließt das Oberste. Ein Dialog wird übersprungen, eine Entscheidung vertagt. */
   function back() {
     if (!on) return false;
@@ -2068,11 +2074,13 @@ const UI = (() => {
 
   // ---------- Anordnung ----------
   function measure() {
+    // Eine Hälfte des Bildschirms ist manchmal schmaler, als die Oberfläche mindestens braucht: Dann wird sie etwas kleiner
+    if (seat) root.style.setProperty("--u", min(Save.get("scale"), innerWidth / 660));
     U = +getComputedStyle(root).getPropertyValue("--u") || 1;
     W = innerWidth / U;
     H = innerHeight / U;
     // Hochkant bleibt hochkant, auch wenn große Schrift das Bild niedrig macht
-    const l = W < 760 && H > W ? "tall" : H < 560 ? "flat" : W < 760 ? "tall" : "wide";
+    const l = seat ? "wide" : W < 760 && H > W ? "tall" : H < 560 ? "flat" : W < 760 ? "tall" : "wide";
     lay = hud.dataset.lay = l;
     hud.dataset.w = W < 330 ? "xxs" : W < 372 ? "xs" : W < 1120 ? "s" : W < 1700 ? "m" : "l";
     hud.dataset.thin = l == "wide" && W < 860 ? 1 : "";
@@ -2081,8 +2089,10 @@ const UI = (() => {
     gw = l == "wide" ? 456 : l == "tall" ? max(96, W - gx - 104) : max(150, min(300, W - 470));
     hud.style.setProperty("--gx", gx);
     hud.style.setProperty("--gw", gw);
+    // Wo der Pegel hingehört, sagen sonst nur Rollen und Kasse, wenn sich dort etwas ändert
+    if (on && E.duel.childElementCount) fit();
     const st = parseFloat(getComputedStyle(hud).getPropertyValue("--sst")) || 0;
-    if (typeof View != "undefined" && View.pad) View.pad(l == "wide" ? { t: 60 * U, b: 40 * U, l: 0, r: 0 } : l == "tall" ? { t: 56 * U + st, b: 76 * U, l: 0, r: 0 } : { t: 44 * U, b: 0, l: 0, r: 0 });
+    if (typeof View != "undefined" && View.pad) View.pad(l == "wide" ? { t: 60 * U, b: (seat ? 64 : 40) * U, l: 0, r: 0 } : l == "tall" ? { t: 56 * U + st, b: 76 * U, l: 0, r: 0 } : { t: 44 * U, b: 0, l: 0, r: 0 });
     need(ALL);
     requestAnimationFrame(() => {
       E.mini._w = E.mini.clientWidth;
@@ -2140,21 +2150,26 @@ const UI = (() => {
   }
   let toll = null; // sichtbare Verluste der Runde je Seite, für die Stimmung der Kommandeure
   function wire() {
-    Game.on("start", (o) => {
-      books(o.held);
+    Game.on("start", () => {
+      LOG = [];
+      books(12);
       lastMp = lastRd = 0;
       mood[1] = mood[2] = "calm";
       toll = [0, 0, 0];
       objWas = goalStates(Game.S.mis);
+      hud.classList.toggle("h-duo", Game.mode == "hot"); // Hier sehen beide zu: nichts, was nur einem gehört
       reset();
-      E.pass.hidden || hide(E.pass, true);
       // Ab hier sichtbar: Auftaktdialoge laufen schon, bevor show() gerufen wird
       visible(Game.mode != "demo");
     });
     Game.on("quit", () => {
       reset();
-      hide(E.pass, true);
       hide(E.dos, true);
+    });
+    // Am geteilten Bildschirm läuft die Runde nur einmal, auf dem Tisch oder auf den Plätzen: Die anderen schreiben sie nach
+    Game.on("missed", () => {
+      toll = [0, 0, 0];
+      books(1);
     });
     Game.on("phase", (k) => {
       root.style.setProperty("--me", `var(--p${me()})`);
@@ -2164,7 +2179,7 @@ const UI = (() => {
         toll = [0, 0, 0];
         mute = false;
         sure = 0;
-        if (open != "log") open = "";
+        if (open != "log" || seat) open = ""; // in einer Hälfte sähe man daneben nichts von der Runde
         hush();
       }
       if (k == "plan") {
@@ -2175,7 +2190,6 @@ const UI = (() => {
         mood[f] = Game.S.siege[f] ? "worried" : d >= 2 ? "angry" : d <= -2 ? "grin" : "calm";
         speak(`Round ${Game.S.rd}. ${words(p, Game.S.mp == p)}. ${tideText(Game.S).join(", ")}.`);
       }
-      pass(k);
       need(ALL);
       hints();
       coast();
@@ -2242,6 +2256,13 @@ const UI = (() => {
   }
 
   const DRAW = { duel, tide, purse, side: sidebar, alerts, co, act, tools, dos, fore, look, panel, mini };
+  /** Der Zeiger liegt auf dem Knopf n: Die Bauliste zeigt sein Kurzprofil, die Karte den Schützen. */
+  function point(n) {
+    if (!n) return;
+    if (n.dataset.peek && E.peek && peekK != n.dataset.peek) put(E.peek, peek((peekK = n.dataset.peek)));
+    const a = n.dataset.a.startsWith("hit:") && Rules.byId(Game.S, +n.dataset.a.slice(4));
+    if (a) Game.hover(a.c, a.r);
+  }
   let byKey = false; // zuletzt per Tastatur bedient
   function init() {
     hud = document.getElementById("hud");
@@ -2249,6 +2270,7 @@ const UI = (() => {
     hud.setAttribute("role", "region");
     hud.setAttribute("aria-label", "Command table");
     hud.classList.add("h-off");
+    hud.classList.toggle("h-seat", !!seat);
     for (const n of hud.querySelectorAll("[data-n]")) E[n.dataset.n] = n;
     hud.addEventListener("click", (e) => {
       const b = e.target.closest("[data-a]");
@@ -2263,13 +2285,8 @@ const UI = (() => {
       const n = e.target.closest("[data-tip],.h-curve"),
         k = e.target.closest("[data-peek]");
       if (e.pointerType == "touch") return;
-      if (k && E.peek && peekK != k.dataset.peek) put(E.peek, peek((peekK = k.dataset.peek)));
       if (n !== tipEl) tip(n, e.clientX);
-      const u = e.target.closest("[data-a^='hit:']");
-      if (u) {
-        const a = Rules.byId(Game.S, +u.dataset.a.slice(4));
-        if (a) Game.hover(a.c, a.r);
-      }
+      point(k || e.target.closest("[data-a^='hit:']"));
     });
     hud.addEventListener("pointermove", (e) => {
       if (e.pointerType == "touch") return;
@@ -2358,9 +2375,58 @@ const UI = (() => {
     get modal() {
       return modal();
     },
-    /** Worauf die Oberfläche eine Antwort erwartet: say Dialog · ask Entscheidung · pass Gerät weitergeben · sure Rückfrage · "" */
+    /** Worauf die Oberfläche eine Antwort erwartet: say Dialog · ask Entscheidung · sure Rückfrage · "" */
     get state() {
-      return !hud || !on ? "" : !E.pass.hidden ? "pass" : !E.ask.hidden ? "ask" : !E.say.hidden ? "say" : sure ? "sure" : "";
+      return !hud || !on ? "" : !E.ask.hidden ? "ask" : !E.say.hidden ? "say" : sure ? "sure" : "";
+    },
+    /** Teile und Werkzeuge für den Platz am geteilten Bildschirm (seat.js). */
+    kit: {
+      E,
+      put,
+      hide,
+      bt,
+      ic,
+      emb,
+      esc,
+      many,
+      need,
+      show,
+      shut,
+      point,
+      seek,
+      banner,
+      SIGN,
+      get open() {
+        return open;
+      },
+      /** Bildpunkte je Einheit der Oberfläche. */
+      get u() {
+        return U;
+      },
+      get sure() {
+        return sure;
+      },
+      set sure(n) {
+        sure = n;
+        need("act");
+      },
+      /** Liegt die Gefechtsvorschau auf dem eigenen Schützen, weil sie über das Ziel nicht passt? Dann: so viele Punkte tiefer
+          müsste die Karte liegen. Sonst 0. */
+      get miss() {
+        if (!pin || !(pin.miss > 0)) return 0;
+        const b = E.fore.getBoundingClientRect(),
+          p = View.project(pin.by.c, pin.by.r),
+          m = 14 * U;
+        return p && p[0] > b.left - m && p[0] < b.right + m && p[1] > b.top - m && p[1] < b.bottom + m && p[1] + pin.miss < H * U * 0.7 ? ceil(pin.miss * 1.35) + 6 : 0; // hinten im Bild rückt die Karte weniger weit
+      },
+      /** Die Warnung, zu der es zuletzt ging, siehe Game.alerts. */
+      get alert() {
+        return found;
+      },
+      /** Warnungen der Runde als [Aktion, Symbol, Text], siehe alerts(). */
+      get alerts() {
+        return [...E.alerts.querySelectorAll("button")].map((b) => [b.dataset.a, b.querySelector(".ic").outerHTML, b.textContent]);
+      },
     },
   };
 })();

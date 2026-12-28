@@ -4,6 +4,8 @@ import test, { after, before, describe } from "node:test";
 import assert from "node:assert/strict";
 import { launch, serve, sleep } from "./lib/chrome.mjs";
 import { core } from "./lib/core.mjs";
+import { player } from "./lib/player.mjs";
+import { split } from "./lib/split.mjs";
 
 const PAGES = ["title", "campaign", "mission", "skirmish", "hotseat", "online", "manual", "settings", "pause", "result", "credits"];
 const SIZES = [
@@ -30,7 +32,7 @@ const TIGHT = [
 const LIVE = "#menu .m-page:not([inert]) "; // die offene Seite; eine verlassene blendet noch aus
 let srv;
 before(async () => (srv = await serve()));
-after(() => srv.close());
+after(() => srv?.close());
 const HQ = "Take the enemy headquarters, or leave them with no units and no way to build any.",
   LAMPS = (n) => `Every radar station you hold scores 2 points each time both sides have moved. First to ${n} wins. Headquarters still count.`;
 /** Was sich nach den Regeln wo erholt: HP nach einer Runde ohne Zutun, je Lage. Das Handbuch muss dasselbe sagen. */
@@ -70,6 +72,19 @@ function mends() {
     "aircraft by a carrier": run([["H", 1, 5, 4], ["V", 1, 6, 4]], sea),
     "aircraft in the open": run([["H", 1, 5, 4]]),
   };
+}
+/** Drei Panzer auf ein Ziel, das schon der erste Treffer zerstört, für das Handbuch: Wer schießt, und wem geschieht etwas? */
+function queue() {
+  const { UN, Maps, Sim, Rules } = core();
+  return [[2, 3, 4], [4, 2, 3]].map((order) => {
+    const S = Sim.create(Maps.parse({ n: "Test", rows: Array(7).fill(".".repeat(20)), flats: false }), { wx: 0, drops: 0, tide: 0 });
+    S.U = [["K", 2, 9, 3], ["K", 1, 8, 3], ["K", 1, 10, 3], ["K", 1, 9, 2], ["T", 2, 19, 0]].map(([k, p, c, r], i) => ({ id: i + 1, k, p, c, r, hp: i ? UN[k].hp : 1, x: 0, dig: 0, f: 0 }));
+    S.nid = 6;
+    S.mp = 2;
+    Rules.touch(S);
+    const ev = Sim.step(S, { 1: order.map((u) => ({ t: "a", u, e: 1 })), 2: [] });
+    return { shot: ev.filter((e) => e.e == "fight").map((e) => e.a), hp: order.slice(1).map((u) => Rules.byId(S, u).hp / UN.K.hp), dead: !Rules.byId(S, 1) };
+  });
 }
 /** Übersetzen nach den Regeln, für das Handbuch: Was passt wo hinein, und wie läuft eine Runde mit Transporter ab? */
 function ferry() {
@@ -172,6 +187,15 @@ const KIT = `window.Kit = {
       if (b.width && !side && (b.left < -1 || b.right > innerWidth + 1)) bad.push(e.className + " " + e.textContent.trim().slice(0, 30));
       const s = getComputedStyle(e);
       if (s.overflowX == "visible" && e.children.length == 0 && e.scrollWidth > e.clientWidth + 2 && s.display != "inline") bad.push("läuft über: " + e.textContent.trim().slice(0, 30));
+    }
+    return bad;
+  },
+  /** Tasten ohne Aufschrift und Texte, in denen statt eines Werts „undefined“ steht. */
+  hollow() {
+    const gap = /undefined|NaN|\\[object|\\bnull\\b/, bad = [];
+    for (const e of Kit.root().querySelectorAll("*")) {
+      if (e.tagName == "KBD" && !e.textContent.trim()) bad.push("leere Taste: " + e.closest("p, tr, div").textContent.trim().slice(0, 40));
+      for (const t of [...[...e.childNodes].filter((n) => n.nodeType == 3).map((n) => n.data), e.getAttribute("aria-label"), e.dataset.tip]) if (gap.test(t || "")) bad.push("ohne Wert: " + t.trim().slice(0, 40));
     }
     return bad;
   },
@@ -322,10 +346,14 @@ describe("Menüs", { concurrency: 2 }, () => {
       });
       await t.test("Unentschieden: zu zweit ohne Befehle bis zum Rundenlimit", async () => {
         await P.eval("App.play({ mode: 'hot', map: 'door', opt: { limit: 2, drops: 0, wx: 0 } }); 0");
-        await P.waitFor(
-          "({ pass: () => Game.go(), plan: () => Game.end(), play: () => Game.skip(2) }[Game.phase] || (() => 0))(), Menu.page == 'result'",
-          15000,
-        );
+        const D = split(player(P));
+        await D.sit();
+        for (const rd of [1, 2]) {
+          await D.plan(rd);
+          await D.ready(1);
+          await D.ready(2);
+        }
+        await P.waitFor("(Game.phase == 'play' && Game.skip(2), Menu.page == 'result')", 15000);
         await sleep(300);
         assert.deepEqual(await P.eval("[Game.S.over, document.querySelector('.m-stamp').getAttribute('aria-label'), document.querySelector('.m-report .m-lead').textContent]"), [
           3,
@@ -417,7 +445,7 @@ describe("Menüs", { concurrency: 2 }, () => {
           for (const p of PAGES) {
             await show(p);
             const where = `${p} ${w}×${h}: `,
-              l = [...(await contrast(P)).map((x) => "Kontrast " + x), ...(await P.eval(`Kit.spill()`)), ...(await P.eval(`Kit.reach(${!!m})`))];
+              l = [...(await contrast(P)).map((x) => "Kontrast " + x), ...(await P.eval(`Kit.spill()`)), ...(await P.eval(`Kit.reach(${!!m})`)), ...(await P.eval("Kit.hollow()"))];
             bad.push(...l.map((x) => where + x));
           }
         }
@@ -781,6 +809,95 @@ describe("Menüs", { concurrency: 2 }, () => {
         })()`);
         assert.deepEqual(same, [code, true, true]);
       });
+      await t.test("Einsatzbefehl mit Tasten: Seitwärts in die Kartenliste führt der Pfeil zur gewählten Karte, und wieder heraus bleibt sie es", async () => {
+        const at = () =>
+          P.eval(`(() => {
+            const a = document.activeElement, l = document.querySelector("${LIVE}.m-index");
+            return [l.querySelector("[aria-checked=true]").dataset.v, l.contains(a) ? a.dataset.v : ""];
+          })()`);
+        for (const [left, right, map] of [
+          ["ArrowLeft", "ArrowRight", "k1"],
+          ["a", "d", "rnd"], // W A S D gelten im Menü wie die Pfeile
+        ]) {
+          await open("hotseat");
+          await P.clickOn(`${LIVE}[data-k=map-${map}]`);
+          // Beide Karten liegen verschieden hoch: Vom Kommandeur rechts aus ist höchstens eine davon die nächste
+          await P.eval(`document.querySelector("${LIVE}[data-k=cast-0]").focus(); 0`);
+          await P.key(left);
+          assert.deepEqual(await at(), [map, map], "hinein");
+          for (let i = 0; i < 3 && (await at())[1]; i++) await P.key(right);
+          assert.deepEqual(await at(), [map, ""], "und heraus");
+        }
+        // In einem Textfeld bleiben es Buchstaben
+        const [code, typed] = [await P.eval(`document.getElementById("m-code").value`), "dawsad"];
+        await P.eval(`(() => { const f = document.getElementById("m-code"); f.focus(); f.select(); })()`);
+        for (const k of typed) await P.key(k);
+        assert.equal(await P.eval(`document.activeElement.id + document.activeElement.value.toLowerCase()`), "m-code" + typed);
+        assert.notEqual(code, "");
+      });
+      await t.test("Einsatzbefehl mit Tasten: Runter geht es Karte für Karte, keine wird übersprungen", async () => {
+        await open("hotseat");
+        const maps = await P.eval(`[...document.querySelectorAll("${LIVE}.m-index [role=radio]")].map((b) => b.dataset.v)`),
+          at = `document.activeElement.closest(".m-index") ? document.activeElement.dataset.v : ""`;
+        assert.ok(maps.length > 12, maps.join());
+        await P.eval(`(() => { const b = document.querySelector("${LIVE}.m-index [role=radio]"); b.focus(); b.click(); })()`);
+        const seen = [await P.eval(at)];
+        for (let i = 1; i < maps.length; i++) await P.key("ArrowDown"), seen.push(await P.eval(at));
+        assert.deepEqual(seen, maps);
+        for (let i = 1; i < maps.length; i++) await P.key("ArrowUp"), seen.push(await P.eval(at));
+        assert.deepEqual(seen.slice(maps.length), maps.slice(0, -1).reverse(), "und wieder hinauf");
+      });
+      for (const [pg, w, h, map] of [["hotseat", 1600, 900, "rnd"], ["hotseat", 1366, 768, "k1"], ["skirmish", 1600, 900, "k1"], ["skirmish", 1024, 768, "rnd"]])
+        await t.test(`Einsatzbefehl mit Tasten (${pg}, ${w} × ${h}, ${map}): Quer über das Blatt verstellt nichts, und alles ist zu erreichen`, async () => {
+          await size(w, h);
+          try {
+            await open(pg);
+            await P.clickOn(`${LIVE}[data-k=map-${map}]`);
+            // Jedes Bedienelement bekommt eine Nummer; die Kartenliste und die Regeln merken sich, was sie sind
+            const all = await P.eval(`(() => {
+                const l = [...document.querySelectorAll("${LIVE}button, ${LIVE}input, ${LIVE}[tabindex='0']")].filter((e) => !e.disabled && e.offsetParent && !e.closest("[aria-hidden=true]"));
+                return l.map((e, i) => ((e.dataset.spot = i), { i, name: e.dataset.step || e.dataset.k || e.id || e.dataset.do, list: !!e.closest(".m-index"), on: e.getAttribute("aria-checked") == "true", step: !!e.dataset.step }));
+              })()`),
+              state = () => P.eval(`JSON.stringify([...document.querySelectorAll("${LIVE}[aria-checked=true], ${LIVE}[data-step]")].map((e) => (e.dataset.k || e.dataset.step) + "=" + e.textContent.trim()))`),
+              // In schmalen Fenstern liegt die Kartenliste quer
+              flat = await P.eval(`(([a, b]) => a.offsetTop == b.offsetTop)(document.querySelectorAll("${LIVE}.m-index [role=radio]"))`),
+              was = await state(),
+              seen = new Set([all.findIndex((e) => e.name == "start")]);
+            // Von Start aus überallhin. In der Kartenliste wählen die Pfeile, auf einer Regel verstellen links und rechts: Das ist gewollt
+            for (const i of seen)
+              for (const k of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
+                const e = all[i],
+                  side = /Left|Right/.test(k);
+                if ((e.list && side == flat) || (e.step && side) || (e.name == "m-code" && side)) continue;
+                await P.eval(`(() => { const e = document.querySelector("[data-spot='${i}']"); e.focus({ preventScroll: true }); e.scrollIntoView({ block: "nearest" }); })()`);
+                // In kleinen Fenstern rollt der Pfeil erst das Blatt, bevor er weiterführt
+                let to = i;
+                for (let n = 0; n < (flat && !side ? 24 : 1) && to == i; n++) await P.key(k), (to = await P.eval(`+(document.activeElement.dataset.spot ?? -1)`));
+                assert.ok(to >= 0, `${e.name} ${k}: Der Fokus ist weg`);
+                assert.equal(await state(), was, `${e.name} ${k} verstellt etwas`);
+                seen.add(to);
+              }
+            assert.deepEqual(
+              all.filter((e) => !seen.has(e.i) && (!e.list || e.on)).map((e) => e.name),
+              [],
+              "nicht zu erreichen",
+            );
+            // Die Regeln hängen aneinander: von der ersten bis zur letzten nur mit ↓, und keine kommt zweimal
+            const rules = await P.eval(`(() => {
+                const l = [...document.querySelectorAll("${LIVE}.m-rules [data-step]")], b = (e) => e.getBoundingClientRect(), m = Math.min(...l.map((e) => b(e).left));
+                l.filter((e) => b(e).left < m + 40).sort((x, y) => b(x).top - b(y).top)[0].focus();
+                return l.map((e) => e.dataset.step);
+              })()`),
+              name = () => P.eval(`document.activeElement.dataset.step || document.activeElement.dataset.k || ""`),
+              way = [await name()];
+            for (let i = 1; i < rules.length; i++) await P.key("ArrowDown"), way.push(await name());
+            assert.deepEqual([...way].sort(), [...rules].sort(), way.join());
+            await P.key("ArrowDown");
+            assert.ok(!rules.includes(await name()), "hinter der letzten Regel geht es weiter");
+          } finally {
+            await size(1280, 800);
+          }
+        });
       await t.test("Kommandeure: Wahl gilt, wer schon drüben steht, tauscht", async () => {
         await open("skirmish");
         await P.clickOn("[data-k=cast-0]");
@@ -788,6 +905,37 @@ describe("Menüs", { concurrency: 2 }, () => {
         const co = await P.eval("(App.calls.length = 0, document.querySelector('[data-k=start]').click(), App.calls.find((x) => x[0] == 'play')[1].opt.co)");
         assert.deepEqual(co, ["stahl", "holt"]);
         await P.eval(`Lab.prof("mid"); 0`);
+      });
+      await t.test("Personalakten: Pfeile und W A S D sehen sich nur um, erst Enter oder Leertaste wählt und schließt", async () => {
+        // Blatt offen (ein geschlossenes blendet noch aus)? Wer ist gewählt, und auf wem steht der Fokus?
+        const at = () =>
+          P.eval(`(() => {
+            const f = document.querySelector(".m-over:not(.m-gone) .m-files"), a = document.activeElement;
+            return f && [f.querySelector("[aria-checked=true]").dataset.v, a.closest(".m-files") ? a.dataset.v : ""];
+          })()`);
+        for (const [way, ok] of [
+          [["ArrowDown", "ArrowRight"], "Enter"],
+          [["s", "d"], " "],
+        ]) {
+          await open("hotseat");
+          await P.clickOn("[data-k=cast-0]");
+          const [was, first] = await at(),
+            met = [first];
+          assert.equal(first, was, "Der Fokus beginnt bei dem, der gewählt ist");
+          for (const k of way) {
+            await P.key(k);
+            const l = await at();
+            assert.ok(l, k + " schließt das Blatt");
+            assert.equal(l[0], was, k + " ändert die Wahl");
+            assert.ok(l[1] && !met.includes(l[1]), `${k} geht weiter: ${met} → ${l[1]}`);
+            met.push(l[1]);
+          }
+          await P.key(ok);
+          assert.equal(await at(), null, `„${ok}“ schließt das Blatt`);
+          assert.equal(await P.eval("document.activeElement.dataset.k"), "cast-0", "Der Fokus ist wieder, wo er herkam");
+          assert.equal(await P.eval("(App.calls.length = 0, document.querySelector('[data-k=start]').click(), App.calls.find((x) => x[0] == 'play')[1].opt.co[0])"), met.at(-1));
+          await P.eval(`Lab.prof("mid"); 0`);
+        }
       });
       await t.test("Handbuch: jede Einheit mit den Werten aus den Daten, Suche findet", async () => {
         await open("manual", '"units"');
@@ -811,7 +959,10 @@ describe("Menüs", { concurrency: 2 }, () => {
           return [T, { foot: Rules.digMax(S, I1), tank: Rules.digMax(S, T1), hover: Rules.digMax(S, { ...T1, k: Object.keys(UN).find((k) => UN[k].mc == "hover") }), star: [4, 5, 24, 25].map((x) => Rules.stars({ x })) }];
         })()`);
         const W = "no one two three four five".split(" ");
-        assert.deepEqual(Object.keys(T), ["Victory", "Healing and repairs", "Digging in", "Experience", "Transports", "Zones of control", "What both sides know", "Rescue"]);
+        assert.deepEqual(Object.keys(T), ["Several on one target", "Victory", "Healing and repairs", "Digging in", "Experience", "Transports", "Zones of control", "What both sides know", "Rescue"]);
+        // Wer an der Reihe ist, sagt die Reihenfolge der Befehle, und nach dem Ende des Ziels geschieht niemandem mehr etwas
+        assert.deepEqual(queue(), [{ shot: [2], hp: [1, 1], dead: true }, { shot: [4], hp: [1, 1], dead: true }]);
+        assert.match(T["Several on one target"], /in the order you gave them\. The moment a target is destroyed, .* holds fire: no shot, no return fire, nothing lost\./);
         assert.match(T["Digging in"], new RegExp(`up to ${W[R.foot]} on foot and ${W[R.tank]} on wheels`));
         assert.equal(R.hover, 0, "Luftkissen gräbt sich nicht ein");
         assert.deepEqual(R.star, [0, 1, 4, 5], "ein Stern je fünf Punkte, höchstens fünf");
@@ -838,7 +989,7 @@ describe("Menüs", { concurrency: 2 }, () => {
           "aircraft by a carrier": 2,
           "aircraft in the open": 0,
         });
-        assert.match(T["Healing and repairs"], /held still and held fire gets 2 HP back in your headquarters or on your airfield, 1 in your city, factory or radar station\. .*: 2 HP for land units next to an engineer, for ships in your harbor or next to an oil rig, for aircraft on your airfield, on an oil rig or next to a carrier\. Only the best .* a land unit in the water recovers nothing/);
+        assert.match(T["Healing and repairs"], /held still and held fire gets 2 HP back in your headquarters or on your airfield, 1 in your city, factory or radar station\. .*: 2 HP for land units next to an engineer, for ships in your harbour or next to an oil rig, for aircraft on your airfield, on an oil rig or next to a carrier\. Only the best .* a land unit in the water recovers nothing/);
         // Übersetzen: wer hineinpasst, in welcher Folge es geschieht, was mit der Ladung wird
         const F = ferry();
         assert.deepEqual(F.fits, { APC: [2, "foot"], Skylifter: [2, "foot"], "Landing ship": [2, "land"] });
@@ -850,6 +1001,7 @@ describe("Menüs", { concurrency: 2 }, () => {
         const find = (w) =>
           P.eval(`(() => { const f = document.getElementById("m-find"); f.value = ${JSON.stringify(w)}; f.dispatchEvent(new Event("input", { bubbles: true })); return [...document.querySelectorAll("${LIVE}.m-fine dt")].filter((e) => e.offsetParent).map((e) => e.textContent) })()`);
         for (const [n, l] of [
+          ["Several on one target", "overkill reserve order destroyed fight"],
           ["Victory", "conquest domination win wins victory lose limit goal"],
           ["Healing and repairs", "heal healing repair repairs mend engineer recover"],
           ["Digging in", "dig digs"],
@@ -921,6 +1073,17 @@ describe("Menüs", { concurrency: 2 }, () => {
         await P.eval(`document.querySelector("#menu [data-do=skip]")?.click(); 0`);
         assert.match(await P.eval("document.querySelector('#menu .m-page:not([inert]) .m-report').innerHTML"), /defeat/i);
       });
+      /** Was an den Beschriftungen des Stärkeverlaufs nicht stimmt: zu klein, außerhalb oder übereinander. */
+      const labels = `(() => {
+        const v = document.querySelector("${LIVE}.m-graph svg"), B = v.getBoundingClientRect(), k = B.width / v.viewBox.baseVal.width, bad = [],
+          l = [...v.querySelectorAll("text")].map((t) => [t.textContent, t.getBoundingClientRect(), parseFloat(getComputedStyle(t).fontSize) * k]);
+        l.forEach(([t, b, px], i) => {
+          if (px < 11) bad.push(t + " hat nur " + px.toFixed(1) + " px");
+          if (b.left < B.left - 1 || b.right > B.right + 1 || b.top < B.top - 1 || b.bottom > B.bottom + 1) bad.push(t + " ragt hinaus");
+          for (const [o, c] of l.slice(i + 1)) if (b.left < c.right - 1 && c.left < b.right - 1 && b.top < c.bottom - 2 && c.top < b.bottom - 2) bad.push(t + " liegt auf " + o);
+        });
+        return bad;
+      })()`;
       await t.test("Auswertung: Der Stärkeverlauf ist in jeder Breite zu lesen, der Zeiger trifft die Runde", async () => {
         const bad = [];
         for (const kind of ["hot", "light", "points"]) {
@@ -930,13 +1093,7 @@ describe("Menüs", { concurrency: 2 }, () => {
             await size(w, h, u, w < 900);
             await sleep(160); // die offene Seite zeichnet kurz nach dem letzten Größenwechsel neu
             const l = await P.eval(`(async () => {
-              const v = document.querySelector("${LIVE}.m-graph svg"), B = v.getBoundingClientRect(), k = B.width / v.viewBox.baseVal.width, bad = [],
-                l = [...v.querySelectorAll("text")].map((t) => [t.textContent, t.getBoundingClientRect(), parseFloat(getComputedStyle(t).fontSize) * k]);
-              l.forEach(([t, b, px], i) => {
-                if (px < 11) bad.push(t + " hat nur " + px.toFixed(1) + " px");
-                if (b.left < B.left - 1 || b.right > B.right + 1 || b.top < B.top - 1 || b.bottom > B.bottom + 1) bad.push(t + " ragt hinaus");
-                for (const [o, c] of l.slice(i + 1)) if (b.left < c.right - 1 && c.left < b.right - 1 && b.top < c.bottom - 2 && c.top < b.bottom - 2) bad.push(t + " liegt auf " + o);
-              });
+              const v = document.querySelector("${LIVE}.m-graph svg"), B = v.getBoundingClientRect(), bad = ${labels};
               // Der Zeiger über der Zahl einer Runde liest genau diese Runde ab: die erste, eine mittlere und die letzte
               const rounds = [...v.querySelectorAll('text[text-anchor="middle"]')];
               for (const e of [rounds[0], rounds[rounds.length >> 1], rounds[rounds.length - 1]]) {
@@ -953,6 +1110,25 @@ describe("Menüs", { concurrency: 2 }, () => {
               return bad;
             })()`);
             bad.push(...l.map((x) => `${kind} ${w}×${h} ×${u}: ${x}`));
+          }
+        }
+        assert.deepEqual(bad, []);
+        await size(1280, 800);
+      });
+      await t.test("Auswertung: Auch wenn beide fast gleichauf enden, überdecken sich ihre Endwerte nicht", async () => {
+        const bad = [];
+        for (const [w, h] of [[1280, 800], [320, 568]]) {
+          await size(w, h, 1, w < 900);
+          // Ganz oben im Bild, in der Mitte und ganz unten, einmal liegt der eine vorn und einmal der andere
+          for (const [a, b] of [[3000, 2990], [2920, 2820], [2820, 2920], [3000, 3000], [2560, 3000], [1500, 1400], [560, 0], [100, 420], [60, 0], [0, 0]]) {
+            await open("result", `((r) => ((r.S.hist = [[3000, 3000], [2800, 2600], [${a}, ${b}]]), r))(Lab.result("hot"))`);
+            await P.eval(`document.querySelector("#menu [data-do=skip]")?.click(); 0`);
+            await sleep(60);
+            const who = await P.eval(`[...document.querySelectorAll("${LIVE}.m-graph .who")].map((e) => [e.textContent, e.nextElementSibling.textContent.replace(/\\D/g, ""), e.getBoundingClientRect().top])`),
+              what = `${w}×${h}, ${a} zu ${b}`;
+            bad.push(...(await P.eval(labels)).map((x) => `${what}: ${x}`));
+            assert.deepEqual(who.map((x) => x.slice(0, 2)), [["Meridian", String(a)], ["Cinder", String(b)]], what);
+            if (a != b && who[0][2] < who[1][2] != a > b) bad.push(what + ": Wer mehr hat, steht unten");
           }
         }
         assert.deepEqual(bad, []);

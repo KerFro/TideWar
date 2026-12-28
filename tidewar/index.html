@@ -12,10 +12,11 @@
       content="Turn-based hex tactics on a sea that never holds still. One side moves, the other strikes, and the tide decides who gets home."
     />
     <title>Tidewar – Hex Tactics</title>
-    <link rel="icon" href="icon.svg?v=3" />
-    <link rel="stylesheet" href="style.css?v=3" />
-    <link rel="stylesheet" href="hud.css?v=3" />
-    <link rel="stylesheet" href="menu.css?v=3" />
+    <link rel="icon" href="icon.svg?v=4" />
+    <link rel="stylesheet" href="style.css?v=4" />
+    <link rel="stylesheet" href="hud.css?v=4" />
+    <link rel="stylesheet" href="menu.css?v=4" />
+    <link rel="stylesheet" href="split.css?v=4" />
   </head>
   <body>
     <canvas id="c" class="map" tabindex="0" aria-label="Battlefield. Q E A D Z C move the cursor, Enter selects."></canvas>
@@ -26,56 +27,59 @@
     <div id="boot"><div class="track"><i></i></div></div>
     <noscript>Tidewar needs JavaScript.</noscript>
     <!-- Kern: Regeln ohne DOM -->
-    <script src="js/data.js?v=3"></script>
-    <script src="js/hex.js?v=3"></script>
-    <script src="js/rules.js?v=3"></script>
-    <script src="js/map.js?v=3"></script>
-    <script src="js/mapgen.js?v=3"></script>
-    <script src="js/sim.js?v=3"></script>
-    <script src="js/plan.js?v=3"></script>
-    <script src="js/ai.js?v=3"></script>
-    <script src="js/campaign.js?v=3"></script>
-    <script src="js/save.js?v=3"></script>
+    <script src="js/data.js?v=4"></script>
+    <script src="js/hex.js?v=4"></script>
+    <script src="js/rules.js?v=4"></script>
+    <script src="js/map.js?v=4"></script>
+    <script src="js/mapgen.js?v=4"></script>
+    <script src="js/sim.js?v=4"></script>
+    <script src="js/plan.js?v=4"></script>
+    <script src="js/ai.js?v=4"></script>
+    <script src="js/campaign.js?v=4"></script>
+    <script src="js/duo.js?v=4"></script>
+    <script src="js/save.js?v=4"></script>
     <!-- Bild -->
-    <script src="js/glsl.js?v=3"></script>
-    <script src="js/sky.js?v=3"></script>
-    <script src="js/skin.js?v=3"></script>
-    <script src="js/pace.js?v=3"></script>
-    <script src="js/gl.js?v=3"></script>
-    <script src="js/mats.js?v=3"></script>
-    <script src="js/post.js?v=3"></script>
-    <script src="js/shape.js?v=3"></script>
-    <script src="js/models.js?v=3"></script>
-    <script src="js/nature.js?v=3"></script>
-    <script src="js/props.js?v=3"></script>
-    <script src="js/ground.js?v=3"></script>
-    <script src="js/sea.js?v=3"></script>
-    <script src="js/flora.js?v=3"></script>
-    <script src="js/meadow.js?v=3"></script>
-    <script src="js/table.js?v=3"></script>
-    <script src="js/terrain.js?v=3"></script>
-    <script src="js/fx.js?v=3"></script>
-    <script src="js/tween.js?v=3"></script>
-    <script src="js/tags.js?v=3"></script>
-    <script src="js/army.js?v=3"></script>
-    <script src="js/stage.js?v=3"></script>
-    <script src="js/view3d.js?v=3"></script>
-    <script src="js/cinema.js?v=3"></script>
-    <script src="js/film.js?v=3"></script>
-    <script src="js/classic.js?v=3"></script>
-    <script src="js/mini.js?v=3"></script>
+    <script src="js/glsl.js?v=4"></script>
+    <script src="js/sky.js?v=4"></script>
+    <script src="js/skin.js?v=4"></script>
+    <script src="js/pace.js?v=4"></script>
+    <script src="js/gl.js?v=4"></script>
+    <script src="js/mats.js?v=4"></script>
+    <script src="js/post.js?v=4"></script>
+    <script src="js/shape.js?v=4"></script>
+    <script src="js/models.js?v=4"></script>
+    <script src="js/nature.js?v=4"></script>
+    <script src="js/props.js?v=4"></script>
+    <script src="js/ground.js?v=4"></script>
+    <script src="js/sea.js?v=4"></script>
+    <script src="js/flora.js?v=4"></script>
+    <script src="js/meadow.js?v=4"></script>
+    <script src="js/table.js?v=4"></script>
+    <script src="js/terrain.js?v=4"></script>
+    <script src="js/fx.js?v=4"></script>
+    <script src="js/tween.js?v=4"></script>
+    <script src="js/tags.js?v=4"></script>
+    <script src="js/army.js?v=4"></script>
+    <script src="js/stage.js?v=4"></script>
+    <script src="js/view3d.js?v=4"></script>
+    <script src="js/cinema.js?v=4"></script>
+    <script src="js/film.js?v=4"></script>
+    <script src="js/classic.js?v=4"></script>
+    <script src="js/mini.js?v=4"></script>
     <!-- Ton -->
-    <script src="js/audio.js?v=3"></script>
-    <script src="js/score.js?v=3"></script>
-    <script src="js/sfx.js?v=3"></script>
+    <script src="js/audio.js?v=4"></script>
+    <script src="js/score.js?v=4"></script>
+    <script src="js/sfx.js?v=4"></script>
     <!-- Ablauf und Oberfläche -->
-    <script src="js/play.js?v=3"></script>
-    <script src="js/art.js?v=3"></script>
-    <script src="js/net.js?v=3"></script>
-    <script src="js/ui.js?v=3"></script>
-    <script src="js/menu.js?v=3"></script>
-    <script src="js/input.js?v=3"></script>
-    <script src="js/tally.js?v=3"></script>
-    <script src="js/main.js?v=3"></script>
+    <script src="js/play.js?v=4"></script>
+    <script src="js/art.js?v=4"></script>
+    <script src="js/net.js?v=4"></script>
+    <script src="js/ui.js?v=4"></script>
+    <script src="js/menu.js?v=4"></script>
+    <script src="js/input.js?v=4"></script>
+    <script src="js/split.js?v=4"></script>
+    <script src="js/seat.js?v=4"></script>
+    <script src="js/tally.js?v=4"></script>
+    <script src="js/main.js?v=4"></script>
   </body>
 </html>

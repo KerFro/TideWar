@@ -92,7 +92,6 @@ const Render = (() => {
   function sync(v, p, now) {
     V = v;
     who = p;
-    if (V.fog) Fx.whose(p);
     const ids = new Set();
     for (const u of V.U) {
       ids.add(u.id);
@@ -222,7 +221,7 @@ const Render = (() => {
       hit = new Set();
     for (const l of o.lines) {
       const c = LINE[l.kind] || (LINE[l.kind] = lin(Tags.LINE[l.kind])),
-        a = l.hint ? 0.95 : l.sel ? 0.95 : 0.62;
+        a = l.hint || l.sel ? 0.95 : l.spare ? 0.26 : 0.62; // blass: nur Reserve
       if (l.kind == "attack") {
         const f = units.get(l.id),
           [c1, r1] = l.path[l.path.length - 1],
@@ -231,7 +230,7 @@ const Render = (() => {
           s = f ? [f.x, f.y + 0.35, f.z] : [...Hex.pos(...l.path[0]), 0.5],
           d = [x, (e ? e.y : top(x, z)) + 0.3, z],
           len = hypot(d[0] - s[0], d[2] - s[2]);
-        sheetL.band(Stage.arc(s, d, 0.18 + len * 0.13), l.sel ? 0.055 : 0.042, c, a, K.arc);
+        sheetL.band(Stage.arc(s, d, 0.18 + len * 0.13), l.sel ? 0.055 : l.spare ? 0.034 : 0.042, c, a, K.arc);
         const i = ix(c1, r1);
         if (!hit.has(i)) {
           hit.add(i);
@@ -305,7 +304,7 @@ const Render = (() => {
     }
     const hov = mk && mk.hov,
       sel = mk && mk.sel;
-    if (hov) L.hov = [hov.c, hov.r, 1, mk.hovKind || 0];
+    if (hov) L.hov = [hov.c, hov.r, Seat.on ? -1 : 1, mk.hovKind || 0];
     else L.hov[2] = 0;
     if (sel) L.sel = [sel.c, sel.r, 1, 0];
     else L.sel[2] = 0;
@@ -317,6 +316,7 @@ const Render = (() => {
     sheetR.clear();
     const film = Stage.filming, // Szene oder Titel: nur das Schlachtfeld, keine Kartenzeichen
       plan = Game.phase == "plan",
+      laid = Game.laid(),
       ring = Stage.KIND;
     // Ringe liegen auf dem Boden, fallen an Steilküsten aber nicht mit ab
     let foot = 0;
@@ -352,7 +352,7 @@ const Render = (() => {
       Army.step(f, dt);
       Army.put(f);
     }
-    if (mk && mk.figs && plan) for (const f of mk.figs) (Army.step(f, dt), Army.ghost(f));
+    if (mk && mk.figs && laid) for (const f of mk.figs) (Army.step(f, dt), Army.ghost(f));
     for (const b of crates.values()) {
       const q = Army.thing("crate", V.biome),
         y = top(b.x, b.z) + b.y + (Terrain.h(b.x, b.z) < Terrain.level ? sin(GL.time * 1.6) * 0.02 : 0);
@@ -383,7 +383,7 @@ const Render = (() => {
       water: () => Terrain.water(),
       blend: () => {
         sheetR.draw();
-        if (plan) {
+        if (laid) {
           sheetL.draw();
           Army.ghosts();
         }
@@ -401,7 +401,12 @@ const Render = (() => {
         l.push(o);
       }
     l.sort((a, b) => a.fig.z - b.fig.z);
-    Tags.draw(dt, V, l, (o) => Stage.toScreen(o.fig.x, o.fig.y + (o.fig.q.m.h || 0.5) + 0.2, o.fig.z));
+    let cur = null;
+    if (Seat.on && hov && !film) {
+      const y = top(...Hex.pos(hov.c, hov.r)) + 0.05;
+      cur = { c: hov.c, r: hov.r, kind: mk.hovKind, dim: Seat.aside, at: (x, z) => Stage.toScreen(x, y, z) };
+    }
+    Tags.draw(dt, V, l, (o) => Stage.toScreen(o.fig.x, o.fig.y + (o.fig.q.m.h || 0.5) + 0.2, o.fig.z), cur);
   }
 
   // ---------- Vorführen ----------
@@ -873,7 +878,7 @@ const Render = (() => {
         return wait(300);
       }
       if (!f) return;
-      Tags.pop(over(f), { range: "OUT OF RANGE", stun: "STUNNED", aground: "AGROUND", unload: "NO ROOM", way: "NO WAY" }[e.why] || "NO EFFECT", "info", { ms: 1.4 });
+      Tags.pop(over(f), { down: "TARGET DOWN", range: "OUT OF RANGE", stun: "STUNNED", aground: "AGROUND", unload: "NO ROOM", way: "NO WAY" }[e.why] || "NO EFFECT", "info", { ms: 1.4 });
       return wait(300);
     },
     contact(e) {
@@ -936,6 +941,8 @@ const Render = (() => {
     pan: Stage.pan,
     /** Schiebt das Bild in ms um Punkte weiter. */
     shift: Stage.shift,
+    /** Liegt rechts ein Blatt über der Karte, darf sie um dessen Breite px weiter nach links rücken. */
+    slack: Stage.slack,
     get busy() {
       return Stage.busy;
     },
@@ -943,7 +950,7 @@ const Render = (() => {
     turn: Stage.turn,
     tilt: Stage.tilt,
     home,
-    all: (ms = 700) => Stage.go((Stage.box.x0 + Stage.box.x1) / 2, (Stage.box.z0 + Stage.box.z1) / 2, { d: Stage.far, yaw: 0, tilt: 0, ms }),
+    all: (ms = 700) => Stage.all(ms),
     state: Stage.state,
     restore: Stage.restore,
     get yaw() {

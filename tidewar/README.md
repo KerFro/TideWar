@@ -4,6 +4,8 @@ Rundenbasiertes Hex-Strategiespiel im Browser (Land, Luft, See). Reines HTML, CS
 keine Abhängigkeiten, keine fremden Dateien. 3D-Modelle, Werkstoffe, Landschaft, Wolken, Explosionen, Musik, Geräusche und
 Porträts entstehen im Code.
 
+Tidewar is free and open source, released under the [MIT License](../LICENSE).
+
 ![Mission „Nineteen Days“: Saltgate vor dem Angriff, oben der Fahrplan des Meeres](../docs/bilder/karte.jpg)
 ![Kampfszene: Ein Panzer hat einen Spähwagen in Brand geschossen](../docs/bilder/kampf.jpg)
 
@@ -17,14 +19,15 @@ WebGL 2. Beides lässt sich unter *Settings → Picture* auch fest wählen; *Fra
 
 ## Das Spiel in fünf Sätzen
 Jede Runde plant eine Seite ihre **Züge**, die andere ihre **Angriffe**, gleichzeitig und verdeckt; danach tauschen die Rollen.
-Schaden ist nie Zufall: Was die Vorschau zeigt, passiert auch, solange der gegnerische Kommandeur nicht dazwischenfunkt. Das
-Meer hält sich an einen **Fahrplan**: Bei Ebbe wird die Bucht zur Straße und Schiffe sitzen fest, bei Flut verschwinden die
-Strände, und wer noch darauf steht, geht langsam unter. Kommandeure geben aus Kommandopunkten Befehle, die ein Gefecht drehen
-können. Gewonnen hat, wer das Hauptquartier nimmt oder als Letzter steht.
+Schaden ist nie Zufall: Was die Vorschau zeigt, passiert auch, solange der gegnerische Kommandeur nicht dazwischenfunkt. Fällt
+ein Ziel, halten alle übrigen Schützen das Feuer. Das Meer hält sich an einen **Fahrplan**: Bei Ebbe wird die Bucht zur Straße
+und Schiffe sitzen fest, bei Flut verschwinden die Strände, und wer noch darauf steht, geht langsam unter. Kommandeure geben
+aus Kommandopunkten Befehle, die ein Gefecht drehen können. Gewonnen hat, wer das Hauptquartier nimmt oder als Letzter steht.
 
 - **Kampagne**: acht Missionen mit eigener Geschichte, Vorspann, Entscheidungen und je drei Orden
 - **Gefecht** gegen vier Stufen der KI auf 18 Karten oder auf Zufallskarten (gleicher Code = gleiche Karte)
-- **Zu zweit an einem Gerät**, auch mit Nebel des Krieges
+- **Zu zweit an einer Tastatur**: Der Bildschirm ist geteilt, jeder hat seine Hälfte und seine Tasten, beide planen gleichzeitig.
+  Auch mit Nebel des Krieges
 - **Fernpartie per Brief**: Jede Runde wird ein kurzer Text, den man sich per Messenger schickt. Dafür braucht es keinen
   Server, es läuft also auch auf GitHub Pages
 - Kampagne, Gefecht und Zweierpartie merken sich je einen eigenen Spielstand, Fernpartien laufen beliebig viele nebeneinander
@@ -45,6 +48,23 @@ Maus, Finger, Tastatur und Gamepad. Alle Tasten stehen im Spiel unter *Manual �
 | `G` | Gefahrenbereich der Gegner |
 | `Strg Z` `Strg Y` | zurück, wiederholen |
 
+**Zu zweit** gilt nur die Tastatur. Jeder hat vier Richtungen und eine Aktionstaste. Was sie gerade bewirkt, steht in jeder Hälfte
+unten; wer sie hält, sieht es rund um den Cursor.
+
+![Geteilter Bildschirm: Links zeigt das Rad um den Cursor, was Leertaste und Richtung gerade bewirken, rechts zielt Cinder auf ein Jagdflugzeug](../docs/bilder/zu-zweit.jpg)
+
+| Spieler 1, links | Spieler 2, rechts | Wirkung |
+| --- | --- | --- |
+| `W` `A` `S` `D` | `↑` `←` `↓` `→` | Cursor bewegen, zwei zugleich: schräg |
+| `Leertaste` | `Enter` | auswählen, befehlen |
+| `Leertaste` + `W` | `Enter` + `↑` | ziehen oder angreifen, mit dieser Einheit oder der nächsten ohne Befehl |
+| `Leertaste` + `A` | `Enter` + `←` | bauen, reparieren, entladen, zurücknehmen; gibt es da nichts: alle Befehle |
+| `Leertaste` + `D` | `Enter` + `→` | einen Schritt zurück; ist nichts gewählt: fertig |
+| `Leertaste` + `S` | `Enter` + `↓` | ganze Karte und zurück |
+
+Spieler 2 kann auch den Ziffernblock nehmen. Nach jeder Planung läuft die Runde groß für beide, im Nebel sieht sie jeder in seiner
+Hälfte (*Settings → Play → Two players watch a round*).
+
 ## Aufbau
 Zuerst [docs/ARCHITEKTUR.md](../docs/ARCHITEKTUR.md) lesen: Dateien, Schnittstellen und Regeln, an die sich alle halten.
 
@@ -63,6 +83,7 @@ Zuerst [docs/ARCHITEKTUR.md](../docs/ARCHITEKTUR.md) lesen: Dateien, Schnittstel
 | `tween.js tags.js` | Uhr und Schilder für beide Darstellungen |
 | `audio.js score.js sfx.js` | Mischpult, Musik, Geräusche |
 | `ui.js menu.js art.js mini.js input.js` | Oberfläche, Menüs, Porträts und Symbole, Übersichtskarte, Eingabe |
+| `duo.js split.js seat.js` | zwei an einer Tastatur: Ablauf, geteilter Bildschirm, ein Platz |
 | `tally.js` | Zähler, siehe [Wie oft wird gespielt?](#wie-oft-wird-gespielt) |
 | `main.js` | Start, Bildschleife, Tonregie (wird zuletzt geladen) |
 
@@ -74,8 +95,8 @@ Infanterie, Fahrzeuge, Panzer, Helis, Jets, Schiffe, U-Boote (a = 10, b = 11), S
 ## Wie oft wird gespielt?
 Das steht auf der **[Auswertung](https://kerfro.github.io/TideWar/tidewar/stats.html)**, im Spiel unter *Credits* verlinkt: Starts und
 Partien insgesamt, heute, in 7 und in 30 Tagen, dazu Verlauf, Spielarten, Siegquote, Kampagne, Spielzeit, Geräte und Bildrate, auf
-Wunsch als CSV. Gezählt wird ab dem Tag, an dem diese Fassung auf `main` kommt; frühere Starts kennt niemand. Neue Zahlen
-erscheinen nach etwa zehn Minuten.
+Wunsch als CSV. Gezählt wird seit dem 27. Dezember 2026, über alle Fassungen des Spiels hinweg; frühere Starts kennt niemand.
+Neue Zahlen erscheinen nach etwa zehn Minuten.
 
 **Nach dem Zusammenführen passiert alles von selbst.** So siehst du in zwei Minuten, ob es läuft:
 
@@ -117,7 +138,7 @@ node --test --test-concurrency=4 "tests/*.test.mjs"
 
 Einzeln geht es schneller, etwa `node --test tests/core.test.mjs` nach einer Änderung an den Regeln oder
 `node --test tests/e2e.test.mjs` für das ganze Spiel im Browser. Ob eine Änderung an den Zahlen fair bleibt, zeigt
-`node tests/balance.mjs`: Die KI spielt hunderte Partien gegen sich selbst. `node tests/affe.mjs` lässt neun Zufallsspieler
+`node tests/balance.mjs`: Die KI spielt hunderte Partien gegen sich selbst. `node tests/affe.mjs` lässt zehn Zufallsspieler
 wild durchs Spiel klicken und findet Abstürze, an die kein Test gedacht hat, `node tests/feldzug.mjs` spielt die ganze
 Kampagne von der ersten bis zur letzten Mission durch. Bildschirmfotos ohne Handarbeit macht
 `node tests/shot.mjs bild.png --query "quick=k1"`.
